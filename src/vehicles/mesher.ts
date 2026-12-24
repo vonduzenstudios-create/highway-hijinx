@@ -76,8 +76,9 @@ const EDGES = [
 
 /** The whole outer skin of a car at a given grain. */
 export function skin(s: Shape, cell: number): Tris {
-  const w = s.s.width / 2 + 0.08, hl = s.s.length / 2 + 0.09, half = Math.ceil(w / cell) * cell;
-  const { v, tris } = nets((x, y, z) => s.at(x, y, z), [-half, s.s.clearance - 0.12, -hl], [half, s.s.height + 0.1, hl], cell, true);
+  // Faces need a whole empty cell outside them, or that side of the car is left open.
+  const room = 0.08 + 1.2 * cell, hl = s.s.length / 2 + room, half = Math.ceil((s.s.width / 2 + room) / cell) * cell;
+  const { v, tris } = nets((x, y, z) => s.at(x, y, z), [-half, s.s.clearance - room, -hl], [half, s.s.height + room, hl], cell, true);
   const pts = v.map(([x, y, z]) => {
     for (let i = 0; i < 3; i++) {
       const f = s.slope(x, y, z, N), g = Math.max(-0.05, Math.min(0.05, f));

@@ -484,6 +484,13 @@ function patchFragment(sh: WebGLProgramParametersWithUniforms, body: string): vo
 export interface CarMaterials { shell: MeshPhysicalMaterial; glass: MeshPhysicalMaterial; depth: MeshDepthMaterial }
 
 const shellLook = () => new MeshPhysicalMaterial({ side: DoubleSide, clearcoat: 1, clearcoatRoughness: 0.03 });
+/** Reflections lie on top of the glass. Without this they would be as faint as the glass is clear. */
+const SHINE = /* glsl */ `{
+  vec3 body = totalDiffuse + totalEmissiveRadiance, shine = max(vec3(0.), outgoingLight - body);
+  float a = diffuseColor.a, both = clamp(a + (1. - a) * dot(shine, vec3(.3, .5, .2)) * .6, .01, 1.);
+  outgoingLight = (body * a + shine) / both; diffuseColor.a = both;
+}
+`;
 /** Whole glass is not drawn from the seats. Cracks have to be. */
 const glassLook = (inside: boolean) => new MeshPhysicalMaterial({ side: inside ? DoubleSide : FrontSide, forceSinglePass: true, transparent: true, depthWrite: false, clearcoat: 1, clearcoatRoughness: 0 });
 let plates: CanvasTexture | null = null;
@@ -511,6 +518,7 @@ export function makeCarMaterials(s: VehicleSpec, nodes: DataTexture): { clean: C
         vertex(sh);
         sh.vertexShader = sh.vertexShader.replace('#include <beginnormal_vertex>', clean ? cleanNormal : vertexNormal).replace('#include <begin_vertex>', place);
         patchFragment(sh, body);
+        if (body === fragmentGlass) sh.fragmentShader = sh.fragmentShader.replace('#include <opaque_fragment>', SHINE + '#include <opaque_fragment>');
       };
       mat.customProgramCacheKey = () => key + clean;
       return mat;
