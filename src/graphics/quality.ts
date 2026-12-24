@@ -13,13 +13,17 @@ export const LEVELS: Record<Level, {
   /** Corner shading. */
   corners: boolean;
   /** See `quality`. */
-  trees: number; grass: number;
+  trees: number; grass: number; shade: number; deep: number; cars: number;
+  /** Plainer shaders (`simple.ts`) and lighter finishing effects. The first picture after this changes waits for new shaders. */
+  simple: boolean;
+  /** How carefully surfaces seen at a slant are sampled. */
+  slant: number;
   /** Milliseconds the graphics card may work on a frame before it is spared further. Infinity: only what a smooth picture needs. */
   work: number;
 }> = {
-  low: { ratio: 1, pixels: 1280 * 720, shadows: 1024, samples: 2, corners: false, trees: 20, grass: 0.3, work: 18 },
-  medium: { ratio: 1, pixels: 1920 * 1080, shadows: 2048, samples: 2, corners: true, trees: 32, grass: 0.6, work: Infinity },
-  high: { ratio: 1.5, pixels: Infinity, shadows: 4096, samples: 4, corners: true, trees: 48, grass: 1, work: Infinity },
+  low: { ratio: 1, pixels: 960 * 600, shadows: 1024, samples: 2, corners: false, trees: 20, grass: 0.3, shade: 110, deep: 200, cars: 1.5, simple: true, slant: 2, work: 18 },
+  medium: { ratio: 1, pixels: 1920 * 1080, shadows: 2048, samples: 2, corners: true, trees: 32, grass: 0.6, shade: 200, deep: Infinity, cars: 1, simple: false, slant: 4, work: Infinity },
+  high: { ratio: 1.5, pixels: Infinity, shadows: 4096, samples: 4, corners: true, trees: 48, grass: 1, shade: 200, deep: Infinity, cars: 1, simple: false, slant: 8, work: Infinity },
 };
 
 /** How much of the scenery to draw. `Graphics` sets these; the scenery reads them every frame. */
@@ -30,6 +34,12 @@ export const quality = {
   trees: 48,
   /** Share of the grass that grows. */
   grass: 1,
+  /** Metres within which trees throw shadows. */
+  shade: 200,
+  /** Metres beyond which trees deep in the woods, hidden behind others, are left out. */
+  deep: Infinity,
+  /** How much sooner cars switch to their plainer shapes. 2 is at half the distance. Above 1, only one is drawn in full detail at once. */
+  cars: 1,
 };
 
 /**

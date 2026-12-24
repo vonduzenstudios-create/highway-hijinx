@@ -7,8 +7,9 @@ import { patchChunks } from './chunks';
 import { Post } from './post';
 import { CardClock } from './cardClock';
 import { levelFor, LEVELS, quality, type Level } from './quality';
+import { simplify } from './simple';
 import { makeSky, SUN } from './sky';
-import { loadTexture } from './surfaces';
+import { loadTexture, setSlant } from './surfaces';
 
 export { SUN };
 
@@ -125,7 +126,9 @@ export class Graphics {
   get level(): Level { return quality.level; }
   set level(l: Level) {
     const q = LEVELS[l];
-    quality.level = l; quality.trees = q.trees; quality.grass = q.grass;
+    quality.level = l;
+    for (const k of ['trees', 'grass', 'shade', 'deep', 'cars'] as const) quality[k] = q[k];
+    simplify(q.simple); setSlant(q.slant); this.post.simple = q.simple;
     this.rescale(1);
     this.shadowSize = this.opts.shadowSize ?? q.shadows;
     this.post.samples = q.samples; this.post.ambientOcclusion = q.corners;
