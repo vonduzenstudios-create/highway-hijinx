@@ -1,6 +1,6 @@
 import {
-  CanvasTexture, Color, DataTexture, DoubleSide, FloatType, MeshDepthMaterial, MeshPhysicalMaterial, NearestFilter, RGBADepthPacking,
-  RGBAFormat, SRGBColorSpace, Vector4, type IUniform, type WebGLProgramParametersWithUniforms,
+  CanvasTexture, Color, DataTexture, DoubleSide, FloatType, FrontSide, MeshDepthMaterial, MeshPhysicalMaterial, NearestFilter, RGBADepthPacking,
+  RGBAFormat, SRGBColorSpace, Vector3, Vector4, type IUniform, type WebGLProgramParametersWithUniforms,
 } from 'three';
 import { latticeFor, NX, NY } from './lattice';
 import { Mat, PARTS } from './shape';
@@ -64,7 +64,7 @@ attribute float aSlot;
 attribute vec3 aColor;
 uniform highp sampler2D uNodes;
 uniform highp sampler2D uRest;
-uniform vec4 uShape;     // lattice stations, cowl z, half length, -
+uniform vec4 uShape;     // lattice stations, cowl z, half length
 out vec3 vRest;
 out vec3 vRestN;
 flat out vec3 vPaint;
@@ -111,7 +111,9 @@ void hhDeform(in vec3 p, in vec3 n, out vec3 P, out vec3 N) {
     vec3 s = vec3(length(F[0]), length(F[1]), length(F[2]));
     float squash = clamp(.985 - min(min(s.x, s.y), s.z), 0., .8), hard = aInfo.y > 8.5 && aInfo.y < 9.5 || aInfo.y > 16.5 && aInfo.y < 17.5 ? .15 : 1.;
     vec3 T = normalize(abs(n.z) < .8 ? cross(n, vec3(0., 0., 1.)) : cross(n, vec3(1., 0., 0.))), U = cross(n, T);
-    float amp = squash * .19 * hard, h0 = 0.;
+    // Trim and padding inside follow the frame but do not crease, or the pieces would poke through one another.
+    bool padded = part == 0 && (aInfo.y > 2.5 && aInfo.y < 4.5 || aInfo.y > 21.5);
+    float amp = padded ? 0. : squash * .19 * hard, h0 = 0.;
     vec3 q = p, nr = n;
     if (squash > 0.) {
       h0 = hhFold(p);
@@ -246,6 +248,7 @@ flat in ivec2 vRow;
 #endif
 uniform sampler2D uPlates;
 uniform vec4 uSize;    // half length, half width, wheel radius, clearance
+uniform vec3 uCab;     // height of the window sill, back and front end of the cabin
 ${noise}
 float hhH(vec2 p) { return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }
 bool hhBit(float mask, float bit) { return mod(floor(mask / bit), 2.) > .5; }
@@ -361,7 +364,10 @@ const fragmentShell = /* glsl */ `
     }
     case ${m('hidden')}: col = vec3(.012); hhRough = .95; break;
   }
-  if (back) { col = kind == ${m('paint')} || kind == ${m('inner')} ? (p.y > uSize.w + .9 && vKind.x < .5 ? vec3(.3, .29, .275) : vPaint * .25 + .01) : col * .5; hhRough = .88; hhMetal = 0.; hhCoat = 0.; hhGlow = vec3(0.); hhFlake = 0.; }
+  // Both sheets of a pillar look alike from the seat, so it does not matter which of them wins.
+  bool lining = (vKind.x < .5 || p.y > uCab.x + .1) && p.z > uCab.y && p.z < uCab.z && p.y > uCab.x - .12 && (kind == ${m('inner')} || back && kind == ${m('paint')});
+  if (lining) { col = mix(vec3(.02), vec3(.3, .29, .275), smoothstep(uCab.x + .1, uCab.x + .14, p.y)); hhBump = vec3(0.); hhRough = .88; hhMetal = 0.; hhCoat = 0.; hhGlow = vec3(0.); hhFlake = 0.; }
+  else if (back) { col = kind == ${m('paint')} || kind == ${m('inner')} ? vPaint * .25 + .01 : col * .5; hhRough = .88; hhMetal = 0.; hhCoat = 0.; hhGlow = vec3(0.); hhFlake = 0.; }
   else if (skin || kind == ${m('plastic')} || kind == ${m('rubber')}) {
     // Panel gaps. The real gap is a few millimetres; from afar it fades instead of crawling.
     float gap = hhLine(vEdge.x, .0022);
@@ -423,7 +429,9 @@ hhRough = .02; hhMetal = 0.; hhCoat = 1.;
       vec2 c = (p.xy - vImpact.xy) * vec2(1., 1.6); float r = length(c), a = atan(c.y, c.x);
       float wob = hhNoise(vec3(c * 9., 3.)) - .5;
       float n = floor(r * 6.), sp = abs(fract((a + wob * .25) * (2.4 + n * .35) + hhH(vec2(n, 1.)) ) - .5) * r / (2.4 + n * .35) * 6.;
-      float spokes = 1. - smoothstep(.002, .006 + fwidth(r), sp), rings = 1. - smoothstep(.0015, .005 + fwidth(r), abs(fract(r * 8. + wob * .8) - .5) / 8.);
+      float spokes = 1. - smoothstep(.001, .0034 + fwidth(r), sp), ph = r * 8. + wob * .8;
+      // Measured in pixels, so a ring is as thin where it runs along the wobble as where it crosses it.
+      float wide = max(.7, .0016 / max(fwidth(r), 1e-5)), rings = 1. - smoothstep(wide * .3, wide * .6 + .7, abs(fract(ph) - .5) / max(fwidth(ph), 1e-5));
       rings *= step(.45, hhH(floor(vec2(a * 5., r * 8.))));
       float reach = broken ? 2. : .45, crush = smoothstep(broken ? .5 : .1, .0, r + wob * .15), mesh = broken ? mix(.3, 1. - smoothstep(0., .06 + .5 * fwidth(q.y) * 34., hhCrack(q * 34.)), hhSeen(34.)) : 0.;
       float w = clamp(max(max(spokes, rings) * smoothstep(reach, reach * .3, r), max(crush * .85 * (.6 + .4 * mix(.4, hhCrack(q * 60.), hhSeen(60.))), mesh * .8 * smoothstep(1.1, .1, r))), 0., 1.);
@@ -443,6 +451,13 @@ hhRough = .02; hhMetal = 0.; hhCoat = 1.;
     diffuseColor = mix(diffuseColor, vec4(sp.rgb, .97), sp.a); hhRough = mix(hhRough, mix(.9, .16, wet), sp.a); hhCoat = mix(hhCoat, wet, sp.a);
   }
   if (vHurt.z > .3) diffuseColor = mix(diffuseColor, vec4(.01, .01, .01, .9), smoothstep(.3, .8, vHurt.z));
+  if (!gl_FrontFacing) {
+    // From the seats: whole glass is clear, and cracks shine with the daylight behind them.
+    float white = smoothstep(.1, .6, diffuseColor.g) * (1. - smoothstep(.3, .8, vHurt.z)), clear = vEdge.y < 1.5 ? .17 : .56;
+    diffuseColor.a *= smoothstep(clear, clear + .2, diffuseColor.a); hhCoat = 0.;
+    hhGlow += diffuseColor.rgb * white * .9;
+    if (diffuseColor.a < .02) discard;
+  }
 }
 `;
 
@@ -469,11 +484,20 @@ function patchFragment(sh: WebGLProgramParametersWithUniforms, body: string): vo
 export interface CarMaterials { shell: MeshPhysicalMaterial; glass: MeshPhysicalMaterial; depth: MeshDepthMaterial }
 
 const shellLook = () => new MeshPhysicalMaterial({ side: DoubleSide, clearcoat: 1, clearcoatRoughness: 0.03 });
-const glassLook = () => new MeshPhysicalMaterial({ transparent: true, depthWrite: false, clearcoat: 1, clearcoatRoughness: 0 });
+/** Reflections lie on top of the glass. Without this they would be as faint as the glass is clear. */
+const SHINE = /* glsl */ `{
+  vec3 body = totalDiffuse + totalEmissiveRadiance, shine = max(vec3(0.), outgoingLight - body);
+  float a = diffuseColor.a, both = clamp(a + (1. - a) * dot(shine, vec3(.3, .5, .2)) * .6, .01, 1.);
+  outgoingLight = (body * a + shine) / both; diffuseColor.a = both;
+}
+`;
+/** Whole glass is not drawn from the seats. Cracks have to be. */
+const glassLook = (inside: boolean) => new MeshPhysicalMaterial({ side: inside ? DoubleSide : FrontSide, forceSinglePass: true, transparent: true, depthWrite: false, clearcoat: 1, clearcoatRoughness: 0 });
 let plates: CanvasTexture | null = null;
 
 const sizes = (s: VehicleSpec): Record<string, IUniform> => ({
   uSize: { value: new Vector4(s.length / 2, s.width / 2, s.wheelRadius, s.clearance) }, uPlates: { value: (plates ??= plateTexture()) },
+  uCab: { value: new Vector3(s.beltY, s.sideGlassEnd - 0.15, s.cowl + 0.25) },
 });
 
 /** One set for cars that may be bent, burnt or splashed, one for cars nothing has happened to. */
@@ -494,6 +518,7 @@ export function makeCarMaterials(s: VehicleSpec, nodes: DataTexture): { clean: C
         vertex(sh);
         sh.vertexShader = sh.vertexShader.replace('#include <beginnormal_vertex>', clean ? cleanNormal : vertexNormal).replace('#include <begin_vertex>', place);
         patchFragment(sh, body);
+        if (body === fragmentGlass) sh.fragmentShader = sh.fragmentShader.replace('#include <opaque_fragment>', SHINE + '#include <opaque_fragment>');
       };
       mat.customProgramCacheKey = () => key + clean;
       return mat;
@@ -504,7 +529,7 @@ export function makeCarMaterials(s: VehicleSpec, nodes: DataTexture): { clean: C
       sh.vertexShader = sh.vertexShader.replace('#include <begin_vertex>', clean ? place : 'vec3 hhP, hhN; hhDeform(position, normal, hhP, hhN); vec3 transformed = hhP;');
     };
     depth.customProgramCacheKey = () => 'hh-depth' + clean;
-    return { shell: make(shellLook(), fragmentShell, 'hh-shell'), glass: make(glassLook(), fragmentGlass, 'hh-glass'), depth };
+    return { shell: make(shellLook(), fragmentShell, 'hh-shell'), glass: make(glassLook(!clean), fragmentGlass, 'hh-glass'), depth };
   };
   return { clean: set(true), worn: set(false) };
 }

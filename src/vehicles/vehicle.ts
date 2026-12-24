@@ -66,6 +66,8 @@ export interface VehicleFrame {
 }
 /** What a tyre meets on the road: half its width, its spring (N/m) until it bottoms out on the rim, grip on what it climbs, most force (N). */
 const TREAD = 0.1, TYRE = 240000, RIM = 1100000, BITE = 1.1, BLOW = 75000;
+/** A torn-off panel folds flat under a wheel instead of carrying the car, N. */
+const SHEET = 6000;
 /** Wheel, hub and brake, kg. */
 const UNSPRUNG = 34;
 const SAG = 0.075, DAMPER = 4200, GRIP = 0.95, SLIDE_GRIP = 0.72, GRAVITY = 9.81;
@@ -438,7 +440,7 @@ export class Vehicle {
    */
   private runOver(w: Wheel, o: SoftBody, hub: Vector3, vx: number, vz: number, fx: number, fz: number, h: number): void {
     if (o.mass < 1) return;
-    const R = this.spec.wheelRadius, cy = R + w.rise, { x, v } = o, soft = Math.min(1, o.mass / 8);
+    const R = this.spec.wheelRadius, cy = R + w.rise, { x, v } = o, soft = Math.min(1, o.mass / 8), most = o.kind === 'debris' ? SHEET : BLOW;
     let touched = false, jx = 0, jy = 0, jz = 0;
     // Tread meets tread across its full width, so a tyre that stands is squeezed, not tipped over.
     const stands = o.round && standing(o);
@@ -453,7 +455,7 @@ export class Vehicle {
       const nf = -f / d, ny = -dy / d, tf = -ny, ty = nf;
       const of = v[k] * fx + v[k + 2] * fz, vf = vx * fx + vz * fz - of, vu = w.riseV - v[k + 1];
       const squeeze = Math.min(pen, 0.07) * TYRE + Math.max(0, pen - 0.07) * RIM;
-      const N = Math.max(0, Math.min(BLOW, (squeeze - (vf * nf + vu * ny) * 2600) * soft));
+      const N = Math.max(0, Math.min(most, (squeeze - (vf * nf + vu * ny) * 2600) * soft));
       if (!N) continue;
       // The tread runs past the object at the speed the wheel turns, and drags the car up and over it.
       const slide = vf * tf + vu * ty + w.spinRate * R;

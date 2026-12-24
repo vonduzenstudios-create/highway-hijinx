@@ -325,15 +325,15 @@ function cabin(shell: Builder, s: VehicleSpec, lod: Detail): void {
     shell.add([c[0], c[1], c[2], c[0], c[2], c[3]], 0, mat, (q) => q.side, (q) => q.u);
   };
   face(sx, s.beltY - 0.028, dz - 0.2, 0.31, 0.1, 0.2, Mat.dials);
-  shell.add(solid(rbox(0, s.beltY + 0.005, dz - 0.19, 0.25, 0.15, 0.022, 0.008, -0.12), [-0.15, s.beltY - 0.09, dz - 0.24], [0.15, s.beltY + 0.1, dz - 0.14], 0.03), 0, Mat.rubber);
+  shell.add(solid(rbox(0, s.beltY + 0.005, dz - 0.19, 0.25, 0.15, 0.022, 0.008, -0.12), [-0.15, s.beltY - 0.09, dz - 0.24], [0.15, s.beltY + 0.1, dz - 0.14], 0.03), 0, Mat.cabin);
   face(0, s.beltY + 0.005, dz - 0.205, 0.235, 0.135, 0.12, Mat.screen);
   for (const x of [sx + 0.27, -sx - 0.27, 0.19, -0.19]) if (Math.abs(x) < w / 2 - 0.06) shell.add(solid(rbox(x, s.beltY - 0.1, dz - 0.17, 0.11, 0.065, 0.03, 0.008, 0.25), [x - 0.08, s.beltY - 0.15, dz - 0.22], [x + 0.08, s.beltY - 0.05, dz - 0.12], 0.025), 0, Mat.grille);
   // Rear-view mirror, hung from the top of the windscreen.
   const my = s.height - 0.17; let mz = s.cowl;
   while (mz > s.roofFront - 0.2 && sh.at(0, my, mz) > -0.09) mz -= 0.01;
   const turn = Math.sign(sx) * 0.24, ct = Math.cos(turn), st = Math.sin(turn), glass = rbox(0, 0, 0, 0.25, 0.07, 0.035, 0.014);
-  shell.add(solid((x, y, z) => glass(x * ct + (z - mz) * st, y - my, (z - mz) * ct - x * st), [-0.15, my - 0.06, mz - 0.07], [0.15, my + 0.06, mz + 0.07], 0.02), 0, Mat.rubber);
-  face(st * 0.02, my, mz - ct * 0.02, 0.232, 0.054, 0.06, Mat.mirror, turn);
+  shell.add(solid((x, y, z) => glass(x * ct + (z - mz) * st, y - my, (z - mz) * ct - x * st), [-0.15, my - 0.06, mz - 0.07], [0.15, my + 0.06, mz + 0.07], 0.02), 0, Mat.cabin);
+  face(st * 0.022, my, mz - ct * 0.022, 0.232, 0.054, 0.06, Mat.mirror, turn);
   shell.add(tube([[0, my, mz], [0, my + 0.05, mz + 0.015], [0, my + 0.1, mz + 0.005]], 0.012, 6), 0, Mat.rubber);
   // Sun visors against the roof, and something to pull the door shut by.
   for (const k of [1, -1]) {

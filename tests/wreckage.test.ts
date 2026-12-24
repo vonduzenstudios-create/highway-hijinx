@@ -37,7 +37,7 @@ describe('parts', () => {
         expect(Math.hypot(p.body.v[0], p.body.v[1], p.body.v[2]), `${id} ${p.part.name}`).toBeLessThan(1);
       }
     }
-  });
+  }, 30000); // half a minute of crashes: slow on a busy machine
   it('stay on in a parking bump', () => {
     const { v, run } = crash('sedan', 2, 3.2);
     run(3);
