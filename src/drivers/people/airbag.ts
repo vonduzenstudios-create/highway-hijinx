@@ -14,8 +14,8 @@ export interface BagShape {
   /** How far the empty bag has slid down, metres. */
   sag: number;
 }
-export const LIFT = 0.05;
-const RADIUS = 0.335, DEPTH = 0.27;
+export const LIFT = 0.09;
+const RADIUS = 0.35, DEPTH = 0.32;
 const smooth = (x: number) => { const t = x < 0 ? 0 : x > 1 ? 1 : x; return t * t * (3 - 2 * t); };
 
 /**

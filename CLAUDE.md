@@ -79,6 +79,9 @@ Work is split across parallel threads. Stay in your folders. If you need a chang
 - A pose is one rotation per bone, relative to rest, in the person's own frame (`people/rig.ts`). `SeatedBody` is springs and arm reaches driven by `vehicle.accel`; `FootBody` plays motion capture with reaches on top. To reuse the bodies elsewhere, start from `Crowd` (`load()`, `draw(figures, camera)`).
 - To replay: `drivers.capture()` after each drawn frame, then set `drivers.replay = { a, b, t }`. `drivers.eyes()` gives a driver's view and `drivers.pointOfView` hides that driver's head.
 - People open the door with `controls.door` (0 to 1) and stay in if `vehicle.doorJammed`. They belong to their car and vanish with it.
+- The driver's airbag is `people/airbag.ts`: `bagAt(seconds since firing)` gives its shape, so any instant can be drawn. The same shape pushes the face back (`SeatedBody.meet`) and dents round it on the GPU. `Flesh` in `face.ts` squashes the face and sends waves through the skin (`pose.flesh`, drawn in `crowd.ts`).
+- `people/glasses.ts` holds the glasses and their flight. `airbagHitFace` tells when the bag lands and whether glasses came off; `drivers.hasGlasses(car)` who set out with some.
+- For 0.9 s after an airbag fires, `capture()` also keeps steps of 5 ms (`fine`), and playback uses `ctx.time` to find them, so very slow motion stays smooth.
 - `scripts/people` builds the assets; read its README first.
 
 ## How a round works

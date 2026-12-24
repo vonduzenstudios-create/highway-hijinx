@@ -79,7 +79,7 @@ export class Flight {
     if (this.still > 0.4 && felt.lengthSq() < 60) return;
     const n = Math.max(1, Math.ceil(dt / 0.004)), h = dt / n;
     for (let i = 0; i < n; i++) {
-      this.v.addScaledVector(up, -9.81 * h).addScaledVector(felt, -h * 0.9).multiplyScalar(1 - 0.5 * h).clampLength(0, 9);
+      this.v.addScaledVector(up, -9.81 * h).addScaledVector(felt, -h * 0.4).multiplyScalar(1 - 0.5 * h).clampLength(0, 9);
       p.at.addScaledVector(this.v, h);
       const w = this.spin.length();
       if (w > 1e-3) p.turn.premultiply(Q.setFromAxisAngle(D.copy(this.spin).divideScalar(w), w * h)).normalize();

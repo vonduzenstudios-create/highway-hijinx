@@ -116,7 +116,7 @@ export class Person {
     // Older people more often, and people in cars with airbags, where they make the better picture.
     const [, sex, odds] = CAST[cast], r = (this.quirk * 7919) % 1, bags = (brain.car as { airbags?: boolean }).airbags !== false, k = (this.quirk * 104729) % 1;
     this.tint = Math.floor(this.quirk * 1e6) % 97;
-    this.glasses = r > odds + (bags ? (1 - odds) * 0.3 : 0) ? 0 : odds < 0.45 && k < 0.45 ? 4 : sex === 'f' && k > 0.55 ? 3 : k * 7 % 1 < 0.6 ? 1 : 2;
+    this.glasses = r > odds + (bags ? (1 - odds) * 0.2 : 0) ? 0 : odds < 0.45 && k < 0.45 ? 4 : sex === 'f' && k > 0.55 ? 3 : k * 7 % 1 < 0.6 ? 1 : 2;
   }
 
   get car(): Vehicle { return this.brain.car; }

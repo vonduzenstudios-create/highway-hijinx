@@ -158,7 +158,7 @@ export class DriverFigures {
   private wear(ctx: GameContext, p: Person, a: Actor, dt: number): void {
     const { shown, flight } = a, g = shown.glasses, { pose } = shown.figure, v = p.car, model = this.crowd.models[p.cast], seated = p.state === 'seat';
     const head = pose.pos[bone.head], turn = pose.rot[bone.head];
-    const lost = seated && !a.met && a.seat.press > 0.25;
+    const lost = seated && !a.met && a.seat.press > 0.15;
     if (lost) {
       a.met = true;
       ctx.events.emit('airbagHitFace', { vehicle: v, position: P.copy(head).applyMatrix4(v.matrix).clone(), glasses: g.state === 1 });
@@ -172,7 +172,7 @@ export class DriverFigures {
         // The bag rides up the face and takes them along: up, back over the brow and toward the middle of the car.
         g.state = 2;
         flight.v.set(middle * (1.5 + spin), 2.3 + spin * 0.6, -0.4);
-        flight.spin.set(-15 + spin * 8, middle * 9, middle * -(8 + spin * 10));
+        flight.spin.set(-20 + spin * 10, middle * 13, middle * -(11 + spin * 12));
       } else if (seated && v.accel.length() > 170 && p.quirk * 13 % 1 < 0.6 && (a.met || v.accel.dot(v.forward) > -90 || (v as { airbags?: boolean }).airbags === false)) {
         g.state = 2; flight.v.copy(v.accel).applyQuaternion(Q.setFromRotationMatrix(v.matrix).invert()).multiplyScalar(-0.012).clampLength(0, 3).add(S.set(0, 0.8, 0));
         flight.spin.set(7, spin * 12, spin * 14);
