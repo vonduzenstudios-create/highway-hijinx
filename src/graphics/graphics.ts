@@ -50,7 +50,7 @@ export class Graphics {
     s.castShadow = true;
     s.shadow.mapSize.set(size, size);
     s.shadow.camera.near = 1; s.shadow.camera.far = 250;
-    s.shadow.bias = -0.0001; s.shadow.normalBias = 0.01; s.shadow.radius = 1.6;
+    s.shadow.bias = -0.0001; s.shadow.normalBias = 0; /* see hhShadowLift */ s.shadow.radius = 1.6;
     this.scene.add(s);
   }
 
