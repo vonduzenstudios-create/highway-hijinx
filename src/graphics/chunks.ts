@@ -30,7 +30,8 @@ export function patchChunks(): void {
   C.lights_pars_begin += /* glsl */ `
     float hhBridgeShade(vec3 w) {
       float up = ${under.toFixed(2)} - w.y;
-      if (up < 0. || abs(w.x) > ${(reach + 10).toFixed(1)}) return 1.;
+      // A little slack, because the girders' own undersides sit at exactly 0.
+      if (up < .03 || abs(w.x) > ${(reach + 10).toFixed(1)}) return 1.;
       up += .35;
       float a = atan((${halfWidth.toFixed(2)} - w.z) / up), b = atan((-${halfWidth.toFixed(2)} - w.z) / up);
       return mix(1., .16, clamp((sin(a) - sin(b)) * .5, 0., 1.));
@@ -47,13 +48,14 @@ export function patchChunks(): void {
     #endif`;
   // A sunlit surface shades itself in a fine weave unless its lookup starts further out than one blurred shadow pixel.
   // Those pixels are about 3 cm near the camera and 11 cm far off, so measure them per cascade instead of using one offset.
+  // Always step toward the sun: torn sheet metal is often lit on its inner side, where the normal points away.
   C.shadowmap_pars_fragment = swap('shadowmap_pars_fragment', 'sunShadowMatrix[ cascadeOffset + i ] * shadowWorldPosition',
     'sunShadowMatrix[ cascadeOffset + i ] * (shadowWorldPosition + vec4(hhShadowLift(sunShadowMatrix[ cascadeOffset + i ], vec2(textureSize(shadowMap, 0)), sunLightShadow.shadowRadius, vSunShadowWorldNormal), 0.))');
   C.shadowmap_pars_fragment = swap('shadowmap_pars_fragment', 'float getSunShadow(', /* glsl */ `
     vec3 hhShadowLift(mat4 m, vec2 size, float blur, vec3 n) {
       vec3 across = vec3(m[0][0], m[1][0], m[2][0]), along = normalize(vec3(m[0][2], m[1][2], m[2][2]));
       float pixel = 1. / (length(across) * size.x), c = dot(n, along);
-      return n * pixel * (blur + 1.) * sqrt(max(0., 1. - c * c));
+      return n * (c > 0. ? -1. : 1.) * (.01 + pixel * (blur + 1.) * sqrt(max(0., 1. - c * c)));
     }
     float getSunShadow(`);
   // A mirror-like highlight can overflow the picture and turn black. Keep every pixel finite.
