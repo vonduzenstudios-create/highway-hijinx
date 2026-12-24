@@ -3,7 +3,9 @@ import { describe, expect, it } from 'vitest';
 import { mulberry, type GameContext } from '../src/core/context';
 import { EventBus } from '../src/core/events';
 import { DriverSystem } from '../src/drivers/drivers';
+import { EJECT_ODDS, wayOut } from '../src/drivers/eject';
 import { Ragdoll } from '../src/drivers/people/ragdoll';
+import { Wall } from '../src/drivers/person';
 import { H, PhysicsWorld } from '../src/physics/world';
 import { CATALOG } from '../src/throwing/catalog';
 import { Item } from '../src/throwing/item';
@@ -96,5 +98,50 @@ describe('someone knocked down', () => {
       for (const p of r.p) { expect(p.y).toBeGreaterThan(0); expect(p.y).toBeLessThan(0.75); }
       expect(r.p[1].distanceTo(r.p[0])).toBeCloseTo(0.49, 1);
     }
+  });
+});
+
+describe('someone who sits loosely in a hard crash', () => {
+  /** Runs into a standing car. */
+  const smash = (odds: number, airbags: boolean, speed = 27) => {
+    const r = road([1, -60, speed], [1, -45, 0]), [v, other] = r.cars, log: { out: Vector3 | null; at: number; down: number; glass: number } = { out: null, at: 0, down: 0, glass: 0 };
+    v.airbags = airbags; other.airbags = true; r.drivers.ejectOdds = odds;
+    r.ctx.events.on('driverEjected', (e) => { if (e.vehicle === v) { log.out = e.velocity.clone(); log.at = r.ctx.time; } });
+    r.ctx.events.on('bodyLanded', (e) => { if (e.vehicle === v) log.down = r.ctx.time; });
+    r.ctx.events.on('glassBroke', (e) => { if (e.vehicle === v && e.pane === 'windshield') log.glass++; });
+    r.run(() => v.crashed, 2); r.run(() => false, 0.5);
+    return { ...r, v, log, p: r.drivers.people.get(v)! };
+  };
+  it('goes through the windscreen, flies, and comes to rest on the ground in one piece', () => {
+    const { v, p, log, run } = smash(1, false);
+    expect(log.out).not.toBeNull();
+    // Keeps most of the speed the car had, and goes up and over.
+    expect(log.out!.z).toBeGreaterThan(14); expect(log.out!.y).toBeGreaterThan(0.5);
+    expect(log.glass).toBe(1); expect(v.brokenGlass & 1).toBe(1);
+    const r = p.ragdoll!; let whole = true;
+    expect(run(() => { whole &&= Math.abs(r.p[0].distanceTo(r.p[1]) - 0.49) < 0.12 && r.p.every((q) => Number.isFinite(q.x) && q.y > 0 && q.y < 6); return r.still > 1; }, 12)).toBe(true);
+    expect(whole).toBe(true);
+    expect(log.down).toBeGreaterThan(log.at);
+    expect(r.hips.y).toBeLessThan(1.6);
+    expect(v.controls.brake).toBe(0);
+  });
+  it('is held back by an airbag, and a belt holds everyone else', () => {
+    expect(smash(1, true).log.out).toBeNull();
+    const { p, log } = smash(0, false);
+    expect(log.out).toBeNull(); expect(p.state).toBe('seat');
+    expect(EJECT_ODDS).toBeLessThan(0.15);
+  });
+  it('leaves by the window beside them when the car rolls, unless it lies on that side', () => {
+    const v = new Vehicle(SPECS[0], 0), none = new Vector3(), roll = (angle: number) => { v.matrix.makeRotationZ(angle).setPosition(0, 1, 0); v.up.set(-Math.sin(angle), Math.cos(angle), 0); };
+    v.place(0, 0, 0, 20); expect(wayOut(v, none, new Vector3(0, 0, 5))).toBeNull();
+    roll(1.2); expect(wayOut(v, none, new Vector3(0, 0, 5))).toBe('left');
+    expect(wayOut(v, none, none)).toBeNull();
+    roll(-1.4); expect(wayOut(v, none, new Vector3(0, 0, -5))).toBeNull();
+  });
+  it('does not fly through the barrier', () => {
+    const wall = new Wall([-0.3, 0, -50], [0.3, 0.95, 50]), r = new Ragdoll(new Vector3(-3, 0, 0), 0, new Vector3(9, 0, 4), 0.9, mulberry(3));
+    let through = false;
+    for (let t = 0; t < 5; t += 1 / 60) { r.step(1 / 60, [wall]); through ||= r.p.some((q) => Math.abs(q.x) < 0.2 && q.y < 0.8); }
+    expect(through).toBe(false); expect(r.landed).toBeGreaterThanOrEqual(0);
   });
 });

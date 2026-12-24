@@ -7,6 +7,11 @@ const REST: [number, number, number][] = [
   [0, 0.95, 0], [0, 1.44, -0.03], [0, 1.66, 0.02], [0.18, 1.42, -0.03], [-0.18, 1.42, -0.03], [0.25, 1.13, -0.04], [-0.25, 1.13, -0.04],
   [0.27, 0.87, 0.06], [-0.27, 0.87, 0.06], [0.09, 0.92, 0], [-0.09, 0.92, 0], [0.11, 0.5, 0.03], [-0.11, 0.5, 0.03], [0.12, 0.08, -0.02], [-0.12, 0.08, -0.02],
 ];
+/** The same points of someone at the wheel, from the middle of the hips. */
+const SEATED: [number, number, number][] = [
+  [0, 0, 0], [0, 0.48, -0.09], [0, 0.7, -0.03], [0.18, 0.46, -0.09], [-0.18, 0.46, -0.09], [0.25, 0.21, 0.05], [-0.25, 0.21, 0.05],
+  [0.18, 0.32, 0.28], [-0.18, 0.32, 0.28], [0.09, -0.02, 0.02], [-0.09, -0.02, 0.02], [0.11, 0.09, 0.42], [-0.11, 0.09, 0.42], [0.11, -0.3, 0.55], [-0.11, -0.3, 0.55],
+];
 const RADIUS = [0.13, 0.13, 0.11, 0.08, 0.08, 0.05, 0.05, 0.05, 0.05, 0.1, 0.1, 0.07, 0.07, 0.07, 0.07];
 const WEIGHT = [15, 14, 5, 5, 5, 2.5, 2.5, 1.6, 1.6, 6, 6, 5, 5, 3, 3];
 const N = REST.length;
@@ -19,7 +24,7 @@ const LEN = STICKS.map(([a, b]) => dist(a, b)), MIN = APART.map(([a, b, k]) => d
 const H = 1 / 240;
 
 /** Boxes a body can land on or slide into. */
-export interface Block { inside(p: Vector3, radius: number, push: Vector3): boolean; velocity: Vector3 }
+export interface Block { inside(p: Vector3, radius: number, push: Vector3): boolean; velocity: Vector3; /** Friction, 0.5 if not given. */ grip?: number }
 
 const push = new Vector3(), a = new Vector3(), b = new Vector3(), c = new Vector3(), d = new Vector3(), q = new Quaternion(), q0 = new Quaternion();
 
@@ -27,6 +32,19 @@ const push = new Vector3(), a = new Vector3(), b = new Vector3(), c = new Vector
 export class Ragdoll {
   readonly p: Vector3[]; private o: Vector3[];
   still = 0; age = 0; private owed = 0;
+  /** How hard the body first touched something, m/s, or -1 while it is still in the air. */
+  landed = -1;
+
+  /** Someone thrown out of a seat: `place` puts seated points into the world, `spin` turns the body about its hips, rad/s. */
+  static seated(place: (p: Vector3) => Vector3, velocity: Vector3, spin: Vector3): Ragdoll {
+    const r = new Ragdoll(a.set(0, 0, 0), 0, b.set(0, 0, 0), 0, () => 0.5);
+    r.p.forEach((p, i) => place(p.fromArray(SEATED[i])));
+    // Settle the lengths first, or they would snap into place as speed.
+    for (let i = 0; i < 40; i++) r.hold();
+    const hips = r.p[0].clone();
+    r.o = r.p.map((p) => p.clone().addScaledVector(new Vector3().subVectors(p, hips).cross(spin).negate().add(velocity), -H));
+    return r;
+  }
 
   constructor(at: Vector3, yaw: number, velocity: Vector3, hitHeight: number, random: () => number) {
     const s = Math.sin(yaw), k = Math.cos(yaw);
@@ -39,10 +57,37 @@ export class Ragdoll {
   }
 
   get hips(): Vector3 { return this.p[0]; }
+  /** How fast the body goes as a whole. */
+  velocity(out: Vector3): Vector3 {
+    let m = 0; out.set(0, 0, 0);
+    for (let i = 0; i < N; i++) { out.addScaledVector(this.p[i], WEIGHT[i]).addScaledVector(this.o[i], -WEIGHT[i]); m += WEIGHT[i]; }
+    return out.multiplyScalar(1 / m / H);
+  }
   /** True when the chest faces up. */
   get faceUp(): boolean { return a.subVectors(this.p[3], this.p[4]).cross(b.subVectors(this.p[1], this.p[0])).y > 0; }
 
-  step(dt: number, blocks: readonly Block[]): void {
+  /** Speeds the whole body up along `way` until it goes `speed` faster than `base`, by at most `most`. */
+  hurry(way: Vector3, base: Vector3, speed: number, most: number): void {
+    a.set(0, 0, 0); let m = 0;
+    for (let i = 0; i < N; i++) { a.addScaledVector(this.p[i], WEIGHT[i]).addScaledVector(this.o[i], -WEIGHT[i]); m += WEIGHT[i]; }
+    const lack = speed - (a.dot(way) / m / H - base.dot(way));
+    if (lack > 0) for (const o of this.o) o.addScaledVector(way, -Math.min(lack, most) * H);
+  }
+
+  /** Bones keep their length and joints bend only so far. */
+  private hold(): void {
+    STICKS.forEach(([i, j], k) => this.pull(i, j, LEN[k], false));
+    APART.forEach(([i, j], k) => this.pull(i, j, MIN[k], true));
+    // Knees do not bend backward.
+    c.subVectors(this.p[9], this.p[10]).cross(b.subVectors(this.p[1], this.p[0])).normalize();
+    for (const i of [9, 10]) {
+      const hip = this.p[i], knee = this.p[i + 2], foot = this.p[i + 4], bent = d.addVectors(hip, foot).multiplyScalar(0.5).sub(knee).dot(c);
+      if (bent > 0) { knee.addScaledVector(c, bent * 0.3); hip.addScaledVector(c, -bent * 0.12); foot.addScaledVector(c, -bent * 0.3); }
+    }
+  }
+
+  /** `own` is the car they came out of: touching that is not landing. */
+  step(dt: number, blocks: readonly Block[], own: Block | null = null): void {
     this.owed = Math.min(this.owed + dt, 0.05); this.age += dt;
     let moved = 0;
     for (; this.owed >= H; this.owed -= H) {
@@ -50,24 +95,37 @@ export class Ragdoll {
         const p = this.p[i], o = this.o[i], vx = p.x - o.x, vy = p.y - o.y, vz = p.z - o.z;
         o.copy(p); p.x += vx * 0.9995; p.y += vy * 0.9995 - 9.81 * H * H; p.z += vz * 0.9995;
       }
-      for (let it = 0; it < 5; it++) {
-        STICKS.forEach(([i, j], k) => this.pull(i, j, LEN[k], false));
-        APART.forEach(([i, j], k) => this.pull(i, j, MIN[k], true));
-      }
+      for (let it = 0; it < 5; it++) this.hold();
       for (let i = 0; i < N; i++) {
         const p = this.p[i], o = this.o[i], floor = groundHeight(p.x, p.z) + RADIUS[i];
         if (p.y < floor) {
-          const drop = o.y - p.y; p.y = floor; o.y = floor - Math.min(0.0, -drop * 0.1);
+          const drop = o.y - p.y; p.y = floor; o.y = floor - Math.max(0, drop) * 0.12;
           this.drag(i, 0.7, Math.max(drop, 0) + 9.81 * H * H * 3, 0, 0);
+          if (this.landed < 0) this.landed = Math.max(0, drop / H);
         }
         for (const bl of blocks) if (bl.inside(p, RADIUS[i], push)) {
-          const l = push.length(); p.add(push);
-          this.drag(i, 0.5, l + 0.0003, bl.velocity.x * H, bl.velocity.z * H);
+          const hard = this.meet(i, bl);
+          // Brushing past something is not landing on it.
+          if (this.landed < 0 && hard > 2) this.landed = hard;
         }
+        if (own?.inside(p, RADIUS[i], push)) this.meet(i, own);
         moved = Math.max(moved, Math.abs(p.x - o.x) + Math.abs(p.y - o.y) + Math.abs(p.z - o.z));
       }
     }
     if (moved / H < 0.35) this.still += dt; else if (moved > 0) this.still = 0;
+  }
+
+  /** Moved out of a block along `push`, taking on its speed and hardly bouncing. Returns how hard they met, m/s. */
+  private meet(i: number, bl: Block): number {
+    const p = this.p[i], o = this.o[i], l = push.length();
+    if (l < 1e-9) return 0;
+    push.multiplyScalar(1 / l);
+    const into = -(push.dot(p) - push.dot(o) - push.dot(bl.velocity) * H), stop = into > 0 ? into * 1.12 : 0;
+    // Deep ones are eased out over a few steps, so nobody jumps.
+    const ease = Math.min(l, 0.05);
+    p.addScaledVector(push, ease); o.addScaledVector(push, ease - stop);
+    this.drag(i, bl.grip ?? 0.5, stop + 0.0003, bl.velocity.x * H, bl.velocity.z * H);
+    return into / H;
   }
 
   /** Friction against something moving at (vx, vz) metres per step. */

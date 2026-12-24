@@ -3,7 +3,8 @@ import type { GameContext, System } from '../core/context';
 import type { Vehicle } from '../vehicles/vehicle';
 import { DriverBrain } from './brain';
 import { DriverFigures, type PeopleFrame } from './figures';
-import { CarBlock, CAST, Person, type Scene } from './person';
+import { EJECT_ODDS } from './eject';
+import { CarBlock, CAST, Person, Wall, type Scene } from './person';
 
 /** Puts a person in every car and feeds them what they can see, hear and feel. */
 export class DriverSystem implements System {
@@ -11,12 +12,16 @@ export class DriverSystem implements System {
   readonly people = new Map<Vehicle, Person>();
   /** Drawing needs a browser; the people themselves do not. */
   readonly figures = typeof document === 'undefined' ? null : new DriverFigures();
-  private scene: Scene = { culprit: null, falling: [], blocks: [] };
+  private scene: Scene = { culprit: null, falling: [], blocks: [], walls: [], ejectOdds: EJECT_ODDS };
   private blocks = new Map<Vehicle, CarBlock>();
   private walkers: Person[] = [];
   private unrest = false;
   /** Whom the last few drivers looked like, so twins do not queue up together. */
   private recent: number[] = [];
+
+  /** Share of people whom a hard crash can throw out of the car, 0 to 1. */
+  get ejectOdds(): number { return this.scene.ejectOdds; }
+  set ejectOdds(k: number) { this.scene.ejectOdds = k; }
 
   init(ctx: GameContext): Promise<void> | void {
     ctx.events.on('itemThrown', (e) => { this.unrest = true; this.scene.culprit = (this.scene.culprit ?? new Vector3()).copy(e.item.position); });
@@ -57,6 +62,7 @@ export class DriverSystem implements System {
     }
     // Things in the air that will come down in a driver's path.
     const S = this.scene;
+    if (!S.walls.length) S.walls = ctx.physics?.statics.map((s) => new Wall(s.min, s.max)) ?? [];
     S.falling.length = 0; S.blocks.length = 0; this.walkers.length = 0;
     for (const it of ctx.items) {
       if (!it.airborne) continue;
