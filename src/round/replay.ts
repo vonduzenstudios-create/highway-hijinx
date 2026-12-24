@@ -2,7 +2,7 @@ import { Matrix4, Quaternion, Vector3 } from 'three';
 import type { GameContext } from '../core/context';
 import type { GameEvents } from '../core/events';
 import type { Vehicle } from '../vehicles/vehicle';
-import type { Incident, Smash, Strike } from './incident';
+import type { Bang, Incident, Smash, Strike } from './incident';
 import { bestAngle, roadside, smooth, type View } from './shots';
 import type { Tape } from './tape';
 
@@ -15,6 +15,8 @@ export interface Angle {
   pace(t: number): number;
   /** Fills the view at game time `t`. `dt` is real time since the last call, 0 on the first. */
   look(t: number, dt: number, out: View): void;
+  /** Keeps its place even when a car is in the way, because it rides with one. */
+  rides?: boolean;
   /** Set for the driver's own view. */
   seat?: Strike;
 }
@@ -29,14 +31,14 @@ const middle = (v: Vehicle, out: Vector3) => v.toWorld(0, v.spec.height * 0.5, 0
 const follow = (dt: number, rate: number) => (dt <= 0 ? 1 : Math.min(1, dt * rate));
 
 /** What the drivers module offers for looking out of someone's eyes, once it does. */
-export interface Eyes { eyes?(v: Vehicle, position: Vector3, rotation: Quaternion): boolean; pointOfView?: Vehicle | null }
+export interface Eyes { hasGlasses?(v: Vehicle): boolean; eyes?(v: Vehicle, position: Vector3, rotation: Quaternion): boolean; pointOfView?: Vehicle | null }
 
 /** Riding down with the thing that was thrown. */
 function falling(s: Strike, tape: Tape): Angle {
   const item = s.item!, back = new Vector3(), at = new Vector3(), aim = new Vector3(), gap = new Vector3();
   const from = Math.max(tape.start, s.thrown + 0.08, s.t - 1.5);
   return {
-    name: 'Going down', from, to: s.t + 0.75, pace: around(s.t, 0.75, 0.2, 0.2, 0.2),
+    name: 'Going down', rides: true, from, to: s.t + 0.75, pace: around(s.t, 0.75, 0.2, 0.2, 0.2),
     look(t, dt, out) {
       middle(s.car, A);
       const f = tape.spot(item, t);
@@ -62,7 +64,7 @@ function falling(s: Strike, tape: Tape): Angle {
 function driver(s: Strike, tape: Tape, people: Eyes): Angle {
   const head = new Vector3(), face = new Quaternion(), held = new Quaternion(), dir = new Vector3();
   return {
-    name: 'The driver', from: Math.max(tape.start, s.t - 2.3), to: s.t + 1.25, pace: around(s.t, 0.85, 0.22, 0.5, 0.3), seat: s,
+    name: 'The driver', rides: true, from: Math.max(tape.start, s.t - 2.3), to: s.t + 1.25, pace: around(s.t, 0.85, 0.22, 0.5, 0.3), seat: s,
     look(t, dt, out) {
       const v = s.car, [x, y, z] = v.spec.seat;
       if (!people.eyes?.(v, head, face)) {
@@ -122,12 +124,45 @@ function impact(m: Smash, tape: Tape, high: boolean, sun: Vector3): Angle {
   };
 }
 
+/** From the passenger's side: the driver's face in profile, and what the airbag does to it. */
+function airbag(b: Bang, tape: Tape, people: Eyes): Angle {
+  const v = b.car, [x, y, z] = v.spec.seat, head = new Vector3(), face = new Quaternion(), aim = new Vector3(), side = new Vector3();
+  return {
+    name: 'Airbag', rides: true, from: Math.max(tape.start, b.t - 0.25), to: Math.min(tape.end, b.t + 0.85),
+    // Slowest while the bag fills and the face meets it.
+    pace: (t) => 0.3 - 0.255 * smooth((t - b.t + 0.1) / 0.09) * (1 - smooth((t - b.t - 0.16) / 0.3)),
+    look(t, dt, out) {
+      if (!people.eyes?.(v, head, face)) v.deform(x, y + 0.72, z + 0.08, head);
+      // Between the face and the bag, in the frame of the car. Follows a thrown head only a little.
+      v.toLocal(head, A);
+      A.x += (x - A.x) * 0.5; A.y += (y + 0.7 - A.y) * 0.5; A.z += (z + 0.1 - A.z) * 0.5;
+      aim.lerp(A, follow(dt, 5));
+      const push = 0.1 * smooth((t - b.t) / 0.4), s = Math.sign(x) || 1;
+      v.deform(aim.x - s * (0.86 - push), aim.y + 0.05, aim.z + 0.1, out.pos);
+      v.toWorld(aim.x, aim.y - 0.03, aim.z + 0.1, out.look);
+      out.up = side.copy(v.up);
+      out.fov = 32; out.focus = out.pos.distanceTo(head);
+    },
+  };
+}
+
 /** The angles worth showing, in order. */
 export function planReplay(i: Incident, tape: Tape, people: Eyes, sun: Vector3): Angle[] {
   const { strike: s, smashes } = i, out: Angle[] = [];
   if (s.item && tape.spot(s.item, s.t - 0.1)) out.push(falling(s, tape));
   out.push(driver(s, tape, people), verge(s, tape));
-  smashes.forEach((m, k) => out.push(impact(m, tape, k > 0, sun)));
+  // One airbag is enough: the car that was hit if its bag fired, and rather someone with glasses to lose.
+  const worth = (b: Bang) => (b.car === s.car ? 1.5 : 0) + (people.hasGlasses?.(b.car) ? 2 : 0) + (smashes.some((m) => m.car === b.car || m.other === b.car) ? 1 : 0) - (b.t - s.t) * 0.05;
+  const bang = i.bangs.filter((b) => b.t < tape.end - 0.4).sort((a, b) => worth(b) - worth(a))[0];
+  // It follows the smash that set it off, and takes the place of a second smash that had nothing to do with it.
+  let due = !!bang;
+  const after = bang ? smashes.filter((m) => m.t <= bang.t + 0.05).pop() : undefined;
+  if (bang && !after) { out.push(airbag(bang, tape, people)); due = false; }
+  smashes.forEach((m, k) => {
+    if (bang && k > 0 && m !== after && m.car !== bang.car && m.other !== bang.car) return;
+    out.push(impact(m, tape, k > 0, sun));
+    if (due && m === after) { out.push(airbag(bang!, tape, people)); due = false; }
+  });
   return out.filter((a) => a.to - a.from > 0.6);
 }
 
@@ -173,7 +208,8 @@ export class Replay {
 
   /** The driver sees it, babbles louder and louder, and screams as it lands. */
   private cry(ctx: GameContext, s: Strike, was: number, now: number): void {
-    const sees = Math.max(this.angle!.from + 0.15, s.t - 1.5), groans = s.t + 0.3;
+    // The cry begins when the eyes find it.
+    const sees = Math.max(this.angle!.from + 0.15, this.tape.when('driverReacted', s.t - 1.8, s.t - 0.4, (e) => e.vehicle === s.car && e.kind === 'notice') ?? s.t - 1.2), groans = s.t + 0.3;
     const say = (kind: GameEvents['voice']['kind'], seconds: number) => {
       s.car.toWorld(s.car.spec.seat[0], s.car.spec.seat[1] + 0.73, s.car.spec.seat[2], A);
       this.tape.say({ kind, position: A.clone(), pitch: this.tape.pitchOf(s.car) ?? 160, seconds, seed: this.seed, vehicle: s.car });
