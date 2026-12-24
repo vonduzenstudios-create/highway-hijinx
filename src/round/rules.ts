@@ -37,7 +37,7 @@ export class RoundRules {
     const idle = t - this.lastThrow, quiet = t - this.lastBang;
     if (this.tally.wrecked === 0) return this.left === 0 && idle > 5 ? 'missed' : null;
     // Out of things to throw: wait for the last crunch, but not forever.
-    if (this.left === 0) return (idle > 4 && quiet > 3) || idle > 16 ? 'aftermath' : null;
+    if (this.left === 0) return (idle > 7 && quiet > 3.5) || idle > 20 ? 'aftermath' : null;
     // A couple of throws and a proper pile-up is enough, once it stops growing.
     if (this.throws >= 2 && this.tally.wrecked >= 3 && idle > 6 && quiet > 4) return 'aftermath';
     // The player has stopped throwing and is only watching.

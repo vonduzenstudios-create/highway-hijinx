@@ -59,8 +59,10 @@ function offLine(c: Vector3, a: Vector3, b: Vector3): number {
 
 /** A slow arc round one wreck, on the side where the damage and the light are and nothing is in the way. */
 export function wreckShot(v: Vehicle, cars: readonly Vehicle[], sun: Vector3, seconds = 3.8): Shot {
-  const c = v.position.clone(), reach = v.spec.length * 0.62 + 3, sweep = 0.55, hurt = crushedSide(v).clone();
-  const place = (a: number, r: number, h: number, out: Vector3) => out.set(c.x + Math.sin(a) * r, c.y + h, c.z + Math.cos(a) * r);
+  // The middle of the cabin: the origin is on the road only while the car is on its wheels.
+  const middle = (out: Vector3) => v.toWorld(0, v.spec.height * 0.42, 0, out);
+  const c = middle(new Vector3()), reach = v.spec.length * 0.62 + 3, sweep = 0.55, hurt = crushedSide(v).clone();
+  const place = (a: number, r: number, h: number, out: Vector3) => out.set(c.x + Math.sin(a) * r, h, c.z + Math.cos(a) * r);
   let best = 0, bestScore = -Infinity, turn = 1;
   const p = new Vector3();
   for (let i = 0; i < 24; i++) {
@@ -86,10 +88,10 @@ export function wreckShot(v: Vehicle, cars: readonly Vehicle[], sun: Vector3, se
     seconds,
     at(t, out) {
       const u = t / seconds;
-      if (v.slot >= 0) at.lerp(v.position, 0.1); // it may still be sliding
+      if (v.slot >= 0) at.lerp(middle(D), 0.1); // it may still be sliding
       const a = best + turn * sweep * (u - 0.5), r = lerp(reach + 0.7, reach - 0.5, smooth(u));
-      out.pos.set(at.x + Math.sin(a) * r, Math.max(0.5, at.y) + lerp(1.0, 1.75, u), at.z + Math.cos(a) * r);
-      out.look.set(at.x, at.y + v.spec.height * 0.42, at.z);
+      out.pos.set(at.x + Math.sin(a) * r, Math.max(0, at.y - 1.2) + lerp(1.5, 2.25, u), at.z + Math.cos(a) * r);
+      out.look.copy(at);
       out.fov = 42;
     },
   };

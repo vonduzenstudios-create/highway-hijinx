@@ -130,7 +130,7 @@ const pack: Field = (sx, y, z) => {
 /** Surface of a field as a closed mesh (naive surface nets), skipping empty blocks. */
 export function skinOf(f: Field, min: P3, max: P3, h: number): { pos: Float32Array; nor: Float32Array; idx: Uint32Array } {
   const nx = Math.ceil((max[0] - min[0]) / h) + 1, ny = Math.ceil((max[1] - min[1]) / h) + 1, nz = Math.ceil((max[2] - min[2]) / h) + 1;
-  const g = new Float32Array(nx * ny * nz).fill(1), B = 6, slack = B * h * 0.9 + 0.035, at = (i: number, j: number, k: number) => i + nx * (j + ny * k);
+  const g = new Float32Array(nx * ny * nz).fill(1), B = 6, slack = B * h * 0.9 + 0.022, at = (i: number, j: number, k: number) => i + nx * (j + ny * k);
   for (let k0 = 0; k0 < nz; k0 += B) for (let j0 = 0; j0 < ny; j0 += B) for (let i0 = 0; i0 < nx; i0 += B) {
     const c = f(min[0] + (i0 + B / 2) * h, min[1] + (j0 + B / 2) * h, min[2] + (k0 + B / 2) * h), far = Math.abs(c) > slack;
     for (let k = k0; k < Math.min(nz, k0 + B); k++) for (let j = j0; j < Math.min(ny, j0 + B); j++) for (let i = i0; i < Math.min(nx, i0 + B); i++)

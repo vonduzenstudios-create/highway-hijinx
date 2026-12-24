@@ -42,7 +42,7 @@ export class RoundHud {
     const small = [t.windows && many(t.windows, 'window') + ' smashed', t.wheels && many(t.wheels, 'wheel') + ' torn off',
       t.fastest > 3 && `Hardest hit ${Math.round(t.fastest * 3.6)} km/h`].filter(Boolean) as string[];
     const big = document.createElement('strong');
-    big.textContent = `${many(t.wrecked, 'car')} wrecked`;
+    big.textContent = `${many(t.wrecked, 'car')} crashed`;
     this.tally.replaceChildren(big, ...small.map((s) => { const p = document.createElement('span'); p.textContent = s; return p; }));
   }
 
