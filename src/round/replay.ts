@@ -1,0 +1,193 @@
+import { Matrix4, Quaternion, Vector3 } from 'three';
+import type { GameContext } from '../core/context';
+import type { GameEvents } from '../core/events';
+import type { Vehicle } from '../vehicles/vehicle';
+import type { Incident, Smash, Strike } from './incident';
+import { bestAngle, roadside, smooth, type View } from './shots';
+import type { Tape } from './tape';
+
+/** One angle on the incident: which seconds, how fast, and where from. */
+export interface Angle {
+  name: string;
+  from: number;
+  to: number;
+  /** Game seconds per real second at game time `t`. */
+  pace(t: number): number;
+  /** Fills the view at game time `t`. `dt` is real time since the last call, 0 on the first. */
+  look(t: number, dt: number, out: View): void;
+  /** Set for the driver's own view. */
+  seat?: Strike;
+}
+
+/** Slows to `slow` around the moment `key` and picks up again after. */
+const around = (key: number, base: number, slow: number, before = 0.3, after = 0.35) => (t: number) =>
+  base - (base - slow) * smooth((t - (key - before - 0.25)) / 0.25) * (1 - smooth((t - key - after) / 0.45));
+
+const A = new Vector3(), B = new Vector3(), M = new Matrix4();
+const UP = new Vector3(0, 1, 0);
+const middle = (v: Vehicle, out: Vector3) => v.toWorld(0, v.spec.height * 0.5, 0, out);
+const follow = (dt: number, rate: number) => (dt <= 0 ? 1 : Math.min(1, dt * rate));
+
+/** What the drivers module offers for looking out of someone's eyes, once it does. */
+export interface Eyes { eyes?(v: Vehicle, position: Vector3, rotation: Quaternion): boolean; pointOfView?: Vehicle | null }
+
+/** Riding down with the thing that was thrown. */
+function falling(s: Strike, tape: Tape): Angle {
+  const item = s.item!, back = new Vector3(), at = new Vector3(), aim = new Vector3(), gap = new Vector3();
+  const from = Math.max(tape.start, s.thrown + 0.08, s.t - 1.5);
+  return {
+    name: 'Going down', from, to: s.t + 0.75, pace: around(s.t, 0.75, 0.2, 0.2, 0.2),
+    look(t, dt, out) {
+      middle(s.car, A);
+      const f = tape.spot(item, t);
+      if (f && t < s.t + 0.02) {
+        back.subVectors(f.p, A).setY(0).normalize();
+        at.copy(item.position).addScaledVector(back, 1.15 + item.def.size * 1.6); at.y += 0.5 + item.def.size * 0.8;
+        out.pos.lerp(at, follow(dt, 16));
+        gap.subVectors(out.pos, A);
+      } else {
+        // Let go of it, and float ahead of the car to watch it land.
+        gap.lerp(at.copy(back).multiplyScalar(5.2).addScaledVector(UP, 2.3), follow(dt, 2.2));
+        out.pos.addVectors(A, gap);
+      }
+      aim.lerp(A, follow(dt, 10));
+      out.look.copy(aim);
+      out.fov = 58;
+      if (t < s.t - 0.12) out.focus = out.pos.distanceTo(item.position);
+    },
+  };
+}
+
+/** From behind the wheel: the thing comes down, and there is nowhere to go. */
+function driver(s: Strike, tape: Tape, people: Eyes): Angle {
+  const head = new Vector3(), face = new Quaternion(), held = new Quaternion(), dir = new Vector3();
+  return {
+    name: 'The driver', from: Math.max(tape.start, s.t - 2.3), to: s.t + 1.25, pace: around(s.t, 0.85, 0.22, 0.5, 0.3), seat: s,
+    look(t, dt, out) {
+      const v = s.car, [x, y, z] = v.spec.seat;
+      if (!people.eyes?.(v, head, face)) {
+        // Eyes on the thing once it is on its way, on the road until then.
+        // The head ducks with the roof when that caves in.
+        v.deform(x, y + 0.73, z + 0.06, head);
+        dir.copy(v.forward).addScaledVector(v.up, -0.04);
+        const f = s.item && tape.spot(s.item, t);
+        if (f && t < s.t + 0.1) {
+          A.subVectors(f.p, head).normalize();
+          dir.lerp(A, 0.6 * smooth((t - (s.t - 1.5)) / 0.5) * smooth((A.dot(v.forward) - 0.1) / 0.4)).normalize();
+        }
+        M.lookAt(head, B.addVectors(head, dir), v.up); face.setFromRotationMatrix(M);
+      }
+      // Heads whip round faster than a watcher can follow.
+      if (dt <= 0) held.copy(face); else held.slerp(face, Math.min(1, dt * 11));
+      out.pos.copy(head);
+      out.look.set(0, 0, -1).applyQuaternion(held).multiplyScalar(6).add(head);
+      out.up = (out.up ?? new Vector3()).set(0, 1, 0).applyQuaternion(held);
+      // Attention narrows onto the thing in the last second, and is knocked wide open again.
+      out.fov = 74 - 20 * smooth((t - s.t + 1.3) / 0.8) * (1 - smooth((t - s.t - 0.02) / 0.12));
+    },
+  };
+}
+
+/** Low at the edge of the road, as it comes past. */
+function verge(s: Strike, tape: Tape): Angle {
+  const spot = roadside(s.car, tape, s.t), aim = new Vector3();
+  return {
+    name: 'Roadside', from: Math.max(tape.start, s.t - 0.9), to: Math.min(tape.end, s.t + 2.9), pace: around(s.t, 0.9, 0.24, 0.12, 0.55),
+    look(_t, dt, out) {
+      middle(s.car, A);
+      aim.lerp(A, follow(dt, 9));
+      out.pos.copy(spot); out.look.copy(aim);
+      out.fov = Math.max(20, Math.min(52, 620 / Math.max(8, spot.distanceTo(aim))));
+    },
+  };
+}
+
+/** Two cars meeting, from close by or from above. */
+function impact(m: Smash, tape: Tape, high: boolean, sun: Vector3): Angle {
+  const from = Math.max(tape.start, m.t - 1.0), reach = high ? 13 : 8.5, y = high ? 7.5 : 1.35;
+  const angle = bestAngle(m.at, reach, [m.car, ...(m.other ? [m.other] : [])], [from, m.t, m.t + 0.8].map((t) => tape.cars(t)), sun, m.car.velocity);
+  const aim = new Vector3(), base = m.at.clone();
+  return {
+    name: m.other ? 'Impact' : 'Into the barrier', from, to: Math.min(tape.end, m.t + 2.1), pace: around(m.t, 0.95, 0.22, 0.12, 0.5),
+    look(t, dt, out) {
+      middle(m.car, A);
+      if (m.other) A.lerp(middle(m.other, B), 0.5);
+      // Hold the place where they meet, then go with them.
+      A.lerp(base, 1 - smooth((t - m.t) / 0.5) * 0.85);
+      aim.lerp(A, follow(dt, 6));
+      const a = angle + (t - m.t) * 0.09, r = reach - 0.7 * smooth((t - from) / 3);
+      out.pos.set(base.x + Math.sin(a) * r, Math.max(0, base.y - 0.8) + y, base.z + Math.cos(a) * r);
+      out.look.copy(aim); out.fov = high ? 46 : 48;
+    },
+  };
+}
+
+/** The angles worth showing, in order. */
+export function planReplay(i: Incident, tape: Tape, people: Eyes, sun: Vector3): Angle[] {
+  const { strike: s, smashes } = i, out: Angle[] = [];
+  if (s.item && tape.spot(s.item, s.t - 0.1)) out.push(falling(s, tape));
+  out.push(driver(s, tape, people), verge(s, tape));
+  smashes.forEach((m, k) => out.push(impact(m, tape, k > 0, sun)));
+  return out.filter((a) => a.to - a.from > 0.6);
+}
+
+/** Runs the angles one after another. */
+export class Replay {
+  private n = -1;
+  private t = 0;
+  private fresh = true;
+  readonly view: View = { pos: new Vector3(), look: new Vector3(), fov: 60 };
+  /** Real seconds into the current angle. */
+  clock = 0;
+  private seed = 1 + Math.floor(Math.random() * 1e6);
+
+  constructor(readonly angles: Angle[], private tape: Tape, private people: Eyes, private wipe: () => void) {}
+
+  get angle(): Angle | null { return this.angles[this.n] ?? null; }
+  get done(): boolean { return this.n >= this.angles.length; }
+
+  /** Opens the next angle. */
+  cut(ctx: GameContext): void {
+    this.n++; this.clock = 0; this.fresh = true;
+    this.wipe();
+    const a = this.angle;
+    this.people.pointOfView = a?.seat?.car ?? null;
+    if (!a) return;
+    this.t = a.from;
+    this.tape.seek(ctx, a.from);
+  }
+
+  /** Moves the recording on. Returns the game seconds shown. */
+  step(ctx: GameContext, dt: number): number {
+    if (this.n < 0 || (this.angle && this.t >= this.angle.to)) this.cut(ctx);
+    const a = this.angle;
+    if (!a) return 0;
+    const pace = a.pace(this.t), go = Math.min(a.to - this.t, dt * pace), seat = a.seat;
+    ctx.timeScale = pace;
+    // In the seat we hear our own driver, and only them.
+    this.tape.play(ctx, this.t + go, false, seat && ((c) => c.kind === 'voice' && (c.data as { vehicle?: Vehicle }).vehicle === seat.car));
+    if (seat) this.cry(ctx, seat, this.t, this.t + go);
+    this.t += go; this.clock += dt;
+    return go;
+  }
+
+  /** The driver sees it, babbles louder and louder, and screams as it lands. */
+  private cry(ctx: GameContext, s: Strike, was: number, now: number): void {
+    const sees = Math.max(this.angle!.from + 0.15, s.t - 1.5), groans = s.t + 0.3;
+    const say = (kind: GameEvents['voice']['kind'], seconds: number) => {
+      s.car.toWorld(s.car.spec.seat[0], s.car.spec.seat[1] + 0.73, s.car.spec.seat[2], A);
+      this.tape.say({ kind, position: A.clone(), pitch: this.tape.pitchOf(s.car) ?? 160, seconds, seed: this.seed, vehicle: s.car });
+    };
+    if (was <= sees && now > sees) say('panic', s.t - sees);
+    if (was <= groans && now > groans) say('groan', 0.9);
+  }
+
+  /** Points the view for the frame that was just put back. Call after `step`. */
+  aim(dt: number): View {
+    const v = this.view;
+    v.up = v.focus = undefined;
+    this.angle?.look(this.t, this.fresh ? 0 : dt, v);
+    this.fresh = false;
+    return v;
+  }
+}
