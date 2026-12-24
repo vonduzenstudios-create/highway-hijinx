@@ -24,7 +24,7 @@ function rig(cars: Vehicle[], items: Item[] = [], seed = 1) {
       for (const c of cars) c.preStep(16 * H);
       ctx.physics.step(16);
       for (const c of cars) c.postStep(16 * H);
-      damage.postStep(ctx);
+      damage.postStep(ctx, 16 * H);
       for (const i of items) i.sync();
       ctx.time += 16 * H;
     }
@@ -124,6 +124,16 @@ describe('items', () => {
       expect(top, `${id} ${k}`).toBeLessThan(1);
       expect(Math.abs(i.position.z), `${id} ${k}`).toBeLessThan(16);
     }
+  });
+  it('fall asleep in a heap, and wake when something lands on it', () => {
+    const w = new PhysicsWorld(), drop = (id: string, y: number) => { const i = new Item(CATALOG.find((c) => c.id === id)!); i.launch(new Vector3(0, y, 0), new Quaternion(), new Vector3(), new Vector3()); w.add(i.body); return i; };
+    const heap = [drop('cinder-block', 0.3), drop('cinder-block', 0.7), drop('microwave', 1.1)];
+    for (let t = 0; t < 12; t += 16 * H) w.step(16);
+    expect(heap.map((i) => i.body.mode)).toEqual(['asleep', 'asleep', 'asleep']);
+    drop('anvil', 3);
+    let woke = false;
+    for (let t = 0; t < 1.5; t += 16 * H) { w.step(16); woke ||= heap.some((i) => i.body.mode === 'soft'); }
+    expect(woke).toBe(true);
   });
   it('wreck the front of a car that meets a washing machine at 60 mph, without making energy', () => {
     for (const x of [0, 0.6]) {

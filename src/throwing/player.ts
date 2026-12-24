@@ -3,6 +3,7 @@ import type { GameContext, System } from '../core/context';
 import { BRIDGE } from '../world/road';
 import { CATALOG } from './catalog';
 import type { ItemSystem } from './items';
+import { model } from './stock';
 
 const EYE = 1.68;
 
@@ -110,7 +111,7 @@ export class Player implements System {
     // The item in hand.
     if (this.heldId !== this.selected) {
       if (this.held) c.remove(this.held);
-      this.held = CATALOG[this.selected].build();
+      this.held = model(CATALOG[this.selected]);
       this.heldId = this.selected;
       c.add(this.held);
     }

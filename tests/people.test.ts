@@ -30,7 +30,7 @@ function road(...at: [lane: number, z: number, speed: number][]) {
     drivers.preStep(ctx, DT); for (const v of cars) v.preStep(DT);
     ctx.physics.step(16);
     for (const v of cars) v.postStep(DT);
-    damage.postStep(ctx); for (const i of ctx.items) i.sync();
+    damage.postStep(ctx, DT); for (const i of ctx.items) i.sync();
     ctx.time += DT;
   };
   const run = (until: () => boolean, max: number) => { for (const end = ctx.time + max; ctx.time < end && !until();) step(); return until(); };

@@ -4,7 +4,6 @@ import {
 } from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import type { GameContext } from '../core/context';
-import { nodeIndex } from '../vehicles/lattice';
 import type { Vehicle } from '../vehicles/vehicle';
 import { Crowd, MAX_PEOPLE, type Figure } from './people/crowd';
 import { Face } from './people/face';
@@ -223,19 +222,10 @@ function palmOut(rest: readonly Vector3[], out: Vector3): Vector3 {
 
 /** Where the seat has ended up in the car's frame once the body has bent. */
 function seatIn(v: Vehicle, out: Vector3): void {
-  const [x, y, z] = v.spec.seat, { stations, rest } = v.lattice, X4 = v.body.x;
+  const [x, y, z] = v.spec.seat;
   out.set(x, y, z);
   if (v.driven) return;
-  // Floor and sill nodes on the driver's side, either end of the seat.
-  let k = 0;
-  while (k < stations.length - 2 && z > stations[k + 1]) k++;
-  const f = (z - stations[k]) / (stations[k + 1] - stations[k]);
-  let dx = 0, dy = 0, dz = 0;
-  for (const [i, w] of [[2, 0.5], [3, 0.5]] as const) for (const [q, u] of [[k, 1 - f], [k + 1, f]] as const) {
-    const n = nodeIndex(i, 0, q) * 3;
-    v.toLocal(P.set(X4[n], X4[n + 1], X4[n + 2]), L);
-    dx += (L.x - rest[n]) * w * u; dy += (L.y - rest[n + 1]) * w * u; dz += (L.z - rest[n + 2]) * w * u;
-  }
-  const m = Math.min(1, 0.35 / Math.max(1e-6, Math.hypot(dx, dy, dz)));
-  out.x += dx * m; out.y += Math.max(-0.05, Math.min(0.12, dy * m)); out.z += dz * m;
+  // The floor carries the seat. People still need room, so it only goes so far.
+  v.toLocal(v.deform(x, 0.3, z, P), L).sub(P.set(x, 0.3, z)).clampLength(0, 0.35);
+  out.x += L.x; out.y += Math.max(-0.05, Math.min(0.12, L.y)); out.z += L.z;
 }

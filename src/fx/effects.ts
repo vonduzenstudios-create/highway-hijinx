@@ -144,6 +144,7 @@ export class Effects implements System {
       for (const c of [this.glass, this.bits, this.wet, this.shards]) c.update(dt, this.surfaces);
       this.sparks.update(dt); this.marks.update(dt, ctx.vehicles);
     }
+    this.items?.rubble.sync();
     this.smoke.update(dt, ctx.time, ctx.camera, ctx.scene);
   }
 
@@ -159,7 +160,7 @@ export class Effects implements System {
       this.leaking.set(v, age);
       // Coolant boils off hard at first, then dribbles away.
       const steam = Math.exp(-age / 25);
-      if (r() < 0.55 * steam) {
+      if (!v.fire && r() < 0.55 * steam) {
         v.toWorld(rnd(0.5), v.spec.noseY + 0.05, v.spec.frontAxle + 0.2, v3);
         this.smoke.add({ x: v3.x, y: v3.y, z: v3.z, vx: vx * 0.6 + rnd(0.4), vy: 0.9 + r() * 1.3 * steam, vz: vz * 0.6 + rnd(0.4), size: 0.13, grow: 0.95, life: 1.6 + r() * 2.6, color: 0xeef0f2, alpha: 0.3, rise: 0.75 }, r);
       }

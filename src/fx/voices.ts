@@ -7,21 +7,22 @@ import INFO from './voices/voices.json';
 
 type Cry = GameEvents['voice'];
 type Kind = Cry['kind'];
-/** One recorded cry. `peak` is when the scream breaks out, seconds. */
+/** One recorded cry. `peak` is when the scream breaks out, or how long a laugh lasts, seconds. */
 export interface Take { name: string; who: string; kind: Kind; pitch: number; peak: number }
 
 export const TAKES: Take[] = Object.entries(INFO).map(([name, t]) => {
   const [who, k] = name.split('-');
   return { name, who, kind: k.replace(/\d+$/, '') as Kind, ...t };
 });
-const PEOPLE = [...new Map(TAKES.map((t) => [t.who, t.pitch]))];
 
-/** The same person always gets the same voice; the same seed gets the same words. A panic picks words that fit the time left. */
-export function choose(kind: Kind, pitch: number, seconds: number, seed: number): Take {
-  const who = PEOPLE.reduce((a, b) => (Math.abs(Math.log(b[1] / pitch)) < Math.abs(Math.log(a[1] / pitch)) ? b : a))[0];
-  let of = TAKES.filter((t) => t.who === who && t.kind === kind);
-  if (kind === 'panic') of = of.sort((a, b) => Math.abs(a.peak - seconds) - Math.abs(b.peak - seconds)).slice(0, 2);
-  return of[Math.floor(mulberry(seed)() * of.length)];
+/** The same person always gets the same voice; the same seed gets the same words. A panic picks words that fit the time left, a laugh one of the right length. */
+export function choose(kind: Kind, pitch: number, seconds: number, seed: number): Take | undefined {
+  let of = TAKES.filter((t) => t.kind === kind);
+  if (!of.length) return undefined;
+  const { who } = of.reduce((a, b) => (Math.abs(Math.log(b.pitch / pitch)) < Math.abs(Math.log(a.pitch / pitch)) ? b : a));
+  of = of.filter((t) => t.who === who);
+  if (kind === 'panic' || kind === 'laugh') of = of.sort((a, b) => Math.abs(a.peak - seconds) - Math.abs(b.peak - seconds)).slice(0, 2);
+  return of[kind === 'laugh' ? Math.abs(seed) % of.length : Math.floor(mulberry(seed)() * of.length)]; // laughs take turns
 }
 
 const GRAIN = 2048, HOP = GRAIN / 2, REACH = Math.round(0.011 * RATE);
@@ -67,6 +68,13 @@ export class Stretch {
   }
 }
 
+/** How much slower or faster to play so that a scream or laugh fills its time. Small differences are left alone. */
+function fit(kind: Kind, long: number, seconds: number): number {
+  const k = long / Math.max(0.1, seconds);
+  if (kind === 'scream') return Math.max(0.6, Math.min(1, k));
+  return kind === 'laugh' && Math.abs(k - 1) > 0.15 ? Math.max(0.7, Math.min(1.4, k)) : 1;
+}
+
 interface Mouth {
   s: Stretch; x: Float32Array; key: object; car?: Vehicle; at: Vector3; mine: boolean; bent: number; stretch: number; loud: number;
   /** Game seconds since the recording's start; negative while waiting to begin. */
@@ -76,7 +84,7 @@ interface Mouth {
   air: BiquadFilterNode; gain: GainNode; pan: PannerNode;
 }
 
-const MOUTHS = 7, AHEAD = 0.11, LOUD: Record<Kind, number> = { gasp: 0.5, groan: 0.55, shout: 1, scream: 1.25, panic: 1.25 };
+const MOUTHS = 7, AHEAD = 0.11, LOUD: Record<Kind, number> = { gasp: 0.5, groan: 0.55, shout: 1, laugh: 1.35, scream: 1.25, panic: 1.25 };
 const P = new Vector3();
 
 /** Everyone currently crying out. One voice per car, following it, in game time. */
@@ -88,9 +96,9 @@ export class Voices {
   add(name: string, x: Float32Array): void { this.clips.set(name, x); }
 
   cry(ctx: GameContext, ac: AudioContext, out: AudioNode, wet: AudioNode, e: Cry): void {
-    const take = choose(e.kind, e.pitch, e.seconds, e.seed ?? this.count++ * 7919), x = this.clips.get(take.name), d = e.position.distanceTo(ctx.camera.position);
+    const take = choose(e.kind, e.pitch, e.seconds, e.seed ?? this.count++ * 7919), x = take && this.clips.get(take.name), d = e.position.distanceTo(ctx.camera.position);
     if (e.vehicle) for (const m of this.mouths.filter((q) => q.car === e.vehicle)) this.hush(ac, m);
-    if (!x || d > 90) return;
+    if (!take || !x || d > 90) return;
     const loud = LOUD[e.kind] / Math.max(9, d);
     if (this.mouths.length >= MOUTHS) {
       const q = this.mouths.reduce((a, b) => (a.loud < b.loud ? a : b));
@@ -105,7 +113,7 @@ export class Voices {
     const clock = e.kind === 'panic' ? take.peak - e.seconds : 0;
     const m: Mouth = {
       s: new Stretch(x, Math.max(0, clock) * RATE), x, key: e, car: e.vehicle, at: e.position.clone(), mine: d < 1.2, clock, t: 0, loud, air, gain, pan,
-      bent: Math.max(0.84, Math.min(1.19, e.pitch / take.pitch)), stretch: e.kind === 'scream' ? Math.max(0.6, Math.min(1, x.length / RATE / Math.max(0.1, e.seconds))) : 1,
+      bent: Math.max(0.84, Math.min(1.19, e.pitch / take.pitch)), stretch: fit(e.kind, x.length / RATE, e.seconds),
     };
     if (m.car) m.at.copy(m.car.toLocal(m.at, new Vector3()));
     this.mouths.push(m);

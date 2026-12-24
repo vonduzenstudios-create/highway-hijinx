@@ -1,5 +1,6 @@
 import { SoftBody, type BeamDef } from '../physics/softbody';
-import { halfWidthAt, topline, type VehicleSpec } from './spec';
+import { shapeFor } from './shape';
+import type { VehicleSpec } from './spec';
 
 /** Nodes sit this far inside the visible surface, and their spheres reach out to it. */
 export const INSET = 0.2;
@@ -36,6 +37,7 @@ export function latticeFor(s: VehicleSpec): Lattice {
 }
 
 function build(s: VehicleSpec): Lattice {
+  const shape = shapeFor(s);
   const z0 = -s.length / 2 + INSET, z1 = s.length / 2 - INSET;
   const nz = Math.round((z1 - z0) / 0.48) + 1;
   const stations = Array.from({ length: nz }, (_, k) => z0 + ((z1 - z0) * k) / (nz - 1));
@@ -51,10 +53,10 @@ function build(s: VehicleSpec): Lattice {
   const levelShare = [0.46, 0.38, 0.16];
   let sum = 0;
   for (let k = 0; k < nz; k++) {
-    const z = stations[k], yLo = s.clearance + INSET, yHi = Math.max(topline(s, z) - INSET, yLo + 0.2);
+    const z = stations[k], yLo = s.clearance + INSET, yHi = Math.max(shape.topY(z) - INSET, yLo + 0.2);
     const yMid = Math.min((yLo + yHi) / 2, s.beltY - 0.12);
     [yLo, yMid, yHi].forEach((y, j) => {
-      const w = halfWidthAt(s, z, y) - INSET;
+      const w = Math.max(0.3, shape.halfAt(y, z) - INSET);
       for (let i = 0; i < NX; i++) {
         const q = nodeIndex(i, j, k);
         rest[q * 3] = w * (-1 + (2 * i) / (NX - 1));

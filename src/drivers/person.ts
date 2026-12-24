@@ -131,6 +131,7 @@ export class Person {
     const stuck = v.crashed ? v.speed < 0.4 : this.brain.waiting > 14 + 20 * this.quirk && this.quirk < 0.45;
     if (!stuck || !this.conscious || this.brain.dazed(ctx)) { this.leaveAt = Infinity; return; }
     if (this.leaveAt === Infinity) { this.leaveAt = t + 0.9 + 3.2 * this.quirk + this.brain.injury * 5; return; }
+    if (v.fire > 0) this.leaveAt = Math.min(this.leaveAt, t + 0.6);
     if (t < this.leaveAt) return;
     this.leaveAt = t + 0.8;
     if (v.up.y < 0.8 || v.doorJammed || !this.doorway(ctx, scene)) return;
@@ -198,7 +199,7 @@ export class Person {
   /** What to do next, given temper and what has already been done. */
   private next(ctx: GameContext, scene: Scene): void {
     const n = this.done++, T = this.brain.traits, r = ctx.random();
-    if (n === 0) this.begin(ctx, scene, T.nerve < 0.2 ? 'refuge' : 'inspect');
+    if (n === 0) this.begin(ctx, scene, T.nerve < 0.2 || this.car.fire > 0 ? 'refuge' : 'inspect');
     else if (scene.culprit && (n === 1 || r < 0.35) && T.nerve > 0.25) this.begin(ctx, scene, 'rant');
     else if (r < 0.45) this.begin(ctx, scene, 'call');
     else if (r < 0.7) this.begin(ctx, scene, 'film');

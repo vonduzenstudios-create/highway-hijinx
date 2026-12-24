@@ -8,7 +8,7 @@
 Two free speech engines read made-up words calmly. The WORLD vocoder then takes the voice apart, and this script
 performs it: pitch climbs and wobbles, words rush, the last vowel is held and torn into a scream, the timbre gets
 the bright, hard edge of someone at full volume. The words are ours; none come from another game.
-`voices.json` lists every take with the voice's pitch and when its scream breaks out.
+`voices.json` lists every take with the voice's pitch and when its scream breaks out (for a laugh, its length).
 """
 import json, os, subprocess, sys
 import numpy as np
@@ -180,8 +180,62 @@ def perform(x, r, kind, size, base, rng):
     return y * 0.9, (t0 + 0.12 if kind in ('panic', 'scream') else 0.0), f
 
 
+def save(name, y):
+    out = os.path.join(WORK, name + '.out.wav'); sf.write(out, y, RATE)
+    subprocess.run(['ffmpeg', '-v', 'error', '-y', '-i', out, '-ac', '1', '-ar', '44100', '-b:a', '56k', '-map_metadata', '-1', os.path.join(OUT, name + '.mp3')], check=True)
+
+
+# The man on the bridge. id: how many "ha"s, pitch at the start and end against his speaking voice, vowel (0 open, 1 narrow).
+LAUGHS = {'laugh1': (4, 1.75, 1.45, 0.0), 'laugh2': (4, 2.0, 1.55, 0.75), 'laugh3': (6, 2.35, 1.5, 0.0), 'laugh4': (6, 1.9, 1.35, 0.35)}
+
+
+def laugh(x, r, size, base, count, high, low, narrow, rng):
+    """Breath, voice, breath, voice, five times a second: built from the open vowel of one spoken "ha"."""
+    f0, t = pw.harvest(x, r, f0_floor=60, f0_ceil=420, frame_period=HOP * 1000)
+    sp = pw.cheaptrick(x, f0, t, r)
+    c = held_vowel(f0, sp, r)
+    beat, tail = 0.2, 0.1
+    N = int((count * beat + tail) / HOP); T = np.arange(N) * HOP
+    k = np.minimum((T / beat).astype(int), count - 1); at = T - k * beat  # which ha, and how far into it
+    last = k == count - 1
+    span = np.where(last, beat + tail, beat)
+    voiced = (at > 0.05) & (at < span - 0.035)
+    u = np.clip((at - 0.05) / (span - 0.085), 0, 1)
+    each = 1 + 0.05 * rng.standard_normal(count)
+    arc = low + (high - low) * (1 - k / max(1, count - 1)) ** 0.8
+    if count > 4: arc = arc * np.array([0.86, 1.0, 1.04, 1.02, 0.98, 0.95])[k]  # the big one swells first
+    shake = gaussian_filter1d(rng.standard_normal(N), 2.2); shake /= shake.std()
+    f = base * arc * each[k] * (1.1 - 0.24 * u) * (1 + 0.012 * shake)
+    f = np.where(voiced, f, 0.0)
+    loud = np.where(voiced, np.exp(-1.7 * u) * smooth(at, 0.045, 0.085), 0) + 0.13 * smooth(at, 0, 0.02) * (1 - smooth(at, 0.05, 0.08)) + 0.05 * (u >= 1)
+    loud *= (1 - 0.3 * k / count) * (0.94 + 0.06 * rng.standard_normal(count))[k]
+    hz = np.linspace(0, r / 2, sp.shape[1])
+    S, A = np.empty((N, len(hz))), np.empty((N, len(hz)))
+    for i in range(N):
+        q = np.log(sp[int(np.clip(c + 5 * np.sin(i * 0.31), 0, len(sp) - 1))] + 1e-16)
+        # A narrower vowel, "heh": the first resonance drops, the second climbs.
+        w = 1.14 - 0.3 * narrow * np.exp(-((hz / 900) ** 2)) + 0.22 * narrow * np.exp(-(((hz - 1900) / 700) ** 2))
+        v = np.interp(np.clip(hz / (size * w), 0, r / 2), hz, q)
+        bright = 7 * smooth(hz, 700, 2600) * (1 - 0.4 * u[i])
+        S[i] = np.exp(v + (bright + 20 * np.log10(loud[i] + 1e-4)) / 4.343)
+        A[i] = np.clip(0.02 + (0.3 + 0.35 * u[i]) * smooth(hz, 900, 5500), 0, 1) if voiced[i] else 1.0
+    y = pw.synthesize(f, S, A, r, HOP * 1000)
+    y = resample_poly(y, 441, 160)
+    y = sosfilt(butter(2, 110, 'highpass', fs=RATE, output='sos'), y); y /= np.abs(y).max()
+    y = np.tanh(y * 1.9); y /= np.abs(y).max()
+    fade = int(0.03 * RATE); y[-fade:] *= np.linspace(1, 0, fade)
+    # The game trims silence at the front, so begin with audible breath.
+    return y * 0.9, count * beat + tail
+
+
 def main():
     takes = {}
+    engine, voice, size, base = WHO['m2']
+    x, r = speak(engine, voice, 'Ha! Haah!', os.path.join(WORK, 'ha.wav'))
+    for i, (name, shape) in enumerate(LAUGHS.items()):
+        y, length = laugh(x, r, size, base, *shape, np.random.default_rng(40 + i))
+        takes['m2-' + name] = {'pitch': base, 'peak': round(length, 3)}
+        save('m2-' + name, y)
     for w, (engine, voice, size, base) in WHO.items():
         count = {}
         for j, (kind, text) in enumerate(SAY[w]):
@@ -189,8 +243,7 @@ def main():
             name = f'{w}-{kind}{count[kind]}'
             x, r = speak(engine, voice, text, os.path.join(WORK, name + '.wav'))
             y, peak, f = perform(x, r, kind, size, base, np.random.default_rng(j * 7 + len(w) + ord(w[0]) + int(w[1])))
-            out = os.path.join(WORK, name + '.out.wav'); sf.write(out, y, RATE)
-            subprocess.run(['ffmpeg', '-v', 'error', '-y', '-i', out, '-ac', '1', '-ar', '44100', '-b:a', '56k', '-map_metadata', '-1', os.path.join(OUT, name + '.mp3')], check=True)
+            save(name, y)
             takes[name] = {'pitch': base, 'peak': round(peak, 3)}
             v = f[f > 0]
             print(f"{name:12} {len(y) / RATE:.2f}s scream at {peak:.2f}s  pitch {np.percentile(v, 5):.0f} / {np.median(v):.0f} / {v.max():.0f}")

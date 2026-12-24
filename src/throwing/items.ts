@@ -3,6 +3,8 @@ import type { GameContext, System } from '../core/context';
 import { corners, wheelDef, type ItemDef } from './catalog';
 import { fracture, splitParts, type Piece } from './fracture';
 import { Item } from './item';
+import { Rubble } from './rubble';
+import { wholeModel } from './stock';
 
 const MAX_ITEMS = 70;
 /** Pieces lighter than this are drawn and tumble, but are too small to trouble a car. kg */
@@ -19,10 +21,13 @@ export interface Shard { object: Object3D; position: Vector3; velocity: Vector3;
 export class ItemSystem implements System {
   /** Effects takes the light pieces from here. */
   onShard?: (s: Shard) => void;
+  /** Draws the broken pieces. Whoever moves them last calls `sync()`. */
+  rubble!: Rubble;
   private hurt = new Map<Item, { impulse: number; point: Vector3; normal: Vector3 }>();
   private broken = new Map<string, Piece[][]>();
 
   init(ctx: GameContext): void {
+    this.rubble = new Rubble(ctx.scene);
     const touch = (i: Item, impulse: number, point: Vector3, normal: Vector3) => {
       i.airborne = false;
       const h = this.hurt.get(i);
@@ -69,7 +74,7 @@ export class ItemSystem implements System {
     let sets = this.broken.get(def.id);
     if (!sets) this.broken.set(def.id, (sets = []));
     if (sets.length < 3) {
-      const o = def.build();
+      const o = wholeModel(def);
       sets.push(def.breaks.how === 'parts' ? splitParts(o) : fracture(o, def.breaks.count, def.breaks.inside(), ctx.random));
       return sets[sets.length - 1];
     }
@@ -102,7 +107,11 @@ export class ItemSystem implements System {
     ctx.events.emit('itemBroke', { item: it, point, velocity: it.velocity });
     if (!d.breaks) return;
     const pieces = this.prepare(ctx, d)!;
-    pieces.forEach((p, i) => this.release(ctx, it, { ...p, object: p.object.clone() }, r, 0.6 + blow * 0.12, i < SOLID_COUNT));
+    pieces.forEach((p, i) => {
+      const object = p.object.clone();
+      this.rubble.adopt(object);
+      this.release(ctx, it, { ...p, object }, r, 0.6 + blow * 0.12, i < SOLID_COUNT);
+    });
     this.remove(ctx, it);
   }
 

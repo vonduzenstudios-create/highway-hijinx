@@ -1,5 +1,5 @@
 import { Vector3 } from 'three';
-import { halfWidthAt, topline } from '../vehicles/spec';
+import { halfWidthAt, topline } from '../vehicles/shape';
 import type { Vehicle } from '../vehicles/vehicle';
 import { groundHeight, RAIL_X } from '../world/road';
 

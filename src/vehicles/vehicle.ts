@@ -2,6 +2,8 @@ import { Color, Matrix4, Vector3 } from 'three';
 import type { SoftBody } from '../physics/softbody';
 import { H } from '../physics/world';
 import { buildVehicleBody, latticeFor, nodeIndex, NX, type Lattice } from './lattice';
+import { makeParts, type Part } from './parts';
+import { deform } from './bend';
 import type { VehicleSpec } from './spec';
 
 /** What a driver can do. The driver module writes this; the vehicle reads it. */
@@ -11,7 +13,8 @@ export interface VehicleControls {
   /** Road-wheel angle in radians, positive turns left */ steer: number;
   hazards: boolean;
   horn: boolean;
-  /** Driver's door: 0 shut .. 1 wide open. */ door: number;
+  /** Driver's door: 0 shut, 1 wide open. Does nothing while the door is jammed. */
+  door: number;
 }
 
 export interface Wheel {
@@ -41,7 +44,10 @@ export type GlassPane = keyof typeof Glass;
 
 export interface Dent { x: number; y: number; z: number; radius: number; depth: number; dx: number; dy: number; dz: number }
 
+export interface Splat { x: number; y: number; z: number; radius: number; color: number; wet: number }
+
 export const MAX_DENTS = 12;
+export const MAX_SPLATS = 6;
 const SAG = 0.075, DAMPER = 4200, GRIP = 0.95, SLIDE_GRIP = 0.72, GRAVITY = 9.81;
 
 export class Vehicle {
@@ -70,13 +76,29 @@ export class Vehicle {
   damage = 0;
   /** True from the first real impact on. */
   crashed = false;
-  /** The frame is too bent for the driver's door to open. */
-  doorJammed = false;
   crackedGlass = 0;
   brokenGlass = 0;
   /** Bits: 1 front left, 2 front right, 4 rear left, 8 rear right. */
   brokenLamps = 0;
   dents: Dent[] = [];
+  /** Where the windscreen was struck (rest frame) and the size of the hole, metres. */
+  readonly glassHit = new Vector3();
+  glassHole = 0;
+  /** Paint, juice or flour on the body: rest-frame metres, hex colour, wet 1 .. dry 0. At most MAX_SPLATS. */
+  splats: Splat[] = [];
+  /** Doors, lids, bumpers and so on, in the order of PARTS. */
+  readonly parts: Part[];
+  /** Seconds until a holed radiator stops the engine. Infinity while it is whole. */
+  leak = Infinity;
+  /** Size of the engine fire, 0..1. */
+  fire = 0;
+  /** 0 clean .. 1 burnt out. */
+  soot = 0;
+  /** Road film, 0..1. Looks only. */
+  dirt = 0;
+  plate = 0;
+  /** The driver's door cannot be opened from inside. */
+  doorJammed = false;
   /** Lane bookkeeping, owned by traffic. */
   lane = 0;
   dir: 1 | -1 = 1;
@@ -100,6 +122,7 @@ export class Vehicle {
     this.body = buildVehicleBody(spec, this);
     this.body.applyForces = (h) => this.softForces(h);
     this.color = new Color(color);
+    this.parts = makeParts(spec);
     const track = spec.width / 2 - 0.13;
     const rest = this.lattice.rest;
     this.yLow = rest[1];
@@ -153,6 +176,9 @@ export class Vehicle {
     return out.set(x * e[0] + y * e[1] + z * e[2], x * e[4] + y * e[5] + z * e[6], x * e[8] + y * e[9] + z * e[10]);
   }
 
+  /** World position of a point of the undamaged car after the body has bent. */
+  deform(x: number, y: number, z: number, out = new Vector3()): Vector3 { return deform(this, x, y, z, out); }
+
   addDent(d: Dent): void {
     // A second blow in the same place deepens the dent; it does not stack another one on top.
     for (const o of this.dents) {
@@ -198,7 +224,8 @@ export class Vehicle {
       w.spin += w.spinRate * dt;
       if (!w.attached) continue;
       this.hub(w, w.pos);
-      if (!this.driven) w.pos.y += Math.min(0.1, w.comp);
+      // Springs only droop so far once the body is lifted off the road.
+      if (!this.driven) w.pos.y += Math.max(-0.11, Math.min(0.1, w.comp));
     }
   }
 
