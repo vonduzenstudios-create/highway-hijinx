@@ -8,6 +8,9 @@
 .rd-tally strong { font-size: clamp(32px, 5vw, 56px); line-height: 1.05; font-weight: 700; margin-bottom: 6px; }
 .rd-tally.on { opacity: 1; }
 .rd-skip { position: fixed; right: 24px; bottom: 24px; text-shadow: 0 1px 5px #000c; opacity: 0; transition: opacity .4s; pointer-events: none; }
+.rd-tag { position: fixed; left: clamp(20px, 5vw, 64px); top: clamp(20px, 5vh, 44px); display: flex; align-items: baseline; gap: 12px; font-size: 18px; text-shadow: 0 1px 6px #000c; opacity: 0; pointer-events: none; }
+.rd-tag strong { font-size: 24px; font-weight: 700; }
+.rd-tag.on { opacity: 1; }
 .rd-veil { position: fixed; inset: 0; background: #000; opacity: 0; pointer-events: none; }
 .cinematic .rd-top, .cinematic .rd-hint, .cinematic #items, .cinematic #dot, .cinematic #bar, .cinematic #slow { opacity: 0; pointer-events: none; }
 .cinematic #items button { pointer-events: none; }

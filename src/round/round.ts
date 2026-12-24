@@ -1,18 +1,23 @@
 import { Mesh, InstancedMesh, Raycaster, Vector3, type Object3D } from 'three';
 import type { GameContext, System } from '../core/context';
+import type { GameEvents } from '../core/events';
 import type { Player } from '../throwing/player';
-import type { Vehicle } from '../vehicles/vehicle';
 import { BRIDGE } from '../world/road';
 import { Figure } from './figure';
 import { RoundHud } from './hud';
 import { RoundRules } from './rules';
 import { footing, planRoute, Runner, type Trunk } from './runner';
-import { craneShot, pickWrecks, revealShot, smooth, wreckShot, type Shot, type View } from './shots';
+import { Witness } from './incident';
+import { GLOAT, LAUGHS } from './gloat';
+import { planReplay, Replay, type Eyes } from './replay';
+import { revealShot, smooth, type Shot, type View } from './shots';
+import { Tape, type Stage } from './tape';
 
+/** `aftermath` is the instant replay and the flight back to the bridge. */
 export type Phase = 'play' | 'aftermath' | 'getaway';
 
 /** What the round needs from the rest of the game. */
-export interface RoundHost {
+export interface RoundHost extends Stage {
   player: Player;
   /** Tree trunks, and the solid ground to run on. */
   environment: { trunks?: Trunk[]; group: Object3D };
@@ -20,15 +25,19 @@ export interface RoundHost {
   gfx: object;
   /** Empties the road and fills it with fresh traffic. */
   restart(): void;
+  /** Clears smoke, debris and sound, for a jump in time. */
+  wipe(): void;
+  /** Moves smoke and debris on without drawing them. */
+  settle(dt: number): void;
 }
 
 const SUN = new Vector3(0.62, 0.56, 0.62).normalize();
-const CLOSEUPS = 3, FADE = 0.7;
+const FADE = 0.7, DIP = 0.22;
 interface Lens { post?: { focus: number | null } }
 const P = new Vector3(), Q = new Vector3();
 
 /**
- * The shape of a game: a handful of throws, the pile-up, a camera tour of the damage, the
+ * The shape of a game: a handful of throws, the pile-up, an instant replay from several angles, the
  * character running for the trees, and a fresh road. Runs after Player so it can take the camera.
  */
 export class RoundSystem implements System {
@@ -40,8 +49,12 @@ export class RoundSystem implements System {
   readonly runner = new Runner();
   private figure: Figure | null = null;
   private hud: RoundHud | null = null;
-  private shots: Shot[] = [];
-  private shot = 0;
+  readonly tape: Tape;
+  readonly witness = new Witness();
+  /** The replay while it runs. */
+  private show: Replay | null = null;
+  /** The flight back to the bridge after it. */
+  private reveal: Shot | null = null;
   private clock = 0;
   /** Seconds since the getaway began. */
   private away = 0;
@@ -54,7 +67,10 @@ export class RoundSystem implements System {
   private playFov = 65;
   private passing: Shot | null = null;
 
-  constructor(private host: RoundHost) {}
+  constructor(private host: RoundHost) { this.tape = new Tape(host); }
+
+  /** While true the simulation stands still and `replay` supplies the picture. */
+  get replaying(): boolean { return !!this.show; }
 
   get cinematic(): boolean { return this.phase !== 'play'; }
 
@@ -65,6 +81,7 @@ export class RoundSystem implements System {
     this.figure.group.visible = false;
     ctx.scene.add(this.figure.group);
     this.hud.round(1); this.hud.throws(r.left);
+    this.tape.listen(e); this.witness.listen(e, () => ctx.time);
     e.on('itemThrown', () => { if (playing()) { r.thrown(ctx.time); this.hud!.throws(r.left); } });
     // Counted through the aftermath too: the pile-up may still be growing.
     e.on('vehicleCrashed', ({ speed }) => { if (this.enabled) r.crashed(ctx.time, speed); });
@@ -80,7 +97,9 @@ export class RoundSystem implements System {
 
   /** Straight to a fresh road. */
   next(ctx: GameContext): void {
+    this.endReplay(ctx);
     this.host.restart();
+    this.tape.clear(); this.witness.clear(); this.reveal = null;
     this.rules.start();
     if (this.cinematic) this.number++;
     this.set(ctx, 'play');
@@ -94,45 +113,55 @@ export class RoundSystem implements System {
     this.skipAsked = this.nextAsked = false;
   }
 
-  /** Leaves the player's eyes and goes to look at what they did. */
+  /** Stops the world and shows what the player did, from several angles. */
   aftermath(ctx: GameContext): void {
-    const player = this.host.player, cam = ctx.camera;
-    this.playFov = cam.fov;
+    const player = this.host.player;
+    this.playFov = ctx.camera.fov;
     player.enabled = false;
     this.set(ctx, 'aftermath');
-    const wrecks = pickWrecks(ctx.vehicles, CLOSEUPS), spots = wrecks.map((v) => v.position.clone());
-    const all = ctx.vehicles.filter((v) => v.crashed && v.position.distanceTo(cam.position) < 170).map((v) => v.position.clone());
-    if (!spots.length) spots.push(new Vector3(player.pos.x, 0, -40));
-    if (!all.length) all.push(...spots);
-    // Climb toward the worst of it. Wrecks on the other side of the bridge get their turn later.
-    const main = all.filter((p) => Math.sign(p.z) === Math.sign(spots[0].z));
-    const middle = main.reduce((s, p) => s.add(p), new Vector3()).divideScalar(main.length).setY(0.8);
-    const spread = Math.max(...main.map((p) => p.distanceTo(middle)));
-    cam.updateMatrixWorld();
-    const who = new Vector3(player.pos.x, BRIDGE.deck + 1.35, player.pos.z);
-    this.shots = [
-      craneShot(cam.position, cam.getWorldDirection(P), cam.fov, middle, Math.min(60, spread)),
-      ...wrecks.map((v) => this.lazy(() => wreckShot(v, ctx.vehicles, SUN))),
-      revealShot(all, who),
-    ];
-    this.shot = this.clock = this.lift = 0;
+    this.clock = this.lift = 0; this.reveal = null;
     // The character stays at the rail, watching, where the player stood.
     this.runner.stand(player.pos.x, player.pos.z, player.pos.z > 0 ? 0 : Math.PI);
+    this.figure!.follow(this.runner);
     this.hud!.cinematic(true); this.hud!.say('');
+    const what = this.witness.pick(this.tape.start, this.tape.end);
+    if (!what) return;
+    const people = this.host.drivers as Eyes;
+    this.tape.open(ctx);
+    this.show = new Replay(planReplay(what, this.tape, people, SUN), this.tape, people, () => this.host.wipe());
+    this.figure!.group.visible = true;
   }
 
-  /** Plans a shot only when it starts, from where the cars are by then. */
-  private lazy(make: () => Shot): Shot {
-    let s: Shot | null = null;
-    return { seconds: 3.8, at: (t, out) => (s ??= make()).at(t, out) };
+  /** Puts the next recorded frame in place. Stands in for the simulation; returns the game seconds shown. */
+  replay(ctx: GameContext, realDt: number): number {
+    const show = this.show!, dt = Math.min(0.1, realDt), before = show.angle;
+    if (this.skipAsked) { this.skipAsked = false; this.endReplay(ctx); return 0; }
+    const step = show.step(ctx, dt);
+    if (show.done) { this.endReplay(ctx); return 0; }
+    if (show.angle !== before) this.hud!.angle(show.angle!.name);
+    return step;
+  }
+
+  /** Back to the present, with the road as littered as it was. */
+  private endReplay(ctx: GameContext): void {
+    if (!this.show) return;
+    const people = this.host.drivers as Eyes, tape = this.tape;
+    people.pointOfView = null;
+    this.show = null;
+    this.host.wipe();
+    tape.seek(ctx, tape.end - 9);
+    for (let t = tape.end - 9; t < tape.end; t += 0.12) { tape.play(ctx, t, true); this.host.settle(0.12); }
+    tape.close(ctx);
+    ctx.timeScale = 1;
+    this.hud!.angle('');
+    this.clock = 0;
   }
 
   private getaway(ctx: GameContext): void {
     this.set(ctx, 'getaway');
     this.away = 0; this.passing = null;
     this.hud!.report(null);
-    const g = this.runner.pos;
-    this.runner.run(planRoute(g, this.host.environment.trunks ?? [], this.ground()));
+    this.runner.gloat();
   }
 
   private set(ctx: GameContext, phase: Phase): void {
@@ -169,6 +198,7 @@ export class RoundSystem implements System {
     if (this.phase === 'play') this.play(ctx, dt, ask);
     else if (this.phase === 'aftermath') this.tour(ctx, dt, skip);
     else this.escape(ctx, dt, skip);
+    if (this.phase === 'play') this.tape.record(ctx);
     this.hud!.fade(this.veil);
   }
 
@@ -181,27 +211,35 @@ export class RoundSystem implements System {
       r.refill(); this.hud!.throws(r.left);
       this.hud!.say('Clean miss. Grab some more.'); this.hintUntil = t + 3.5;
     } else if ((verdict === 'aftermath' && p.charge === 0) || (ask && seen)) { this.aftermath(ctx); return; }
-    if (t > this.hintUntil) this.hud!.say(seen && r.throws >= 1 ? 'E to see the damage' : '');
+    if (t > this.hintUntil) this.hud!.say(seen && r.throws >= 1 ? 'E for the replay' : '');
   }
 
+  /** The replay, then the flight over the wreckage to the figure on the bridge. */
   private tour(ctx: GameContext, dt: number, skip: boolean): void {
-    this.clock += dt;
-    const last = this.shots.length - 1;
-    if (skip && this.shot < last) { this.shot = last; this.clock = 0; this.lift = 0; }
-    else if (this.clock >= this.shots[this.shot].seconds) {
-      if (this.shot === last) { this.getaway(ctx); this.escape(ctx, 0, false); return; }
-      this.shot++; this.clock = 0; this.lift = 0;
-    }
-    const s = this.shots[this.shot], v = this.view;
-    s.at(this.clock, v);
     this.runner.update(dt);
     this.figure!.follow(this.runner);
-    // Not while the camera is still inside his head.
-    this.figure!.group.visible = this.shot > 0 || this.clock > 0.8;
-    if (this.shot > 0 && this.shot < last) this.dodge(ctx, v, dt);
-    if (this.shot === 1 && this.clock < dt * 1.5) this.hud!.report(this.rules.tally);
-    if (this.shot === last) this.hud!.report(null);
-    this.apply(ctx, v, 1);
+    if (this.show) {
+      const v = this.show.aim(dt), a = this.show.angle!;
+      // A quick dip to black joins the angles.
+      const left = (a.to - ctx.time) / Math.max(0.1, ctx.timeScale);
+      this.veil = Math.max(1 - this.show.clock / DIP, 1 - left / DIP, 0);
+      if (!a.seat && a.name !== 'Going down') this.dodge(ctx, v, dt);
+      this.apply(ctx, v, a.seat ? 0.6 : 1);
+      this.lift = this.show.clock < dt * 1.5 ? 0 : this.lift;
+      return;
+    }
+    if (!this.reveal) {
+      const p = this.host.player.pos, spots = ctx.vehicles.filter((v) => v.crashed && Math.abs(v.position.z) < 170).map((v) => v.position.clone());
+      this.reveal = revealShot(spots.length ? spots : [new Vector3(p.x, 0, -40)], new Vector3(p.x, BRIDGE.deck + 1.35, p.z));
+      this.clock = 0; this.lift = 0; this.view.up = undefined;
+      this.hud!.report(this.rules.tally);
+    }
+    this.figure!.group.visible = true;
+    this.clock += dt;
+    this.veil = Math.max(0, 1 - this.clock / DIP);
+    if (skip || this.clock >= this.reveal.seconds) { this.getaway(ctx); this.escape(ctx, 0, false); return; }
+    this.reveal.at(this.clock, this.view);
+    this.apply(ctx, this.view, 1);
   }
 
   /** Rises over cars that drive or slide at the camera. */
@@ -217,9 +255,29 @@ export class RoundSystem implements System {
     v.pos.y += this.lift;
   }
 
+  /** He dabs, laughs three times at what he did, and only then thinks of leaving. */
+  private gloat(ctx: GameContext, dt: number): void {
+    const r = this.runner, t = this.away, v = this.view;
+    r.update(dt);
+    this.figure!.follow(r);
+    LAUGHS.forEach((l, i) => {
+      if (t < l.at || t - dt >= l.at) return;
+      const mouth = r.joints.head.p.clone().add(Q.set(Math.sin(r.yaw) * 0.12, 0.1, Math.cos(r.yaw) * 0.12));
+      ctx.events.emit('voice', { kind: 'laugh', position: mouth, pitch: 125, seconds: l.seconds, seed: i + 1 } as unknown as GameEvents['voice']);
+    });
+    // The camera snaps in with the dab and creeps closer while he laughs.
+    const chest = this.figure!.chest(r, P);
+    v.look.lerp(Q.copy(chest).setY(r.pos.y + 1.36), Math.min(1, dt * 5));
+    v.fov = 38 - 17 * smooth((t - 0.34) / 0.36) - 4 * smooth((t - 1.7) / 3.5);
+    this.apply(ctx, v, 1);
+    if (t >= GLOAT) { this.away = 0; r.run(planRoute(r.pos, this.host.environment.trunks ?? [], this.ground())); }
+  }
+
   /** He turns, runs along the bridge, then past a camera waiting where the grass begins. */
   private escape(ctx: GameContext, dt: number, skip: boolean): void {
     this.away += dt;
+    if (skip) { this.veil = 1; this.next(ctx); return; }
+    if (!this.runner.route) { this.gloat(ctx, dt); return; }
     const r = this.runner, t = this.away, v = this.view, FIRST = 2.9, SECOND = 8.4;
     if (t >= FIRST && !this.passing) { r.skipTo(Math.max(r.along, r.route!.offBridge - 4)); this.passing = this.passBy(); }
     if (this.passing && t > FIRST + 5.1 && t - dt <= FIRST + 5.1) r.glance = 1.2;
@@ -231,11 +289,11 @@ export class RoundSystem implements System {
       const e = smooth(t / FIRST);
       v.look.lerp(Q.copy(chest).setY(chest.y + 0.02), Math.min(1, dt * 7));
       v.pos.x += (chest.x - v.pos.x) * dt * 0.35 * e;
-      v.fov = 38;
+      v.fov += (38 - v.fov) * Math.min(1, dt * 3);
     } else this.passing.at(t - FIRST, v);
     this.apply(ctx, v, this.passing ? 1.6 : 1);
     this.veil = Math.max(this.veil, smooth((t - (FIRST + SECOND - FADE * 1.4)) / FADE));
-    if (skip || t >= FIRST + SECOND) { this.veil = 1; this.next(ctx); }
+    if (t >= FIRST + SECOND) { this.veil = 1; this.next(ctx); }
   }
 
   private passBy(): Shot {
@@ -274,18 +332,17 @@ export class RoundSystem implements System {
   private apply(ctx: GameContext, v: View, shake: number): void {
     const c = ctx.camera, t = performance.now() / 1000, d = v.pos.distanceTo(v.look), a = 0.0016 * shake * Math.min(d, 40);
     c.position.copy(v.pos);
-    c.up.set(0, 1, 0);
+    if (v.up) c.up.copy(v.up); else c.up.set(0, 1, 0);
     P.set(Math.sin(t * 1.3) + 0.6 * Math.sin(t * 2.9 + 1), Math.sin(t * 1.7 + 2) + 0.5 * Math.sin(t * 3.7), Math.sin(t * 1.1 + 4)).multiplyScalar(a).add(v.look);
     c.lookAt(P);
+    c.up.set(0, 1, 0);
     if (c.fov !== v.fov) { c.fov = v.fov; c.updateProjectionMatrix(); }
-    this.focus(d);
+    // Eyes refocus faster than any lens, so the driver's view stays sharp throughout.
+    this.focus(this.show?.angle?.seat ? null : v.focus ?? d);
   }
 
   private focus(metres: number | null): void {
     const post = (this.host.gfx as Lens).post;
     if (post) post.focus = metres;
   }
-
-  /** For scripts: the cars the tour would visit. */
-  highlights(ctx: GameContext): Vehicle[] { return pickWrecks(ctx.vehicles, CLOSEUPS); }
 }

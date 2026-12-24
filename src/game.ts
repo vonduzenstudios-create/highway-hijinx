@@ -35,13 +35,19 @@ export class Game {
   readonly catalog = CATALOG;
   /** Run order matters: drivers decide, traffic moves, then damage reads the contacts. */
   private systems: System[];
+  /** What effects and sound listen to: live events, and recorded ones during the instant replay. */
+  private readonly stage = { effects: new EventBus(), audio: new EventBus() };
   private owed = 0;
   /** Milliseconds the last frame spent on simulation. */
   simMs = 0;
 
   constructor(canvas: HTMLCanvasElement, opts: GameOptions = {}) {
     this.gfx = new Graphics(canvas, opts);
-    this.round = new RoundSystem({ player: this.player, environment: this.environment, gfx: this.gfx, restart: () => this.reset() });
+    this.round = new RoundSystem({
+      player: this.player, environment: this.environment, gfx: this.gfx, restart: () => this.reset(),
+      fleet: this.traffic.fleet, items: this.items, drivers: this.drivers, stage: this.stage,
+      wipe: () => { this.effects.clear(); this.audio.clear(); }, settle: (dt) => this.effects.render(this.ctx, dt),
+    });
     this.systems = [this.environment, this.drivers, this.traffic, this.damage, this.items, this.player, this.round, this.effects, this.audio];
     this.ctx = {
       scene: this.gfx.scene, camera: this.gfx.camera, renderer: this.gfx.renderer, events: new EventBus(), physics: new PhysicsWorld(),
@@ -51,7 +57,9 @@ export class Game {
 
   async init(): Promise<void> {
     await this.gfx.init();
-    for (const s of this.systems) await s.init?.(this.ctx);
+    this.ctx.events.heardBy.push(this.stage.effects, this.stage.audio);
+    const hears = (events: EventBus): GameContext => Object.create(this.ctx, { events: { value: events } });
+    for (const s of this.systems) await s.init?.(s === this.effects ? hears(this.stage.effects) : s === this.audio ? hears(this.stage.audio) : this.ctx);
   }
 
   /** Advances game time without drawing. */
@@ -72,7 +80,8 @@ export class Game {
 
   /** One displayed frame. */
   frame(realDt: number, draw = true): void {
-    const step = this.simulate(realDt * this.ctx.timeScale);
+    // The world holds its breath during the instant replay, and recorded frames are drawn instead.
+    const step = this.round.replaying ? this.round.replay(this.ctx, realDt) : this.simulate(realDt * this.ctx.timeScale);
     for (const s of this.systems) s.render?.(this.ctx, step, realDt);
     if (draw) this.gfx.draw();
   }

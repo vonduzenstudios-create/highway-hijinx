@@ -4,7 +4,7 @@ import { THROWS, type Tally } from './rules';
 const el = (cls: string) => { const d = document.createElement('div'); d.className = cls; return d; };
 const many = (n: number, one: string, more = `${one}s`) => `${n} ${n === 1 ? one : more}`;
 
-/** What the round shows on screen: throws left, a short line of help, the tally and the fade. */
+/** What the round shows on screen: throws left, a short line of help, the replay tag, the tally and the fade. */
 export class RoundHud {
   private top = el('rd-top');
   private name = el('rd-name');
@@ -12,6 +12,7 @@ export class RoundHud {
   private hint = el('rd-hint');
   private tally = el('rd-tally');
   private skip = el('rd-skip');
+  private tag = el('rd-tag');
   private veil = el('rd-veil');
 
   constructor() {
@@ -19,7 +20,7 @@ export class RoundHud {
     this.top.append(this.name, this.pips);
     this.pips.setAttribute('role', 'img');
     this.skip.textContent = 'Space to skip';
-    document.body.append(this.top, this.hint, this.tally, this.skip, this.veil);
+    document.body.append(this.top, this.hint, this.tally, this.skip, this.veil, this.tag);
   }
 
   round(n: number): void { this.name.textContent = `Round ${n}`; }
@@ -35,6 +36,14 @@ export class RoundHud {
   }
 
   cinematic(on: boolean): void { document.body.classList.toggle('cinematic', on); }
+
+  /** Names the replay angle on screen. Empty when there is no replay. */
+  angle(name: string): void {
+    this.tag.classList.toggle('on', !!name);
+    if (!name) return;
+    const b = document.createElement('strong'); b.textContent = 'Replay';
+    this.tag.replaceChildren(b, name);
+  }
 
   report(t: Tally | null): void {
     this.tally.classList.toggle('on', !!t);

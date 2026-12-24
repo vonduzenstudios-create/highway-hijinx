@@ -4,6 +4,8 @@ import type { ItemDef } from './catalog';
 
 /** A place where the object has been knocked in, in its own frame. */
 interface Crush { p: Vector3; n: Vector3; depth: number; r: number }
+/** An object's looks at one moment. */
+export interface ItemFrame { p: Vector3; v: Vector3; q: Quaternion; crushes: number; airborne: boolean }
 interface Skin { mesh: Mesh; rest: Float32Array; toLocal: Matrix4 }
 
 const X = new Vector3(), Y = new Vector3(), Z = new Vector3(), V = new Vector3(), D = new Vector3();
@@ -79,6 +81,21 @@ export class Item {
     this.object.quaternion.setFromRotationMatrix(this.r);
   }
 
+  /** Everything about the object that shows, for the instant replay. */
+  snapshot(): ItemFrame { return { p: this.position.clone(), v: this.velocity.clone(), q: this.object.quaternion.clone(), crushes: this.crushes.length, airborne: this.airborne }; }
+
+  /** Shows the object as it was between two copies, `k` 0..1. For drawing only. */
+  restore(a: ItemFrame, b: ItemFrame, k: number): void {
+    this.position.lerpVectors(a.p, b.p, k); this.velocity.lerpVectors(a.v, b.v, k);
+    this.object.position.copy(this.position);
+    this.object.quaternion.slerpQuaternions(a.q, b.q, k);
+    this.airborne = a.airborne;
+    const shown = a.crushes < this.crushes.length ? a.crushes : Infinity;
+    if (this.shown !== shown) { this.shown = shown; this.stale = true; }
+  }
+  /** How many of the crushes are drawn. Only the replay hides any. */
+  private shown = Infinity;
+
   /** World place of a point given in the object's own frame. */
   toWorld(p: Vector3, out = new Vector3()): Vector3 { return out.copy(p).applyMatrix4(this.r).add(this.position); }
 
@@ -127,7 +144,7 @@ export class Item {
       const p = s.mesh.geometry.attributes.position as BufferAttribute;
       for (let i = 0; i < p.count; i++) {
         V.fromArray(s.rest, i * 3);
-        for (const c of this.crushes) press(c, V.x, V.y, V.z, V, 1);
+        for (const c of this.crushes.slice(0, this.shown)) press(c, V.x, V.y, V.z, V, 1);
         V.sub(this.slip).applyMatrix4(s.toLocal);
         p.setXYZ(i, V.x, V.y, V.z);
       }

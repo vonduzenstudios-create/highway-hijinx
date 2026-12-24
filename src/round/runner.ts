@@ -1,5 +1,6 @@
 import { Euler, Matrix4, Quaternion, Vector3 } from 'three';
 import { BRIDGE, groundHeight, RAIL_X } from '../world/road';
+import { Gloat } from './gloat';
 
 /** Joints of the figure at rest: standing, arms held a little away. x left, y up, z forward, feet on y = 0. */
 export const REST = {
@@ -115,6 +116,11 @@ export class Runner {
   /** 1 leaning on the parapet, 0 upright. */
   private lean = 1;
   private feet: [Foot, Foot];
+  /** Seconds into the dab and the laughs, or -1. */
+  private gloating = -1;
+  private readonly act = new Gloat();
+  /** How much of the pose is the gloating, 0..1. */
+  private proud = 0;
 
   constructor(private height: (x: number, z: number) => number = footing) {
     const foot = (): Foot => ({ down: true, plant: new Vector3(), off: new Vector3(), yaw: 0, ankle: new Vector3(), pitch: 0 });
@@ -124,16 +130,19 @@ export class Runner {
   /** Stands him at a spot, looking over the parapet. */
   stand(x: number, z: number, yaw: number): void {
     this.pos.set(x, this.height(x, z), z);
-    this.yaw = yaw; this.speed = 0; this.along = 0; this.glance = 0; this.look = 0; this.lean = 1; this.stride = 0; this.route = null;
+    this.yaw = yaw; this.speed = 0; this.along = 0; this.glance = 0; this.look = 0; this.lean = 1; this.stride = 0; this.route = null; this.gloating = -1; this.proud = 0;
     this.settle();
   }
 
-  run(route: Route): void { this.route = route; this.along = 0; }
+  /** Lets go of the rail, dabs, and laughs three times. */
+  gloat(): void { this.gloating = 0; }
+
+  run(route: Route): void { this.route = route; this.along = 0; this.gloating = -1; }
 
   /** Jumps along the route at full speed, for a cut. */
   skipTo(metres: number): void {
     // Start a second early so the legs are in rhythm by the time he gets there.
-    this.along = Math.max(0, metres - TOP); this.speed = TOP; this.lean = 0;
+    this.along = Math.max(0, metres - TOP); this.speed = TOP; this.lean = this.proud = 0;
     this.follow();
     this.yaw = this.heading();
     this.settle();
@@ -174,6 +183,8 @@ export class Runner {
     if (dt <= 0) return;
     this.breath += dt;
     this.glance = Math.max(0, this.glance - dt);
+    if (this.gloating >= 0) { this.gloating += dt; this.lean = Math.max(0, this.lean - dt / 0.3); this.act.at(this.gloating); }
+    this.proud = Math.max(0, Math.min(1, this.proud + dt / (this.gloating >= 0 ? 0.3 : -0.3)));
     if (this.route) {
       this.lean = Math.max(0, this.lean - dt / 0.45);
       const turn = Math.atan2(Math.sin(this.heading() - this.yaw), Math.cos(this.heading() - this.yaw));
@@ -226,14 +237,15 @@ export class Runner {
     // +1 with the left leg out in front.
     const swingTurn = Math.cos((this.stride + 0.06) * Math.PI * 2) * amp;
     const drop = 0.035 * amp + 0.05 * this.lean + beat * 0.032 * amp;
-    j.pelvis.p.set(this.pos.x - sn * 0.12 * this.lean, this.hipY + REST.pelvis[1] - drop, this.pos.z - cs * 0.12 * this.lean);
-    j.pelvis.q.setFromEuler(E.set(0.14 * amp + 0.2 * this.lean, this.yaw - swingTurn * 0.13, 0.03 * swingTurn, 'YXZ'));
-    this.hang('spine', 'pelvis', 0.28 * amp + 0.42 * this.lean, this.yaw + swingTurn * 0.03, 0);
+    const w = ease(this.proud), { body: g, hips: h } = this.act, set = 0.12 * this.lean + h[1] * w;
+    j.pelvis.p.set(this.pos.x - sn * set + cs * h[2] * w, this.hipY + REST.pelvis[1] - drop - h[0] * w, this.pos.z - cs * set - sn * h[2] * w);
+    j.pelvis.q.setFromEuler(E.set(0.14 * amp + 0.2 * this.lean + g[0] * w, this.yaw - swingTurn * 0.13, 0.03 * swingTurn, 'YXZ'));
+    this.hang('spine', 'pelvis', 0.28 * amp + 0.42 * this.lean + g[1] * w, this.yaw + swingTurn * 0.03 + g[4] * 0.5 * w, g[6] * 0.5 * w);
     const back = ease(Math.min(this.glance, 1.2 - this.glance) / 0.35);
     this.look += (back - this.look) * Math.min(1, dt * 12);
-    this.hang('chest', 'spine', 0.35 * amp + 0.52 * this.lean + breathe * 0.012, this.yaw + swingTurn * 0.24 + this.look * 0.4, -0.02 * swingTurn);
-    this.hang('head', 'chest', 0.08 * amp + 0.62 * this.lean - this.look * 0.05, this.yaw + this.look * 1.5, 0);
-    this.hang('pack', 'chest', 0.35 * amp + 0.52 * this.lean - beat * 0.05 * amp, this.yaw + swingTurn * 0.16 + this.look * 0.35, 0.05 * swingTurn);
+    this.hang('chest', 'spine', 0.35 * amp + 0.52 * this.lean + breathe * 0.012 + g[2] * w, this.yaw + swingTurn * 0.24 + this.look * 0.4 + g[4] * w, -0.02 * swingTurn + g[6] * w);
+    this.hang('head', 'chest', 0.08 * amp + 0.62 * this.lean - this.look * 0.05 + g[3] * w, this.yaw + this.look * 1.5 + g[5] * w, g[7] * w);
+    this.hang('pack', 'chest', 0.35 * amp + 0.52 * this.lean - beat * 0.05 * amp + g[2] * w, this.yaw + swingTurn * 0.16 + this.look * 0.35 + g[4] * w, 0.05 * swingTurn + g[6] * w);
 
     this.feet.forEach((f, i) => this.leg(f, i ? 'R' : 'L', i ? -1 : 1));
     for (const s of [1, -1]) this.arm(s, amp, swingTurn * s);
@@ -269,6 +281,7 @@ export class Runner {
   private arm(s: number, amp: number, drive: number): void {
     const j = this.joints, side = s > 0 ? 'L' : 'R', sh = j[`arm${side}`].p, el = j[`fore${side}`].p, hand = j[`hand${side}`];
     sh.set(REST.shoulder[0] * s, REST.shoulder[1] - REST.chest[1], REST.shoulder[2] - REST.chest[2]).applyQuaternion(j.chest.q).add(j.chest.p);
+    sh.y += 0.034 * this.act.shake * this.proud;
     // Running: the elbow drives back as the same-side leg goes forward. `drive` is +1 with that leg ahead.
     const a = 0.12 - drive * 0.85, flex = 1.65 - drive * 0.3;
     const up = X.set(s * (0.2 + 0.1 * drive), -Math.cos(a), Math.sin(a)).normalize().applyQuaternion(Q.setFromEuler(E.set(0.15, this.yaw - drive * s * 0.1, 0, 'YXZ')));
@@ -290,6 +303,12 @@ export class Runner {
     const go = ease(amp * 1.6), hold = ease(this.lean);
     el.copy(hangEl).lerp(runEl, go).lerp(rail, hold);
     hand.p.copy(hangHand).lerp(runHand, go).lerp(T, hold);
+    if (this.proud > 0) {
+      const to = new Vector3(), out = new Vector3(), mid = new Vector3(), w = ease(this.proud);
+      this.act.hand(s, sh, j.pelvis.p, this.yaw, to, out);
+      bend(sh, to, UPPER, FORE, out, mid);
+      el.lerp(mid, w); hand.p.lerp(to, w);
+    }
     // Blending shortens limbs a little; put the lengths back.
     el.sub(sh).setLength(UPPER).add(sh);
     hand.p.sub(el).setLength(FORE).add(el);

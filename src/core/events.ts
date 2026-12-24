@@ -41,6 +41,8 @@ export interface GameEvents {
 type Handler<T> = (e: T) => void;
 
 export class EventBus {
+  /** Buses that hear everything sent here too. */
+  readonly heardBy: EventBus[] = [];
   private map = new Map<keyof GameEvents, Set<Handler<never>>>();
   /** Returns a function that stops listening. */
   on<K extends keyof GameEvents>(k: K, f: Handler<GameEvents[K]>): () => void {
@@ -51,5 +53,6 @@ export class EventBus {
   }
   emit<K extends keyof GameEvents>(k: K, e: GameEvents[K]): void {
     this.map.get(k)?.forEach((f) => (f as Handler<GameEvents[K]>)(e));
+    for (const b of this.heardBy) b.emit(k, e);
   }
 }
