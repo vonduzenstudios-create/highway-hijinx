@@ -22,6 +22,8 @@ export interface Face { mood: 'calm' | 'alert' | 'panic' | 'brace' | 'stunned'; 
 
 /** Seconds between two decisions about where to drive, and how late the eyes are. */
 const THINK = 0.1, LATE = 0.22;
+/** Fright after which an officer has had it, about three good hits. */
+const ENOUGH = 2.6;
 /** Metres from the middle of the road to the innermost and outermost place a car fits. */
 const IN = INNER_EDGE + 0.2, OUT = RAIL_X - 1.5;
 /** Where cars stop round one that has given up: metres to its right and ahead. The driver's side stays free for what follows. */
@@ -36,6 +38,8 @@ export class Officer {
   blind = 0;
   /** 0 calm .. 1 shaken. Braver again after a few seconds. */
   nerves = 0;
+  /** Everything thrown at them so far. It never quite wears off: they drive slower, and past `ENOUGH` they pull over. */
+  fed = 0;
   /** Metres behind the other car, nose to tail. Below zero in front of it. */
   gap = Infinity;
   /** Place among those chasing, nearest first. */
@@ -72,6 +76,8 @@ export class Officer {
   struck(ctx: GameContext, force: number, screen: boolean): void {
     const scare = clamp(force * 4 + (screen ? 0.45 : 0) + 0.1, 0, 1.4) * (0.7 + 0.6 * ctx.random());
     this.nerves = Math.min(1, this.nerves + scare * 0.7);
+    if (scare > 0.3) this.fed += scare;
+    if (this.fed > ENOUGH) this.out = true;
     if (scare < 0.22 || (this.shock && this.shock.until > ctx.time + 0.4)) return;
     // Small things make them blink, big ones make them wrench the wheel, and at this speed that is often enough.
     const way = ctx.random() < 0.5 ? -1 : 1, lost = scare > 0.85 && ctx.random() < 0.5 ? 1.8 : 1;
@@ -157,9 +163,9 @@ export class Officer {
   private plan(ctx: GameContext, dt: number, top: number): { x: number; speed: number; hands: number; hard: boolean; line?: number } {
     const s = this.sight, v = this.car, q = this.quarry, reach = (v.spec.length + q.spec.length) / 2, gap = s.along - this.along - reach;
     const wide = (v.spec.width + q.spec.width) / 2;
-    if (this.move === 'stop') return this.park();
+    if (this.move === 'stop') return this.park(ctx);
     // Caution grows with bad experiences and a bad view.
-    const keep = 5 + 5 * this.bias + 16 * this.nerves + 14 * this.blind, pace = top * (1 - 0.25 * this.hurt) * (1 - 0.35 * this.blind);
+    const keep = 5 + 5 * this.bias + 16 * this.nerves + 14 * this.blind, pace = top * (1 - 0.06 * this.fed) * (1 - 0.25 * this.hurt) * (1 - 0.35 * this.blind);
     const follow = Math.min(pace, s.speed + (gap > keep ? Math.min(15, (gap - keep) * 0.4, Math.sqrt(5 * (gap - keep))) : Math.max(-9, (gap - keep) * 0.8)));
     // Overtook it by accident: let it come past again.
     if (gap < -reach - 3 && this.move !== 'block') return { x: s.x + this.side * (wide + 1), speed: Math.max(0, s.speed - 7), hands: 1, hard: true };
@@ -188,10 +194,15 @@ export class Officer {
   }
 
   /** It has stopped. Drive up and stand round it. */
-  private park(): { x: number; speed: number; hands: number; hard: boolean } {
-    const q = this.quarry, [right, ahead] = PLACES[Math.min(PLACES.length - 1, this.rank)], side = Math.sign(q.position.x) || 1;
+  private park(ctx: GameContext): { x: number; speed: number; hands: number; hard: boolean } {
+    const v = this.car, q = this.quarry, [right, ahead] = PLACES[Math.min(PLACES.length - 1, this.rank)], side = Math.sign(q.position.x) || 1;
     // Its own right, whichever way it ended up facing.
     const x = clamp((q.position.x - (Math.sign(q.forward.z) || 1) * right) * side, IN, OUT) * side, left = q.position.z * this.way + ahead - this.along;
+    // Went too far: back up, unless somebody stands there.
+    if (left < -3 && v.forward.z * this.way > 0.8) {
+      const free = !ctx.vehicles.some((o) => o !== v && Math.abs(o.position.x - v.position.x) < 2.2 && (v.position.z - o.position.z) * this.way > 0 && (v.position.z - o.position.z) * this.way < 9);
+      return { x, speed: free ? Math.max(-9, -Math.sqrt(-left * 3)) : 0, hands: 0.8, hard: true };
+    }
     return { x, speed: left > 0.3 ? Math.sqrt(2 * 3.6 * (left - 0.3)) : 0, hands: 0.8, hard: true };
   }
 
@@ -252,12 +263,12 @@ export class Officer {
   private steer(x: number, hands: number, dt: number): void {
     const v = this.car, side = Math.sign(this.quarry.position.x) || 1, c = v.controls, X = clamp(x * side, IN - 0.4, OUT + 0.4) * side;
     if (this.move === 'stop' && v.speed < 1) { c.steer *= 1 - Math.min(1, dt * 3); return; }
-    const look = Math.max(7, v.speed * 0.65 * hands), dx = X + (this.blind > 0.4 ? Math.sin(this.now * 2.3 + this.bias * 9) * this.blind * 1.6 : 0) - v.position.x, dz = look * this.way;
+    const backing = v.velocity.dot(v.forward) < -0.5, look = Math.max(7, v.speed * 0.65 * hands), dx = X + (this.blind > 0.4 ? Math.sin(this.now * 2.3 + this.bias * 9) * this.blind * 1.6 : 0) - v.position.x, dz = (backing ? -look : look) * this.way;
     const l = Math.hypot(dx, dz), left = (dx * v.forward.z - dz * v.forward.x) / l, base = v.spec.frontAxle - v.spec.rearAxle;
     // No more than the tyres can hold: past that the nose only slides.
     const most = Math.min(0.55, Math.atan((base * 7.5) / Math.max(20, v.speed * v.speed)) + 0.02);
     // Slide the other way as the tail comes round.
-    const slip = v.speed > 6 ? Math.asin(clamp((v.velocity.x * v.forward.z - v.velocity.z * v.forward.x) / v.speed, -0.9, 0.9)) : 0;
+    const slip = v.speed > 6 && !backing ? Math.asin(clamp((v.velocity.x * v.forward.z - v.velocity.z * v.forward.x) / v.speed, -0.9, 0.9)) : 0;
     const want = clamp(Math.atan((2 * base * left) / look), -most, most) + clamp(slip * 0.9, -0.4, 0.4), rate = 1.5 * dt;
     c.steer += clamp(want - c.steer, -rate, rate);
   }
@@ -266,6 +277,7 @@ export class Officer {
     const v = this.car, c = v.controls, now = v.velocity.z * this.way, a = (speed - now) * (hard ? 2.6 : 1.5);
     this.stillFor = v.speed < 1 ? this.stillFor + dt : 0;
     this.push += clamp(clamp(a, -9, 6) - this.push, -45 * dt, 28 * dt);
+    if (speed < -0.1 && now < 0.6) { c.throttle = clamp(this.push / 5, -0.6, 0.6); c.brake = 0; return; }
     c.throttle = this.push > 0.1 ? Math.min(1, this.push / 5) : 0;
     c.brake = this.push < -0.4 ? Math.min(0.84, -this.push / 10) : speed < 0.2 ? 0.8 : 0;
   }

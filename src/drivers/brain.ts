@@ -369,7 +369,8 @@ export class DriverBrain {
       const right = Math.floor(this.line) + 1;
       if (right < LANES) { this.probe(ctx, lineX(right, v.dir), there); if (there.clear && there.gap > 9) this.take(right); }
     }
-    return 21 + 6 * this.traits.nerve;
+    // Only at the edge of the road does slowing down help anyone.
+    return (this.line >= LANES - 1 ? 21 : 27) + 6 * this.traits.nerve;
   }
   private nextHeed = 0;
 
