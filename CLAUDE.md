@@ -5,7 +5,7 @@ Three.js + TypeScript + Vite, WebGL 2. The goal is photoreal looks, realistic cr
 ## Commands
 - `npm run check` runs types, tests and the build. CI runs the same on every PR.
 - `npm run build && npm run shot shots close wall` saves pictures of named scenes (`SCENES` in `scripts/shot.mjs`), or pass your own code as the scene. It fails on shader errors, page errors or NaN positions. Look at the pictures after any visual change. It uses software rendering, so ignore its draw speed.
-- Page options: `?seed=7` replays the same traffic, `?pr=1` sets pixel ratio, `?manual` stops the clock so scripts step it. `window.game` is the running game.
+- Page options: `?seed=7` replays the same traffic, `?pr=1` sets pixel ratio, `?manual` stops the clock so scripts step it, and turns rounds off unless you add `?rounds`. `window.game` is the running game.
 
 ## Who owns what
 Work is split across parallel threads. Stay in your folders. If you need a change elsewhere, keep it small and additive.
@@ -16,10 +16,11 @@ Work is split across parallel threads. Stay in your folders. If you need a chang
 | Vehicles, damage, crash physics | `src/physics`, `src/vehicles` | `PhysicsWorld`, `SoftBody`, `Vehicle`, `DamageSystem`, `carMaterial.ts`, `bodyMesh.ts` |
 | Drivers | `src/drivers` | `DriverBrain.think()`, `DriverFigures` |
 | Throwing, items, effects, sound, HUD | `src/throwing`, `src/fx`, `src/main.ts`, `src/style.css` | `CATALOG`, `ItemSystem`, `Player`, `Effects`, `GameAudio` |
+| Rounds, aftermath camera, getaway | `src/round` | `RoundSystem`, `rules.ts` (pacing), `shots.ts` (camera moves), `Runner`, `Figure` |
 | Shared | `src/core`, `src/game.ts`, `src/world/road.ts` | `GameContext`, `System`, `GameEvents` |
 
 ## How modules talk
-- Each part is a `System` (`src/core/context.ts`) with optional `init`, `preStep`, `postStep`, `render`. `game.ts` lists them in run order: environment, drivers, traffic, damage, items, player, effects, audio.
+- Each part is a `System` (`src/core/context.ts`) with optional `init`, `preStep`, `postStep`, `render`. `game.ts` lists them in run order: environment, drivers, traffic, damage, items, player, round, effects, audio.
 - Modules tell each other things only through `ctx.events` (`src/core/events.ts`). Add an event there rather than reaching into another module. Event vectors are reused: clone to keep.
 - Drivers only write `vehicle.controls` (throttle, brake, steer, hazards, horn). Tyres and damage decide what the car does.
 - `DriverBrain.mood` and `gaze` are what the figure should show; `vehicle.accel` is what throws bodies around.
@@ -37,8 +38,16 @@ Work is split across parallel threads. Stay in your folders. If you need a chang
 - Untouched cars are `driven`: a cheap tyre model moves them. First contact hands the body to the solver (`soft`), with the same tyre model, so an injured car can still brake and steer.
 - A car is a grid of about 120 heavy nodes joined by 1,000 beams (`lattice.ts`), solved 960 times a second. A beam bends for good when its force passes `yield`. Tune crash feel with the yields and the cabin factor in `lattice.ts`, not with visual tricks.
 - The GPU bends the visible body: every vertex stores its place in the grid (`aLatt`), and node positions arrive in one float texture, a row per car. Any mesh in the car frame works if it has `aLatt` from `latticeCoords()` and `aPart`.
+- Thrown objects are `rigid`: they answer contacts as a whole, all touching points solved together, so rebound equals `restitution`. Old overlap is eased out without adding speed.
+- Worked metal hardens (`HARDEN`), and the first half metre at each end is soft (`TIP`), so a narrow object bites in and a wall does not.
 - Small hits add a `Dent`, finer than the grid. Glass, seams, lights and scratches are drawn per pixel in `carMaterial.ts` from rest-pose position. `paneAt()` in `damage.ts` must match `hhPane()` there.
 - Game time moves in whole 1/960 s substeps, so slow motion is the same simulation, not a blend. More than 40 substeps in a frame slows the game instead of piling up.
+
+## How a round works
+- `RoundRules` counts throws (5) and crashes and decides when the pile-up has settled. Then `RoundSystem` moves through `play`, `aftermath` and `getaway`, and announces each with the `roundPhase` event.
+- In the last two it sets `player.enabled = false` and owns the camera. `player.armed` is false once the throws are used up.
+- A round ends in `Game.reset()`: every car and item is removed, traffic is refilled and `Effects.clear()` runs. Anything new that lingers on the road must be cleared there too.
+- The character is built from distance fields in `figure.ts` and posed by `Runner`, which plants each foot on the ground and solves the legs from that.
 
 ## Known gaps
 - Doors, bonnets and bumpers bend but do not come off. No fire, no airbags.

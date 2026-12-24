@@ -14,6 +14,10 @@ export class Player implements System {
   /** 0..1 while the throw is being wound up. */
   charge = 0;
   readonly pos = new Vector3(-6.4, BRIDGE.deck + EYE, -BRIDGE.halfWidth + 0.55);
+  /** False while a cinematic has the camera: no moving, looking or throwing. */
+  enabled = true;
+  /** False when there is nothing left to throw. Walking and looking still work. */
+  armed = true;
   private vel = new Vector3();
   private keys = new Set<string>();
   private charging = false;
@@ -35,21 +39,21 @@ export class Player implements System {
     el.addEventListener('pointerdown', (e) => {
       if (e.button !== 0) return;
       if (document.pointerLockElement !== el) lock();
-      dragging = true; this.charging = true;
+      dragging = true; this.charging = this.ready;
     });
     addEventListener('pointerup', (e) => { if (e.button === 0) { dragging = false; this.release(ctx); } });
     addEventListener('pointermove', (e) => {
-      if (document.pointerLockElement !== el && !dragging) return;
+      if (!this.enabled || (document.pointerLockElement !== el && !dragging)) return;
       const s = 0.0021 * (ctx.camera.fov / 65);
       this.yaw -= e.movementX * s;
       this.pitch = Math.max(-1.45, Math.min(1.2, this.pitch - e.movementY * s));
     });
-    addEventListener('wheel', (e) => this.select(this.selected + Math.sign(e.deltaY)), { passive: true });
+    addEventListener('wheel', (e) => { if (this.enabled) this.select(this.selected + Math.sign(e.deltaY)); }, { passive: true });
     addEventListener('keydown', (e) => {
       if (e.repeat) return;
       this.keys.add(e.code);
       if (/^Digit[1-9]$/.test(e.code)) { const i = +e.code[5] - 1; if (i < CATALOG.length) this.select(i); }
-      if (e.code === 'Space') { this.charging = true; e.preventDefault(); }
+      if (e.code === 'Space') { this.charging = this.ready; e.preventDefault(); }
       if (e.code === 'KeyQ') this.onSlow?.();
       if (e.code === 'KeyR') this.onReset?.();
     });
@@ -62,8 +66,10 @@ export class Player implements System {
     this.onSelect?.(this.selected);
   }
 
+  private get ready(): boolean { return this.enabled && this.armed; }
+
   release(ctx: GameContext): void {
-    if (this.charging) this.throw(ctx, Math.max(0.12, this.charge));
+    if (this.charging && this.ready) this.throw(ctx, Math.max(0.12, this.charge));
     this.charging = false; this.charge = 0;
   }
 
@@ -84,6 +90,8 @@ export class Player implements System {
   }
 
   render(ctx: GameContext, _dt: number, dt: number): void {
+    if (!this.ready) { this.charging = false; this.charge = 0; }
+    if (!this.enabled) { if (this.held) this.held.visible = false; return; }
     const k = this.keys, f = (+k.has('KeyW') || +k.has('ArrowUp')) - (+k.has('KeyS') || +k.has('ArrowDown'));
     const s = (+k.has('KeyD') || +k.has('ArrowRight')) - (+k.has('KeyA') || +k.has('ArrowLeft'));
     const speed = k.has('ShiftLeft') ? 5 : 2.4, sy = Math.sin(this.yaw), cy = Math.cos(this.yaw), l = Math.hypot(f, s) || 1;
@@ -108,7 +116,7 @@ export class Player implements System {
     }
     const h = this.held!, size = CATALOG[this.selected].size;
     const near = 0.62 + size * 2.4;
-    h.visible = this.kick < 0.12;
+    h.visible = this.armed && this.kick < 0.12;
     h.position.set(0.27 + size * 0.9, -0.27 - size * 0.8 + this.charge * 0.05, -near + this.charge * 0.13);
     h.rotation.set(0.25 - this.charge * 0.5, 0.5, 0.1);
     h.scale.setScalar(CATALOG[this.selected].id === 'tyre' ? 0.33 : 1);

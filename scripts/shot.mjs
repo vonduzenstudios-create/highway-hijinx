@@ -19,6 +19,9 @@ const SCENES = {
   washer: 'go(1); const v = pick(); drop("washing-machine", v, 0.9); go(0.25); follow(v, 3.2, 2.4, 4.6)',
   traffic: 'go(1); const v = pick(); go(0.4); v.place(v.position.x, v.position.z, 0.5, 26); go(4.5)',
   pileup: 'go(1); const v = pick(); v.controls.brake = 1; drop("washing-machine", v, 0.6); go(4); follow(v, 7, 4, 9)',
+  // The camera's tour of a pile-up, and the character on the run.
+  aftermath: 'go(1); const v = pick(); v.place(v.position.x, v.position.z, 0.9, 26); go(5); game.round.enabled = true; game.round.aftermath(ctx); go(6.2)',
+  getaway: 'go(1); const v = pick(); v.place(v.position.x, v.position.z, 0.9, 26); go(5); game.round.enabled = true; game.round.aftermath(ctx); while (game.round.phase === "aftermath") go(0.1); go(5)',
   // A minute of throwing everything at the road: looks for blow-ups.
   soak: 'for (let i = 0; i < 60; i++) { game.player.select(i % game.catalog.length); game.player.yaw = Math.sin(i) * 0.35; game.player.pitch = -0.35 - (i % 5) * 0.08; ctx.camera.rotation.set(game.player.pitch, game.player.yaw, 0, "YXZ"); ctx.camera.updateMatrixWorld(); game.player.throw(ctx, 0.6 + (i % 4) * 0.13); go(1); }',
   wall: 'go(1); const v = pick(); go(0.2); v.place(-10, v.position.z, 0.9, 27); go(1.2); follow(v, 3.6, 2.2, 4.6)',

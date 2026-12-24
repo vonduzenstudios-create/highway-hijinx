@@ -66,7 +66,7 @@ export class FleetRenderer {
       const o = row + STATE * 4, c = v.controls;
       d[o] = c.brake > 0.05 ? 1 : 0;
       d[o + 1] = c.hazards ? blink : 0; d[o + 2] = c.hazards ? blink : 0; d[o + 3] = v.damage > 0.75 ? 0 : 0.6;
-      d[o + 4] = v.crackedGlass; d[o + 5] = v.brokenGlass; d[o + 6] = Math.min(MAX_DENTS, v.dents.length);
+      d[o + 4] = v.crackedGlass; d[o + 5] = v.brokenGlass; d[o + 6] = Math.min(MAX_DENTS, v.dents.length); d[o + 7] = v.brokenLamps;
       v.dents.forEach((e, i) => {
         if (i >= MAX_DENTS) return;
         const q = row + (DENTS + i * 2) * 4;
