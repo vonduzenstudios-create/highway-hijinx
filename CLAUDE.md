@@ -60,9 +60,12 @@ Work is split across parallel threads. Stay in your folders. If you need a chang
 - The first `draw()` photographs everything in `scene` marked `userData.scenery` into the reflection map. Moving things are left out.
 - `chunks.ts` changes three's own shaders for every material: haze by direction, less skylight under the bridge, no infinite pixels.
 - Road, concrete, steel and ground have no texture coordinates. `worldMaterial()` decides each pixel from world position. Lane paint, cracks and stains are in the `ROAD` shader.
-- Trees within 85 m of the camera are models, the rest are pictures taken of those models at start. Grass follows the camera. Tree trunks are listed in `environment.trunks`.
+- Trees within `quality.trees` metres (`quality.ts`) are models, the rest are pictures taken of those models at start. The pictures also throw the shadows of every tree. Grass is laid in patches around the camera, so what is behind it is skipped. Tree trunks are listed in `environment.trunks`.
 - Assets come from `scripts/bake-assets.py`; list new ones in `CREDITS.md`. Use CC0 or MIT only.
-- The game lowers its own resolution when frames take over 24 ms (`adaptive`), except with `?manual`.
+- Draw order (`renderOrder`): cars, then road and bridge, then tree pictures nearest first, then sky, so hidden pixels are not shaded. Keep it when adding large things.
+- `hhN()` and `hhF()` read a small noise texture. A shader that uses `NOISE` needs `NOISE_MAP` as `hhNoiseMap`.
+- On slow graphics cards `adapt()` gives things up in the order of `savings` in `graphics.ts`, to stay above 30 frames a second. Off with `?manual`.
+- `?measure` times the picture with each part left out, on the card at hand, and shows a table. Run it before and after changes that cost speed. Software rendering ranks costs differently from a real card.
 
 ## How items, effects and sound work
 - An item is rigid. `crush` (newtons) makes it soft metal: `Item.crumple()` turns the energy of a blow into a dent, in the model and in its collision spheres. `sheds` names model parts that fly off, `breakAt` and `breaks` split it with `fracture.ts`, `spill` is what leaks out. Pieces over about a kilo stay real physics items (`id: 'piece'`), lighter ones go to `Effects`.

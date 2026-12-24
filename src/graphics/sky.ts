@@ -36,6 +36,6 @@ export function makeSky(map: Texture): Mesh<SphereGeometry, ShaderMaterial> {
       }`,
   });
   const m = new Mesh(new SphereGeometry(1, 48, 24), mat);
-  m.frustumCulled = false; m.renderOrder = -10; m.name = 'sky';
+  m.frustumCulled = false; m.renderOrder = 10; m.name = 'sky'; // last, so only the open sky is shaded
   return m;
 }

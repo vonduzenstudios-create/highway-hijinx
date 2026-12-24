@@ -19,6 +19,7 @@ export class Post {
   blur = 0.012;
   exposure = 1.7;
   ambientOcclusion = true;
+  private msaa = 4;
   private main!: WebGLRenderTarget; private ao: WebGLRenderTarget[] = []; private glow: WebGLRenderTarget[] = [];
   private size = new Vector2();
   private quad = new Mesh(new PlaneGeometry(2, 2));
@@ -122,6 +123,12 @@ export class Post {
     });
   }
 
+  /** Edge smoothing: samples per pixel. */
+  get samples(): number { return this.msaa; }
+  set samples(n: number) { if (n === this.msaa) return; this.msaa = n; this.main.samples = n; this.main.dispose(); }
+  /** The size drawn at, in real pixels. */
+  get drawn(): { w: number; h: number } { return { w: this.size.x, h: this.size.y }; }
+
   /** Size in real pixels. */
   resize(w: number, h: number): void {
     w = Math.max(16, Math.round(w)); h = Math.max(16, Math.round(h));
@@ -130,7 +137,7 @@ export class Post {
     for (const t of [this.main, ...this.ao, ...this.glow]) { t?.depthTexture?.dispose(); t?.dispose(); }
     const depthTexture = new DepthTexture(w, h, UnsignedIntType);
     depthTexture.minFilter = depthTexture.magFilter = NearestFilter;
-    this.main = new WebGLRenderTarget(w, h, { type: HalfFloatType, format: RGBAFormat, samples: 4, depthTexture, minFilter: LinearFilter, magFilter: LinearFilter });
+    this.main = new WebGLRenderTarget(w, h, { type: HalfFloatType, format: RGBAFormat, samples: this.msaa, depthTexture, minFilter: LinearFilter, magFilter: LinearFilter });
     const half = () => new WebGLRenderTarget(w >> 1, h >> 1, { type: UnsignedByteType, format: RedFormat, depthBuffer: false });
     this.ao = [half(), half()];
     this.glow = [];

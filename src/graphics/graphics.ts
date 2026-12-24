@@ -5,6 +5,8 @@ import {
 import { SunLight } from 'three/addons/lights/SunLight.js';
 import { patchChunks } from './chunks';
 import { Post } from './post';
+import { CardClock } from './cardClock';
+import { quality } from './quality';
 import { makeSky, SUN } from './sky';
 import { loadTexture } from './surfaces';
 
@@ -31,7 +33,8 @@ export class Graphics {
   private env?: WebGLRenderTarget;
   private css = { w: 1, h: 1 };
   private scale = 1;
-  private slow = 0; private last = 0;
+  private last = 0; private times: number[] = []; private warm = 12;
+  private readonly clock: CardClock;
 
   constructor(canvas: HTMLCanvasElement, private opts: GraphicsOptions = {}) {
     patchChunks();
@@ -42,6 +45,7 @@ export class Graphics {
     r.shadowMap.enabled = true;
     r.shadowMap.type = PCFShadowMap;
     this.post = new Post(r);
+    this.clock = new CardClock(r.getContext() as WebGL2RenderingContext);
     this.scene.fog = new FogExp2(0xffffff, 0.0007); // the colour comes from hhHaze
 
     const s = this.sun, size = opts.shadowSize ?? 4096;
@@ -99,22 +103,52 @@ export class Graphics {
     this.post.resize(w * p, h * p);
   }
 
-  /** Keeps the game moving on weaker graphics cards: fewer pixels first, then no corner shading, then coarser shadows. */
+  /** Pixels along one side of each shadow map. */
+  get shadowSize(): number { return this.sun.shadow.mapSize.x; }
+  set shadowSize(n: number) {
+    const s = this.sun.shadow;
+    if (s.mapSize.x === n) return;
+    s.mapSize.set(n, n); s.map?.dispose(); s.map = null;
+  }
+
+  /** Draws at this share of the full resolution. */
+  private rescale(share: number): void { this.scale = share; this.resize(this.css.w, this.css.h); }
+
+  /**
+   * What to give up on slower graphics cards, least missed first, and the frame time in milliseconds that calls for it.
+   * Above 30 frames a second only the first few are used.
+   */
+  private readonly savings: [number, () => void][] = [
+    [22, () => { this.shadowSize = Math.min(this.shadowSize, 2048); }],
+    [22, () => this.rescale(0.87)],
+    [31, () => { quality.trees = 32; quality.grass = 0.6; this.post.samples = 2; }],
+    [31, () => this.rescale(0.77)],
+    [31, () => { quality.trees = 20; quality.grass = 0.3; this.post.ambientOcclusion = false; }],
+    [31, () => this.rescale(0.67)],
+    [31, () => { this.shadowSize = Math.min(this.shadowSize, 1024); this.rescale(0.58); }],
+    [36, () => this.rescale(0.5)],
+  ];
+
+  /**
+   * Keeps the game moving on weaker graphics cards. Every half second it looks at the typical frame and gives up
+   * several things at once when far too slow. When the card can say how long it worked, slowness elsewhere is not blamed on it.
+   */
   private adapt(): void {
     const now = performance.now(), dt = now - this.last;
     this.last = now;
-    if (dt > 250) return; // a hidden tab or a hitch
-    this.slow = Math.max(0, this.slow + (dt > 24 ? 1 : -0.6));
-    if (this.slow < 60) return;
-    this.slow = 0;
-    if (this.scale > 0.55) { this.scale *= 0.84; this.resize(this.css.w, this.css.h); }
-    else if (this.post.ambientOcclusion) this.post.ambientOcclusion = false;
-    else if (this.sun.shadow.mapSize.x > 2048) { this.sun.shadow.mapSize.set(2048, 2048); this.sun.shadow.map?.dispose(); this.sun.shadow.map = null; }
+    if (dt > 1000 || this.warm-- > 0) { this.times.length = 0; return; } // a hidden tab, or shaders still being prepared
+    this.times.push(dt);
+    if (this.times.length < 6 || this.times.reduce((a, b) => a + b) < 500) return;
+    const typical = this.times.sort((a, b) => a - b)[this.times.length >> 1], ms = this.clock.ms === null ? typical : Math.min(typical, this.clock.ms);
+    this.times.length = 0;
+    let steps = Math.max(1, Math.round(Math.log2(ms / 30) * 2));
+    while (steps-- > 0 && this.savings.length && ms > this.savings[0][0]) { this.savings.shift()![1](); this.warm = 6; this.clock.forget(); }
   }
 
   draw(): void {
     if (!this.envDone) { this.envDone = true; this.captureSurroundings(); }
-    if (this.opts.adaptive) this.adapt();
-    this.post.render(this.scene, this.camera);
+    if (!this.opts.adaptive) { this.post.render(this.scene, this.camera); return; }
+    this.adapt();
+    this.clock.around(() => this.post.render(this.scene, this.camera));
   }
 }
