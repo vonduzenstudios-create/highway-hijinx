@@ -1,5 +1,6 @@
 import { EventBus } from './core/events';
 import { mulberry, type GameContext, type System } from './core/context';
+import { Drive } from './drive/drive';
 import { DriverSystem } from './drivers/drivers';
 import { GameAudio } from './fx/audio';
 import { Effects } from './fx/effects';
@@ -38,6 +39,8 @@ export class Game {
   readonly window = new WindowThrower(this.items);
   /** After the player, so it can take over the camera; before effects and sound, which follow it. */
   readonly round: RoundSystem;
+  /** The player at the wheel, the last part of a round. */
+  readonly drive: Drive;
   readonly effects = new Effects(this.items);
   readonly audio = new GameAudio();
   readonly catalog = CATALOG;
@@ -58,7 +61,9 @@ export class Game {
       traffic: this.traffic, fleet: this.traffic.fleet, items: this.items, drivers: this.drivers, wreckage: this.damage, stage: this.stage,
       wipe: () => { this.effects.clear(); this.audio.clear(); }, settle: (dt) => this.effects.render(this.ctx, dt),
     });
-    this.systems = [this.environment, this.drivers, this.traffic, this.damage, this.items, this.player, this.window, this.round, this.effects, this.audio];
+    this.drive = this.round.drive = new Drive({ environment: this.environment, traffic: this.traffic });
+    this.drive.window = this.window; this.drive.chase = this.pursuit;
+    this.systems = [this.environment, this.drivers, this.drive, this.traffic, this.damage, this.items, this.player, this.window, this.round, this.effects, this.audio];
     this.ctx = {
       scene: this.gfx.scene, camera: this.gfx.camera, renderer: this.gfx.renderer, events: new EventBus(), physics: new PhysicsWorld(),
       vehicles: [], items: [], time: 0, timeScale: 1, random: mulberry(opts.seed ?? (Math.random() * 1e9) | 0),
@@ -100,6 +105,7 @@ export class Game {
   reset(): void {
     this.window.leave(this.ctx);
     this.items.clear(this.ctx);
+    this.drive.reset(this.ctx);
     this.traffic.restart(this.ctx);
     this.damage.clear(this.ctx);
     this.effects.clear();

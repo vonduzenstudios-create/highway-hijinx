@@ -6,7 +6,7 @@ Three.js + TypeScript + Vite, WebGL 2. The goal is photoreal looks, realistic cr
 - `npm run check` runs types, tests and the build. CI runs the same on every PR.
 - `npm run build && npm run shot shots close wall` saves pictures of named scenes (`SCENES` in `scripts/shot.mjs`), or pass your own code as the scene. It fails on shader errors, page errors or NaN positions. Look at the pictures after any visual change. `LEVEL=low` in front draws at that graphics level. It uses software rendering, so ignore its draw speed.
 - Every merge to `main` is checked and published to https://vonduzenstudios-create.github.io/highway-hijinx/ by `.github/workflows/pages.yml`. The site sits in a subfolder, so load files by relative path.
-- Page options: `?seed=7` replays the same traffic, `?pr=1` sets pixel ratio, `?manual` stops the clock so scripts step it, and turns rounds off unless you add `?rounds`. `?level=low` picks a graphics level; `?manual` and `?measure` use high unless told. `window.game` is the running game.
+- Page options: `?seed=7` replays the same traffic, `?pr=1` sets pixel ratio, `?manual` stops the clock so scripts step it, and turns rounds off unless you add `?rounds`. `?level=low` picks a graphics level; `?manual` and `?measure` use high unless told. `?drive` starts at the wheel of the getaway car, with the usual odds of police (`?busted&drive` makes them certain). `window.game` is the running game.
 
 ## Who owns what
 Work is split across parallel threads. Stay in your folders. If you need a change elsewhere, keep it small and additive.
@@ -19,6 +19,7 @@ Work is split across parallel threads. Stay in your folders. If you need a chang
 | Throwing, items, effects, sound, HUD | `src/throwing`, `src/fx`, `src/style.css` | `CATALOG`, `ItemSystem`, `Player`, `Effects`, `GameAudio` |
 | Rounds, instant replay, getaway | `src/round` | `RoundSystem`, `rules.ts` (pacing, bust odds), `shots.ts` (camera moves), `Getaway`, `Bust`, `Runner`, `Figure`, `Cop` |
 | Police chase | `src/police`, `src/vehicles/policeCar.ts` | `Pursuit`, `Officer` |
+| Driving the getaway car | `src/drive`, `src/world/bend.ts` | `Drive`, `Handling`, `DriveHud` |
 | Menu, settings, main loop | `src/menu`, `src/main.ts` | `Menu`, `Settings`, `Pace` |
 | Shared | `src/core`, `src/game.ts`, `src/world/road.ts` | `GameContext`, `System`, `GameEvents` |
 
@@ -132,6 +133,15 @@ Work is split across parallel threads. Stay in your folders. If you need a chang
 - `Pursuit` sends up to 5 cars, 3 at a time, deals out moves (`ram`, `pit`, `block`) and decides. Caught: standing still near a patrol car for 2.4 s. Escaped: nobody within 135 m for 6 s, or nobody left.
 - `Officer` drives one car. It sees the player late, picks a line 10 times a second (`look`), and is shaken by hits (`struck`). Food in `vehicle.splats` on the windscreen blinds it until the wipers have cleared it.
 - Balance with `tests/chase.ts`, a chase on an endless road without a screen. Its driver weaves like a decent player but never throws or dodges, lasts 30 to 100 s and gets away about 1 time in 4.
+
+## How the drive works
+- `Drive` is the act `round.drive`: it starts from a `Handover`, owns the camera in the driver's seat, and sets `outcome`. Without police he is away after 1700 m, 100 s or a wreck. With them (`drive.chase`, the `Pursuit`) their `state` decides. `drive.window` is told each frame after the camera is placed. A new round calls `reset()`, which puts the road back.
+- `Handling` turns keys into `controls`: above walking pace a held key sets the angle between car and road, not the wheel, and letting go straightens up. It has no DOM, and neither has `Drive` apart from its keys, so `tests/drive.test.ts` drives through real traffic.
+- The road never ends. In physics it is straight and flat along z, without limit. Scenery repeats every `PERIOD` metres (`road.ts`) and is carried along with the camera while `environment.endless` is on. Anything placed or patterned along z must repeat too: use `wave(n)` for sines and `wrap(z)` for lookups.
+- Bends and hills are only drawn: every vertex moves by `hhBend(z)` (`bend.ts`), and the sky turns the other way. `chunks.ts` does it for three's materials. A `ShaderMaterial` of your own that draws in the world must include `BEND`, add `hhBend(world.z)` to the world position and have the uniform `hhRoad: ROAD_BEND`. `drive` gives the car a slight pull to the outside of each bend (`vehicle.swing()`).
+- `traffic.follow(ctx, car)` keeps cars coming around that car instead of around the bridge.
+- `vehicle.tune` multiplies engine power, `vehicle.grip` the grip of the tyres, `controls.handbrake` locks the rear wheels, negative throttle reverses. The player's car takes 1.6 times the damage before wheels and engine give up (`tough` in `damage.ts`).
+- `npm run shot shots drive drive-back` shows it. In your own scene code, `drive(pursued)`, `press('KeyW')` and `lift('KeyW')` do the driving.
 
 ## Known gaps
 - Seats and dashboard do not move in a crash. Bonnets and doors that swing do not collide until they tear off.

@@ -9,7 +9,7 @@ import { canSimplify } from '../graphics/simple';
 import { loadSurface, loadTexture } from '../graphics/surfaces';
 import { quality } from '../graphics/quality';
 import { NOISE, NOISE_MAP, WOODS_EDGE } from './materials';
-import { BRIDGE, groundHeight, RAIL_X } from './road';
+import { BRIDGE, groundHeight, PERIOD, RAIL_X, wave, wrap } from './road';
 import { growTree, KINDS, type TreeModel } from './treeGen';
 
 /** Most trees of one kind drawn in full at once. How near they must be is `quality.trees`. */
@@ -21,19 +21,22 @@ interface Lawn { group: Group; side: number; count: number; geometry: InstancedB
 
 /** Same shape as WOODS_EDGE in materials.ts. */
 function woods(x: number, z: number): number {
-  const e = 36 + 6 * Math.sin(z * 0.023 + Math.sign(x) * 1.3) + 3.5 * Math.sin(z * 0.071 + x * 0.02);
+  const e = 36 + 6 * Math.sin(z * wave(6) + Math.sign(x) * 1.3) + 3.5 * Math.sin(z * wave(20) + x * 0.02);
   return Math.abs(x) - e;
 }
 
 /** Height of the drawn ground. Past 110 m it climbs away from what physics knows; nothing gets that far. */
 export function terrainHeight(x: number, z: number): number {
   const ax = Math.abs(x), far = Math.max(0, ax - 110);
-  let y = groundHeight(x, z) + far * 0.1 * (1 + 0.5 * Math.sin(z * 0.006 + Math.sign(x)));
+  let y = groundHeight(x, z) + far * 0.1 * (1 + 0.5 * Math.sin(z * wave(2) + Math.sign(x)));
   // The cross road runs level through the rise, in a dip that widens as the sides get higher, and ends over a crest.
-  const cut = Math.min(1, Math.max(0, (18 + far * 0.7 - Math.abs(z)) / (11 + far * 0.7))) * Math.min(1, Math.max(0, (196 - ax) / 36));
+  const cut = Math.min(1, Math.max(0, (18 + far * 0.7 - Math.abs(wrap(z))) / (11 + far * 0.7))) * Math.min(1, Math.max(0, (196 - ax) / 36));
   if (ax > BRIDGE.reach - 1 && cut > 0) y += (Math.min(y, BRIDGE.deck - 0.06) - y) * cut;
   return y;
 }
+
+/** The woods are planted from here on for one PERIOD; what stands further off only closes the view from the bridge. */
+const END = -1150;
 
 const SWAY = /* glsl */ `
   uniform float uTime;
@@ -67,6 +70,8 @@ export class Woods {
   private shading = 0;
   private wants = '';
   private seen = new Vector3(1e9, 0, 0);
+  /** On a drive every tree stands wherever its copy nearest to the camera would be. */
+  endless = false;
   private grass = { uCam: { value: new Vector3() } };
 
   async init(ctx: GameContext): Promise<void> {
@@ -91,8 +96,11 @@ export class Woods {
     for (const l of [this.meadow, this.lawn]) if (l.group.visible) this.lay(l, camera);
     this.time.value = time;
     this.grass.uCam.value.copy(camera);
-    if (camera.distanceToSquared(this.seen) > 16 || this.wants !== `${quality.trees} ${quality.shade} ${quality.deep}`) this.arrange(camera);
+    // At speed the choice may lag a few trees behind, or it would be made anew every frame.
+    if (camera.distanceToSquared(this.seen) > (this.endless ? 144 : 16) || this.wants !== this.wish) this.arrange(camera);
   }
+
+  private get wish(): string { return `${quality.trees} ${quality.shade} ${quality.deep} ${this.endless}`; }
 
   private plant(models: TreeModel[]): void {
     const r = mulberry(77), cells = new Map<string, Tree[]>(), key = (x: number, z: number) => `${Math.floor(x / 8)},${Math.floor(z / 8)}`;
@@ -110,7 +118,7 @@ export class Woods {
     // Pines keep to groups; the rest is mixed.
     const kindAt = (x: number, z: number) => (Math.sin(x * 0.041 + 2) + Math.sin(z * 0.027) + r() * 1.1 > 1.45 ? 3 : Math.floor(r() * 3));
     for (let i = 0; i < 9000; i++) {
-      const s = r() < 0.5 ? -1 : 1, x = s * (30 + Math.pow(r(), 1.5) * 210), z = -1150 + r() * 1700, e = woods(x, z);
+      const s = r() < 0.5 ? -1 : 1, x = s * (30 + Math.pow(r(), 1.5) * 210), z = END + r() * PERIOD, e = woods(x, z);
       if ((Math.abs(z) < 13 && Math.abs(x) < 202) || e < 0) continue;
       // Small at the edge; tall inside, with room to walk under the branches.
       add(x, z, e < 5 ? 4.4 : 6.6, e < 5 ? 0.6 + r() * 0.4 : 1.1 + r() * 0.45, kindAt(x, z));
@@ -128,7 +136,7 @@ export class Woods {
       if (Math.abs(z) > 24) add(x, z, 12, 0.45 + r() * 0.4, Math.floor(r() * 3));
     }
     // Close the view where the road runs out.
-    for (let i = 0; i < 700; i++) add((r() < 0.5 ? -1 : 1) * (RAIL_X + 6 + r() * 130), -1150 - r() * 330, 5, 0.9 + r() * 0.5, kindAt(i, 0));
+    for (let i = 0; i < 700; i++) add((r() < 0.5 ? -1 : 1) * (RAIL_X + 6 + r() * 130), END - r() * 330, 5, 0.9 + r() * 0.5, kindAt(i, 0));
   }
 
   private model(m: TreeModel, bark: Texture, leaf: Texture, kind: string): void {
@@ -240,8 +248,9 @@ export class Woods {
   /** Decides which trees are full models from where the camera is. */
   private arrange(camera: Vector3): void {
     this.seen.copy(camera);
-    const d = (t: Tree) => (t.x - camera.x) ** 2 + (t.z - camera.z) ** 2;
-    this.range = quality.trees; this.wants = `${quality.trees} ${quality.shade} ${quality.deep}`;
+    const place = (t: Tree) => (this.endless ? t.z + PERIOD * Math.round((camera.z - t.z) / PERIOD) : t.z);
+    const d = (t: Tree) => (t.x - camera.x) ** 2 + (place(t) - camera.z) ** 2;
+    this.range = quality.trees; this.wants = this.wish;
     // Nearest first, so that what they hide is never shaded.
     for (const t of this.trees) t.far = d(t);
     this.trees.sort((a, b) => a.far - b.far);
@@ -249,17 +258,17 @@ export class Woods {
     const n = KINDS.map(() => 0), near: Tree[] = [], { aAt, aLook, aOn } = this.cards.attributes as Record<string, BufferAttribute>;
     let i = 0;
     for (const t of this.trees) {
-      if (t.deep && t.far > quality.deep ** 2) continue;
+      if ((t.deep && t.far > quality.deep ** 2) || (this.endless && t.z < END)) continue;
       const full = t.far < this.range ** 2 && n[t.kind] < FULL;
       if (full) { near.push(t); n[t.kind]++; }
-      aAt.setXYZW(i, t.x, t.y, t.z, t.size); aLook.setXYZW(i, t.tint.r, t.tint.g, t.tint.b, t.kind + (t.turn > 3.14 ? 0.5 : 0)); aOn.setX(i++, full ? 0 : 1);
+      aAt.setXYZW(i, t.x, t.y, place(t), t.size); aLook.setXYZW(i, t.tint.r, t.tint.g, t.tint.b, t.kind + (t.turn > 3.14 ? 0.5 : 0)); aOn.setX(i++, full ? 0 : 1);
     }
     this.shown = this.cards.instanceCount = i;
     for (const a of [aAt, aLook, aOn]) a.needsUpdate = true;
     n.fill(0);
     const M = new Matrix4(), q = new Quaternion(), up = new Vector3(0, 1, 0), p = new Vector3(), s = new Vector3();
     for (const t of near) {
-      M.compose(p.set(t.x, t.y, t.z), q.setFromAxisAngle(up, t.turn), s.setScalar(t.size));
+      M.compose(p.set(t.x, t.y, place(t)), q.setFromAxisAngle(up, t.turn), s.setScalar(t.size));
       const i = n[t.kind]++;
       this.wood[t.kind].setMatrixAt(i, M); this.leaves[t.kind].setMatrixAt(i, M); this.leaves[t.kind].setColorAt(i, t.tint);
     }
@@ -306,8 +315,8 @@ export class Woods {
         // The same shape as groundHeight() in road.ts.
         float hhGround(vec2 q) {
           float d = abs(q.x) - ${(RAIL_X + 1).toFixed(3)}; if (d <= 0.) return 0.;
-          float hills = 5.6 * (1. - exp(-(d * d) / 160.)) + (d > 12. ? sin(q.x * .05 + 1.) * cos(q.y * .031) * min(1., (d - 12.) / 30.) * 1.2 : 0.);
-          float up = clamp((abs(q.x) - 21.) / 12., 0., 1.), o = max(0., abs(q.y) - ${(BRIDGE.halfWidth + 1).toFixed(2)});
+          float hills = 5.6 * (1. - exp(-(d * d) / 160.)) + (d > 12. ? sin(q.x * .05 + 1.) * cos(q.y * ${wave(9).toFixed(7)}) * min(1., (d - 12.) / 30.) * 1.2 : 0.);
+          float up = clamp((abs(q.x) - 21.) / 12., 0., 1.), o = max(0., abs(hhWrap(q.y)) - ${(BRIDGE.halfWidth + 1).toFixed(2)});
           return max(hills, ${(BRIDGE.deck - 0.06).toFixed(3)} * up * up * (3. - 2. * up) * exp(-(o * o) / 60.));
         }`)
         .replace('#include <begin_vertex>', /* glsl */ `
@@ -319,7 +328,7 @@ export class Woods {
           float hhFoot = smoothstep(1.6, .3, hhEdge) * step(.5, hhN(hhQ * .8));
           float hhH = (.07 + .16 * aSeed.z * hhPatch + .50 * hhFoot * aSeed.z + .26 * smoothstep(3., 9., hhEdge) * hhPatch * aSeed.w * aSeed.z) * step(0., hhEdge);
           hhH *= step(aSeed.w, mix(1., .35, hhW)) * smoothstep(${SIDE / 2}., ${(SIDE * 0.36).toFixed(1)}, length(hhQ - uCam.xz));
-          hhH *= step(${(BRIDGE.halfWidth + 0.5).toFixed(2)}, max(abs(hhQ.y), step(abs(hhQ.x), 24.) * 99.)) * step(abs(hhQ.x), 125.);
+          hhH *= step(${(BRIDGE.halfWidth + 0.5).toFixed(2)}, max(abs(hhWrap(hhQ.y)), step(abs(hhQ.x), 24.) * 99.)) * step(abs(hhQ.x), 125.);
           float hhA = aSeed.w * 6.283, hhCs = cos(hhA), hhSn = sin(hhA);
           vec3 transformed = vec3(position.x * hhCs - position.z * hhSn, position.y, position.x * hhSn + position.z * hhCs) * vec3(1.25, 1., 1.25) * vec3(.35 + hhH, hhH, .35 + hhH);
           transformed.xz += vec2(sin(uTime * 1.7 + hhQ.x * .4 + hhQ.y * .25), cos(uTime * 1.3 + hhQ.y * .5)) * .10 * hhH * aTip * aTip;

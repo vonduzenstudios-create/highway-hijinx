@@ -16,6 +16,8 @@ export class DriverSystem implements System {
   private blocks = new Map<Vehicle, CarBlock>();
   private walkers: Person[] = [];
   private unrest = false;
+  /** On a drive only those who are in trouble lose their heads, or the whole highway would pile up behind the player. */
+  private calm = false;
   /** Whom the last few drivers looked like, so twins do not queue up together. */
   private recent: number[] = [];
 
@@ -24,13 +26,14 @@ export class DriverSystem implements System {
   set ejectOdds(k: number) { this.scene.ejectOdds = k; }
 
   init(ctx: GameContext): Promise<void> | void {
-    ctx.events.on('itemThrown', (e) => { this.unrest = true; this.scene.culprit = (this.scene.culprit ?? new Vector3()).copy(e.item.position); });
+    ctx.events.on('itemThrown', (e) => { this.unrest = !this.calm; this.scene.culprit = (this.scene.culprit ?? new Vector3()).copy(e.item.position); });
     ctx.events.on('roundPhase', (e) => {
-      if (e.phase === 'play') { this.scene.culprit = null; this.unrest = false; }
+      this.calm = e.phase === 'drive';
+      if (e.phase === 'play' || e.phase === 'drive') { this.scene.culprit = null; this.unrest = false; }
       if (e.phase === 'getaway') for (const p of this.people.values()) p.alarm(ctx, this.scene);
     });
     ctx.events.on('vehicleCrashed', (e) => {
-      this.unrest = true;
+      this.unrest = !this.calm;
       for (const b of this.brains.values()) {
         const d = b.car.position.distanceTo(e.point);
         // Heads turn on both sides of the road. Whether to brake is up to what each driver then sees.

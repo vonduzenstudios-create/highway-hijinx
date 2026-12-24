@@ -215,6 +215,8 @@ export class DriverFigures {
       M.compose(P.set(seat.x, seat.y + WHEEL.y, seat.z + WHEEL.z), Q.setFromAxisAngle(X, WHEEL.tilt), ONE);
       if (bag) {
         const inside = figure.indoors > 0.99, b = bagAt(time - fired, BAG), h = pose.rot[bone.head];
+        // The player has to see the road again: he sweeps the empty bag out of the way.
+        if (car.pilot === 'player') { const left = Math.max(0, Math.min(1, 1 - (time - fired - 1) / 0.5)); b.radius *= left; b.depth *= left; b.sag += 0.25 * (1 - left); }
         INV.copy(M).invert();
         M.premultiply(frame);
         if (inside) {

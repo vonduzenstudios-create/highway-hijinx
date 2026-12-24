@@ -4,12 +4,16 @@ import {
 } from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import type { GameContext, System } from '../core/context';
+import type { StaticBox } from '../physics/world';
 import { HAZE } from '../graphics/sky';
 import { loadMaterials, type Materials } from './materials';
-import { addStatics, BRIDGE, INNER_EDGE, RAIL_X } from './road';
+import { heading } from './bend';
+import { addStatics, BRIDGE, INNER_EDGE, moveBridge, PERIOD, RAIL_X } from './road';
 import { terrainHeight, Woods } from './woods';
 
 const FAR = -1500, NEAR = 1000;
+/** Distance between lamp posts, and between the posts of the guard rail. */
+const LAMPS = 58, POSTS = 3.81;
 
 /** Drops texture coordinates: the scenery shaders work from world position. */
 const bare = (g: BufferGeometry): BufferGeometry => { const n = g.index ? g.toNonIndexed() : g; n.deleteAttribute('uv'); return n; };
@@ -25,17 +29,21 @@ export class Environment implements System {
   readonly trunks = this.woods.trunks;
 
   async init(ctx: GameContext): Promise<void> {
-    addStatics(ctx.physics);
+    this.solid = addStatics(ctx.physics);
     this.group.userData.scenery = true; // appears in car reflections
     ctx.scene.add(this.group);
     const [m] = await Promise.all([loadMaterials(), this.woods.init(ctx)]);
     this.group.add(this.woods.group);
-    this.put(new PlaneGeometry(RAIL_X * 2 + 1.6, NEAR - FAR, 1, 50).rotateX(-Math.PI / 2).translate(0, 0, (NEAR + FAR) / 2), m.road, false);
+    this.rolls(this.put(new PlaneGeometry(RAIL_X * 2 + 1.6, NEAR - FAR, 1, 250).rotateX(-Math.PI / 2).translate(0, 0, (NEAR + FAR) / 2), m.road, false), 10, FAR, NEAR);
     this.barriers(m);
-    this.bridge(m);
     this.terrain(m);
     this.lamps(m);
+    const before = this.group.children.length;
+    this.bridge(m);
     this.sign(m);
+    // The bridges and signs further along are the same ones again.
+    this.landmarks = this.group.children.slice(before) as Mesh[];
+    for (const o of this.landmarks) { o.frustumCulled = false; this.repeats(o); }
     this.hills();
   }
 
@@ -44,7 +52,50 @@ export class Environment implements System {
     return { 'road, ground, bridge': this.group.children.filter((o) => o !== this.woods.group), ...this.woods.parts };
   }
 
-  render(ctx: GameContext): void { this.woods.update(ctx.camera.position, ctx.time); }
+  render(ctx: GameContext): void {
+    if (this.endless) this.roll(ctx.camera.position.z);
+    this.woods.update(ctx.camera.position, ctx.time);
+  }
+
+  /** Scenery without end, for a drive: it moves along with the camera, in steps that do not show. Off, everything is back where the bridge is. */
+  get endless(): boolean { return this.woods.endless; }
+  set endless(on: boolean) {
+    this.woods.endless = on;
+    for (const { copies } of this.repeating) copies[1].visible = on;
+    for (const o of this.ends) o.visible = !on;
+    if (on) return;
+    for (const { o } of this.rolling) o.position.z = 0;
+    for (const { o, z } of this.repeating) o.position.z = z;
+    this.far.position.z = 0; this.far.rotation.y = 0;
+    this.carry(0);
+  }
+
+  private solid: StaticBox[] = [];
+  private bridgeAt = 0;
+  private landmarks: Mesh[] = [];
+  private far!: Mesh;
+  /** Pieces that look the same after every `step` metres, and where their middle is. */
+  private rolling: { o: Mesh; step: number; middle: number }[] = [];
+  /** Pieces that come back after every PERIOD, each drawn twice on a drive: the two places nearest to the camera. */
+  private repeating: { o: Mesh; z: number; copies: Mesh[] }[] = [];
+  /** Ground beyond one PERIOD, for looking down the road from the bridge. */
+  private ends: Mesh[] = [];
+
+  private rolls(o: Mesh, step: number, from: number, to: number): void { o.frustumCulled = false; this.rolling.push({ o, step, middle: (from + to) / 2 }); }
+  private repeats(o: Mesh): void {
+    const again = o.clone(); again.visible = false; this.group.add(again);
+    this.repeating.push({ o, z: o.position.z, copies: [o, again] });
+  }
+
+  private roll(z: number): void {
+    for (const { o, step, middle } of this.rolling) o.position.z = step * Math.round((z - middle) / step);
+    const here = Math.round(z / PERIOD), next = here + (z > here * PERIOD ? 1 : -1);
+    for (const r of this.repeating) { r.copies[0].position.z = r.z + here * PERIOD; r.copies[1].position.z = r.z + next * PERIOD; }
+    this.far.position.z = z; this.far.rotation.y = -heading();
+    this.carry(here * PERIOD);
+  }
+
+  private carry(to: number): void { if (to !== this.bridgeAt) { moveBridge(this.solid, to - this.bridgeAt); this.bridgeAt = to; } }
 
   private put(g: BufferGeometry, m: Material, cast = true): Mesh {
     const o = new Mesh(g, m); o.castShadow = cast; o.receiveShadow = true;
@@ -54,21 +105,21 @@ export class Environment implements System {
 
   private barriers(m: Materials): void {
     const right = [[0.3, 0], [0.3, 0.075], [0.175, 0.255], [0.105, 0.82], [0.085, 0.93], [0.06, 0.95]];
-    this.put(along([...right, ...right.map(([x, y]) => [-x, y]).reverse()], FAR, NEAR, 70), m.barrier);
+    this.rolls(this.put(along([...right, ...right.map(([x, y]) => [-x, y]).reverse()], FAR, NEAR, 250), m.barrier), 10, FAR, NEAR);
     // Rolled steel rail: two ridges facing the road, on posts with spacer blocks.
     const z0 = -800, z1 = 500, parts: BufferGeometry[] = [];
     const wave = [[0, 0.44], [0.012, 0.455], [0.075, 0.49], [0.082, 0.53], [0.02, 0.57], [0.004, 0.6], [0.02, 0.63], [0.082, 0.67], [0.075, 0.71], [0.012, 0.745], [0, 0.76]];
     for (const s of [-1, 1]) {
       const face = wave.map(([d, y]) => [s * (RAIL_X + 0.02 - d), y]), back = wave.map(([d, y]) => [s * (RAIL_X + 0.028 - d), y]).reverse();
-      parts.push(along(s > 0 ? [...back, ...face] : [...face, ...back], z0, z1, 60));
-      for (let z = z0; z < z1; z += 3.81) {
+      parts.push(along(s > 0 ? [...back, ...face] : [...face, ...back], z0, z1, 130));
+      for (let z = z0; z < z1; z += POSTS) {
         parts.push(bare(new BoxGeometry(0.16, 0.34, 0.12).translate(s * (RAIL_X + 0.115), 0.6, z)));
         // I-section post
         parts.push(bare(new BoxGeometry(0.012, 0.9, 0.1).translate(s * (RAIL_X + 0.2), 0.38, z)), bare(new BoxGeometry(0.012, 0.9, 0.1).translate(s * (RAIL_X + 0.35), 0.38, z)), bare(new BoxGeometry(0.15, 0.9, 0.01).translate(s * (RAIL_X + 0.275), 0.38, z)));
         if (z > -160 && z < 120) for (const y of [0.55, 0.65]) parts.push(bare(new CylinderGeometry(0.016, 0.016, 0.02, 6).rotateZ(Math.PI / 2).translate(s * (RAIL_X + 0.008), y, z)));
       }
     }
-    this.put(mergeGeometries(parts)!, m.steel);
+    this.rolls(this.put(mergeGeometries(parts)!, m.steel), POSTS, z0, z1);
   }
 
   private bridge(m: Materials): void {
@@ -109,36 +160,40 @@ export class Environment implements System {
   }
 
   private terrain(m: Materials): void {
+    const half = PERIOD / 2;
     for (const s of [-1, 1]) {
       const xs = [0, 0.7, 1.6, 3, 5, 7.5, 10, 13, 16, 19, 22, 26, 30, 34, 38, 42, 50, 60, 74, 90, 115, 140, 180, 220, 290, 360, 480, 600].map((d) => RAIL_X + 0.35 + d);
-      const zs: number[] = [];
-      for (let z = FAR; z < -120; z += 20) zs.push(z);
-      for (let z = -120; z < 120; z += z > -40 && z < 40 ? 1.5 : 5) zs.push(z);
-      for (let z = 120; z <= NEAR; z += 20) zs.push(z);
-      const pos: number[] = [], idx: number[] = [];
-      for (const z of zs) for (const x of xs) pos.push(s * x, x === xs[0] ? -0.02 : terrainHeight(s * x, z), z);
-      for (let j = 0; j + 1 < zs.length; j++) for (let i = 0; i + 1 < xs.length; i++) {
-        const a = j * xs.length + i, b = a + 1, c = a + xs.length, d = c + 1;
-        if (s > 0) idx.push(a, c, b, b, c, d); else idx.push(a, b, c, b, d, c);
-      }
-      const g = new BufferGeometry();
-      g.setAttribute('position', new BufferAttribute(new Float32Array(pos), 3)); g.setIndex(idx); g.computeVertexNormals();
-      this.put(g, m.turf, false);
+      const piece = (from: number, to: number) => {
+        const zs = [from], pos: number[] = [], idx: number[] = [];
+        for (let z = from; z < to;) zs.push(z = Math.min(to, z + (z < -120 || z >= 120 ? 18.75 : z >= -40 && z < 40 ? 1.25 : 5)));
+        for (const z of zs) for (const x of xs) pos.push(s * x, x === xs[0] ? -0.02 : terrainHeight(s * x, z), z);
+        for (let j = 0; j + 1 < zs.length; j++) for (let i = 0; i + 1 < xs.length; i++) {
+          const a = j * xs.length + i, b = a + 1, c = a + xs.length, d = c + 1;
+          if (s > 0) idx.push(a, c, b, b, c, d); else idx.push(a, b, c, b, d, c);
+        }
+        const g = new BufferGeometry();
+        g.setAttribute('position', new BufferAttribute(new Float32Array(pos), 3)); g.setIndex(idx); g.computeVertexNormals();
+        const o = this.put(g, m.turf, false);
+        o.frustumCulled = false;
+        return o;
+      };
+      this.repeats(piece(-half, half));
+      this.ends.push(piece(FAR, -half), piece(half, NEAR));
     }
   }
 
   /** Twin-arm lamps standing on the median barrier, above anything a car can reach. */
   private lamps(m: Materials): void {
     const parts: BufferGeometry[] = [];
-    for (let z = -1010; z < 420; z += 58) {
-      if (Math.abs(z) < 12) continue;
+    const from = -1010, to = 420;
+    for (let z = from; z < to; z += LAMPS) {
       parts.push(bare(new CylinderGeometry(0.055, 0.1, 10.2, 12).translate(0, 5.95, z)), bare(new BoxGeometry(0.2, 0.025, 0.3).translate(0, 0.96, z)));
       for (const s of [-1, 1]) {
         parts.push(bare(new CylinderGeometry(0.035, 0.05, 2.3, 8).rotateZ(-s * 1.36).translate(s * 1.12, 11.2, z)));
         parts.push(bare(new BoxGeometry(0.72, 0.09, 0.26).rotateZ(s * 0.1).translate(s * 2.5, 11.46, z)));
       }
     }
-    this.put(mergeGeometries(parts)!, m.steel);
+    this.rolls(this.put(mergeGeometries(parts)!, m.steel), LAMPS, from, to);
   }
 
   private sign(m: Materials): void {
@@ -183,6 +238,6 @@ export class Environment implements System {
       vertexShader: 'attribute float aRing; varying float vR; varying vec3 vD; void main() { vR = aRing; vec4 w = modelMatrix * vec4(position, 1.); vD = w.xyz - cameraPosition; gl_Position = projectionMatrix * viewMatrix * w; }',
       fragmentShader: `varying float vR; varying vec3 vD; ${HAZE} void main() { vec3 d = normalize(vD); gl_FragColor = vec4(mix(vec3(.05, .075, .05), hhHaze(normalize(vec3(d.x, 0., d.z))), vR > .5 ? .90 : .80), 1.); }`,
     }));
-    m.frustumCulled = false; m.renderOrder = 9; this.group.add(m);
+    m.frustumCulled = false; m.renderOrder = 9; this.group.add(m); this.far = m;
   }
 }
