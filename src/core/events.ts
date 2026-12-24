@@ -27,7 +27,11 @@ export interface GameEvents {
   lampBroke: { vehicle: Vehicle; front: boolean; point: Vector3 };
   wheelDetached: { vehicle: Vehicle; wheel: Wheel };
   engineDied: { vehicle: Vehicle };
-  driverReacted: { vehicle: Vehicle; kind: 'startle' | 'brake' | 'swerve' | 'brace' | 'horn' };
+  /**
+   * What a driver just did. 'notice' is the moment they see something coming, 'panic' the moment they
+   * act on it, 'hit' the moment they are struck. `source` is what they are looking at or hit by.
+   */
+  driverReacted: { vehicle: Vehicle; kind: 'startle' | 'brake' | 'swerve' | 'brace' | 'horn' | 'notice' | 'panic' | 'hit'; source?: Vector3 };
   /** Someone cries out. `pitch` is the speaker's base voice in Hz. */
   voice: { kind: 'gasp' | 'scream' | 'shout' | 'groan'; position: Vector3; pitch: number; seconds: number };
   airbagFired: { vehicle: Vehicle; position: Vector3 };

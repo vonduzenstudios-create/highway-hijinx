@@ -81,6 +81,8 @@ export class Person {
   /** Kept from being chosen twice in a row, and used for small differences between people. */
   readonly quirk: number;
   readonly pitch: number;
+  /** Mouth wide open until then, game time. */
+  screamUntil = -1;
   private actUntil = 0;
   private goal: Vector3 | null = null;
   private facing: Vector3 | null = null;
@@ -107,6 +109,11 @@ export class Person {
 
   step(ctx: GameContext, scene: Scene, dt: number): void {
     this.time += dt;
+    this.brain.cry ??= (kind, seconds) => {
+      if (!this.conscious) return;
+      this.say(ctx, kind, seconds);
+      if (kind === 'scream') this.screamUntil = ctx.time + seconds;
+    };
     switch (this.state) {
       case 'seat': this.seated(ctx, scene); break;
       case 'exit': this.exiting(ctx, scene); break;

@@ -35,6 +35,20 @@ const lineX = (line: number, dir: 1 | -1) => (line === 3 ? -dir * SHOULDER_X : -
 const here: Path = { gap: 0, speed: 0, clear: true }, there: Path = { gap: 0, speed: 0, clear: true };
 const clamp = (x: number, a: number, b: number) => (x < a ? a : x > b ? b : x);
 
+/** Something about to hit them, and what they are doing about it. */
+interface Fright {
+  /** Where it is now. A live position for things in the air. */
+  at: Vector3;
+  /** When it arrives, game time. */
+  hit: number;
+  /** When hands and feet get the message, and whether they have. */
+  act: number; acted: boolean;
+  /** Way to wrench the wheel (1 is left, 0 only brakes), how far, and until when. */
+  side: number; amount: number; hold: number;
+  /** End of yanking it back the other way. */
+  back: number;
+}
+
 /**
  * One driver. Sees what is ahead, decides after a human delay, and writes VehicleControls.
  * It never moves the car directly, so tyres and damage keep the last word.
@@ -70,6 +84,10 @@ export class DriverBrain {
   /** Game time the airbag went off, or -1. */
   airbagAt = -1;
   private past: number[] = [];
+  private fright: Fright | null = null;
+  private lastHit = -9;
+  /** Cries out. The person in the seat gives it a voice. */
+  cry: ((kind: 'gasp' | 'scream' | 'groan', seconds: number) => void) | null = null;
   /** Seconds of driving carefully left after something scary. */
   private wary = 0;
   private wobble: number;
@@ -92,8 +110,13 @@ export class DriverBrain {
   }
 
   /** The car was hit. `severity` is roughly the speed change, m/s. */
-  onHit(ctx: GameContext, severity: number): void {
-    this.mood = 'brace';
+  onHit(ctx: GameContext, severity: number, at?: Vector3): void {
+    if (ctx.time > this.lastHit + 0.8) {
+      ctx.events.emit('driverReacted', { vehicle: this.car, kind: 'hit', source: at });
+      this.cry?.(severity > 2.5 ? 'groan' : 'scream', 0.8);
+    }
+    this.lastHit = ctx.time;
+    this.mood = 'brace'; this.fright = null;
     this.lapseUntil = 0;
     this.stunUntil = Math.max(this.stunUntil, ctx.time + Math.min(5, 0.35 + severity * 0.3));
     ctx.events.emit('driverReacted', { vehicle: this.car, kind: 'brace' });
@@ -142,11 +165,69 @@ export class DriverBrain {
     this.actAt = ctx.time + this.traits.reaction * (this.mood === 'alert' ? 0.7 : 1);
   }
 
+  /** Fear of being hit right now. 0 calm, 1 when it is a few tenths of a second away. */
+  dread(ctx: GameContext): number {
+    const f = this.fright;
+    return f && f.acted && ctx.time < f.hit + 0.4 ? clamp(1.25 - (f.hit - ctx.time) * 1.6, 0, 1) : 0;
+  }
+
+  /**
+   * Sees something that will hit the car, `seconds` from now, at `landX` across the road. From here
+   * on instinct drives: eyes lock on it, then foot and hands go, usually too late and too hard.
+   */
+  dodge(ctx: GameContext, at: Vector3, landX: number, seconds: number, hard = 1): void {
+    if (this.fright || this.car.crashed || this.absent) return;
+    const v = this.car, T = this.traits, r = ctx.random, t = ctx.time;
+    // Away from it. Dead centre, they go for whichever side looks emptier at a glance, or just freeze.
+    const off = v.position.x - landX;
+    let way = Math.abs(off) > 0.35 ? Math.sign(off) : r() < 0.5 ? 1 : -1;
+    if (Math.abs(v.position.x + way * 2.5) > RAIL_X - 0.8 || Math.abs(v.position.x + way * 2.5) < 1.2) way = -way;
+    const act = t + 0.16 + 0.32 * T.reaction * r() + 0.12 * r();
+    const hold = act + 0.35 + 0.45 * r();
+    this.fright = {
+      at, hit: t + seconds, act, acted: false, side: T.nerve < 0.22 ? 0 : way * v.dir, amount: hard * (0.05 + 0.075 * r()), hold, back: hold + 0.3 + 0.5 * r(),
+    };
+    this.lapseUntil = 0;
+    if (!this.gaze) this.gaze = new Vector3();
+    this.gaze.copy(at);
+    if (this.mood === 'calm') this.mood = 'alert';
+    ctx.events.emit('driverReacted', { vehicle: v, kind: 'notice', source: at });
+    this.cry?.('gasp', 0.3);
+  }
+
+  private instinct(ctx: GameContext, f: Fright, dt: number): void {
+    const v = this.car, c = v.controls, t = ctx.time;
+    if (!f.acted) {
+      f.acted = true; this.mood = 'panic'; this.plan = f.side ? 'swerve' : 'brake';
+      ctx.events.emit('driverReacted', { vehicle: v, kind: 'panic', source: f.at });
+      ctx.events.emit('driverReacted', { vehicle: v, kind: this.plan });
+      this.cry?.('scream', clamp(f.hit - t + 0.5, 0.6, 1.8));
+      this.hornUntil = this.traits.impatience > 0.6 ? t + 1.2 : 0;
+    }
+    // Those who swerve ease off the brake a little without knowing it; the rest stand on it.
+    this.pedal = -10 * (f.side ? 0.55 + 0.35 * this.traits.attention : 1);
+    c.throttle = 0; c.brake = clamp(c.brake + 9 * dt, 0, -this.pedal / 10); c.horn = t < this.hornUntil; c.hazards = false;
+    const calm = this.traits.attention, want = t < f.hold ? f.side * f.amount : -f.side * f.amount * (1.05 - 0.6 * calm);
+    c.steer += clamp(want - c.steer, -1.5 * dt, 1.5 * dt);
+    if (t > f.back) {
+      this.fright = null; this.plan = 'none'; this.mood = 'alert'; this.wary = 4; this.seenTrouble = -1; this.actAt = Infinity;
+      // Find a lane again from wherever this ended.
+      let best = 0;
+      for (const l of [1, 2]) if (Math.abs(lineX(l, v.dir) - v.position.x) < Math.abs(lineX(best, v.dir) - v.position.x)) best = l;
+      this.take(best);
+    }
+  }
+
   think(ctx: GameContext, dt: number): void {
     const v = this.car, c = v.controls, t = ctx.time;
     this.feel(ctx, dt);
     if (this.absent) { c.throttle = 0; c.brake = 0.9; c.horn = false; c.hazards = true; return; }
     if (v.crashed) { this.afterCrash(ctx, dt); return; }
+    const f = this.fright;
+    if (f) {
+      if (t < f.hit + 0.15) (this.gaze ??= new Vector3()).copy(f.at);
+      if (t >= f.act) { this.instinct(ctx, f, dt); return; }
+    }
     if (t > this.nextLapse) {
       this.lapseUntil = t + 0.7 + 2.8 * ctx.random() * (1.3 - this.traits.attention);
       this.nextLapse = this.lapseUntil + 4 + ctx.random() * 16;

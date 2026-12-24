@@ -27,15 +27,20 @@ export class DriverSystem implements System {
       for (const b of this.brains.values()) {
         const d = b.car.position.distanceTo(e.point);
         // Heads turn on both sides of the road. Whether to brake is up to what each driver then sees.
-        if (b.car !== e.vehicle && d < 70) b.startle(ctx, e.point, false);
+        if (b.car === e.vehicle || d > 70) continue;
+        b.startle(ctx, e.point, false);
+        // A crash right beside or ahead of them makes some jerk the wheel without looking where to.
+        const ahead = (e.point.z - b.car.position.z) * b.car.dir;
+        if (b.car.dir === e.vehicle.dir && ahead > -3 && ahead < 32 && ctx.random() < 0.75 - 0.4 * b.traits.attention)
+          b.dodge(ctx, e.vehicle.position, e.point.x, Math.max(0.4, ahead / Math.max(5, b.car.speed)), 0.8);
       }
     });
-    const hit = (v: Vehicle, impulse: number) => {
+    const hit = (v: Vehicle, impulse: number, at: Vector3) => {
       const dv = impulse / v.spec.mass;
-      if (dv > 0.12) this.brains.get(v)?.onHit(ctx, dv);
+      if (dv > 0.12) this.brains.get(v)?.onHit(ctx, dv, at);
     };
-    ctx.events.on('vehicleHit', (e) => hit(e.vehicle, e.impulse));
-    ctx.events.on('itemHitVehicle', (e) => { if (e.speed > 3) hit(e.vehicle, e.impulse * 3); });
+    ctx.events.on('vehicleHit', (e) => hit(e.vehicle, e.impulse, e.point));
+    ctx.events.on('itemHitVehicle', (e) => { if (e.speed > 3) hit(e.vehicle, e.impulse * 3, e.point); });
     if (!this.figures) return;
     ctx.scene.add(this.figures.group);
     return this.figures.load();
@@ -58,9 +63,14 @@ export class DriverSystem implements System {
       const p = new Vector3(c.x + vel.x * t, 0.8, c.z + vel.z * t);
       S.falling.push({ at: c, land: p, seconds: t });
       for (const b of this.brains.values()) {
-        const v = b.car, ahead = (p.z - v.position.z) * v.dir;
-        if (ahead < 0 || ahead > 75 || Math.abs(p.x - v.position.x) > 2.4) continue;
-        if (ctx.random() < b.traits.attention * dt * 5) b.startle(ctx, c, true);
+        const v = b.car, ahead = (c.z - v.position.z) * v.dir;
+        if (ahead < 1 || ahead > 90 || v.crashed) continue;
+        // Would the car be under it when it comes down, or run into it just after?
+        const miss = (p.z - v.position.z - v.velocity.z * t) * v.dir, side = Math.abs(p.x - v.position.x - v.velocity.x * t);
+        if (side > 2.6 || miss < -4 || miss > 34) continue;
+        // The top of the windscreen hides what is still high up and close.
+        if (c.y - 1.2 > 0.75 * ahead) continue;
+        if (ctx.random() < (0.35 + b.traits.attention) * dt * 9) b.dodge(ctx, c, p.x, t + Math.max(0, miss) / Math.max(5, v.speed));
       }
     }
     for (const v of ctx.vehicles) S.blocks.push(this.blocks.get(v)!);
