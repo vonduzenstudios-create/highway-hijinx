@@ -18,6 +18,8 @@ export function spectacle(v: Vehicle): number {
   let s = 0.15 + v.damage * 3 + Math.min(6, v.dents.length) * 0.08;
   for (let b = v.brokenGlass; b; b &= b - 1) s += 0.18;
   for (const w of v.wheels) if (!w.attached) s += 0.35;
+  for (const p of v.parts) if (p.state !== 'fixed') s += p.state === 'gone' ? 0.3 : 0.2;
+  if (v.fire > 0) s += 1.5;
   if (v.up.y < 0.5) s += 2;
   return s;
 }

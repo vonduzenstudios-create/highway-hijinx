@@ -1,5 +1,6 @@
 import type { Vector3 } from 'three';
 import type { Item } from '../throwing/item';
+import type { PartName } from '../vehicles/shape';
 import type { GlassPane, Vehicle, Wheel } from '../vehicles/vehicle';
 
 /**
@@ -26,10 +27,13 @@ export interface GameEvents {
   /** A headlamp or tail lamp was smashed. */
   lampBroke: { vehicle: Vehicle; front: boolean; point: Vector3 };
   wheelDetached: { vehicle: Vehicle; wheel: Wheel };
-  engineDied: { vehicle: Vehicle };
-  /** A panel tore off. */
-  partDetached: { vehicle: Vehicle; part: string; point: Vector3; velocity: Vector3 };
+  /** A lock or mount failed: the bonnet flies up, a door swings, a bumper hangs from one side. */
+  partLoosened: { vehicle: Vehicle; part: PartName; point: Vector3 };
+  /** A panel came off and is now flying about on its own. */
+  partDetached: { vehicle: Vehicle; part: PartName; point: Vector3; velocity: Vector3 };
+  /** The engine bay has caught fire. vehicle.fire grows from here. */
   fireStarted: { vehicle: Vehicle; point: Vector3 };
+  engineDied: { vehicle: Vehicle };
   airbagFired: { vehicle: Vehicle; position: Vector3 };
   /**
    * Someone cries out, in a language nobody speaks. `pitch` is their speaking voice, Hz: about 110 for a man, 210 for a woman.

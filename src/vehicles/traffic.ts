@@ -14,7 +14,7 @@ export class Traffic implements System {
   private nextGap = new Map<number, number>();
 
   init(ctx: GameContext): void {
-    ctx.scene.add(this.fleet.group);
+    if (ctx.renderer) { this.fleet.build(); ctx.scene.add(this.fleet.group); }
     this.fill(ctx);
   }
 
@@ -33,6 +33,7 @@ export class Traffic implements System {
     for (const s of SPECS) { r -= s.share; if (r <= 0) { spec = s; break; } }
     const v = new Vehicle(spec, spec.colors[Math.floor(ctx.random() * spec.colors.length)]);
     v.lane = lane; v.dir = dir;
+    v.dirt = ctx.random() ** 2 * 0.9; v.plate = Math.floor(ctx.random() * 32);
     v.place(laneX(lane, dir), z, dir > 0 ? 0 : Math.PI, 32 - lane * 2.6 + ctx.random() * 2);
     ctx.vehicles.push(v);
     ctx.physics.add(v.body);
@@ -81,5 +82,5 @@ export class Traffic implements System {
     for (const v of ctx.vehicles) v.postStep(dt);
   }
 
-  render(ctx: GameContext, dt: number): void { this.fleet.update(ctx.vehicles, dt); }
+  render(ctx: GameContext, dt: number): void { this.fleet.update(ctx.vehicles, dt, ctx.camera.position); }
 }
