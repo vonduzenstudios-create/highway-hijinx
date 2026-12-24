@@ -10,6 +10,7 @@ import { CATALOG } from './throwing/catalog';
 import { ItemSystem } from './throwing/items';
 import { Player } from './throwing/player';
 import { DamageSystem } from './vehicles/damage';
+import { POLICE } from './vehicles/spec';
 import { Traffic } from './vehicles/traffic';
 import { Environment } from './world/environment';
 
@@ -33,6 +34,7 @@ export class Game {
   readonly effects = new Effects(this.items);
   readonly audio = new GameAudio();
   readonly catalog = CATALOG;
+  readonly police = POLICE;
   /** Run order matters: drivers decide, traffic moves, then damage reads the contacts. */
   private systems: System[];
   /** What effects and sound listen to: live events, and recorded ones during the instant replay. */
