@@ -15,6 +15,8 @@ html, body { margin: 0; height: 100%; overflow: hidden; background: #aebfcc; col
 /* Getaway: what lies in the car, with how many there are. Nothing to aim with until you lean out. */
 #loot, .driving #items { display: none; }
 .driving #loot { display: block; }
+/* The row ends before it reaches what is in the hand. */
+.leaning #loot { mask-image: linear-gradient(90deg, transparent 30%, #000 38%, #000 59%, transparent 67%); }
 .driving:not(.leaning) #dot { opacity: 0; }
 #loot button { position: relative; }
 #loot button[data-n]:not([data-n=''])::after { content: '×' attr(data-n); position: absolute; right: 0; bottom: 0; color: #fff; font: 600 13px/1 "Barlow", Arial, sans-serif; text-shadow: 0 1px 3px #000, 0 0 2px #000; }
