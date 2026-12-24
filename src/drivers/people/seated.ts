@@ -1,5 +1,6 @@
 import { Matrix4, Quaternion, Vector3 } from 'three';
 import type { Vehicle } from '../../vehicles/vehicle';
+import { bagFront, noseOf, type BagShape } from './airbag';
 import { bone, HEAD, UPPER, type Pose, type Skeleton } from './rig';
 
 export const WHEEL = { y: 0.36, z: 0.4, radius: 0.185, tilt: 0.42 };
@@ -22,8 +23,8 @@ export interface SeatedWish {
   duck: number;
   /** One hand leaves the wheel: 'lap' is a phone held low, 'head' a hand to a sore head. */
   spare: 'wheel' | 'lap' | 'head' | 'horn';
-  /** 0..1 how full the airbag is. */
-  bag: number;
+  /** The airbag in front of them, once it has fired, and for how long. */
+  bag: BagShape | null; fired: number;
 }
 
 /** A swinging part of the body: an angle on a damped spring. */
@@ -48,6 +49,14 @@ export class SeatedBody {
   private tone = 1; private guard = 0; private duck = 0; private side = 1; private lost = 0; private spare = 0;
   private hands = [new Vector3(), new Vector3()]; private handV = [new Vector3(), new Vector3()];
   private fresh = true;
+  /** How deep the face and the chest are in the bag, metres, and how fast they go in. */
+  private face = 0; private faceV = 0; private chest = 0; private chestV = 0;
+  private flung = false; private recoil = 0;
+  private nose = new Vector3(); private was = new Vector3(); private rate = new Vector3();
+  /** How hard the bag presses on the face, 0..1. */
+  press = 0;
+  /** What the skull feels, in the car's frame, m/s². */
+  readonly jolt = new Vector3();
 
   /** Leaves the finished pose in the car's frame. */
   update(v: Vehicle, sk: Skeleton, seat: Vector3, wish: SeatedWish, dt: number, pose: Pose): void {
@@ -59,18 +68,27 @@ export class SeatedBody {
     // Gravity counts once the car is on its side or roof.
     up.set(v.matrix.elements[1], v.matrix.elements[5], v.matrix.elements[9]).multiplyScalar(9.81);
     this.tone += (wish.tone - this.tone) * Math.min(1, dt * 5);
-    const s = 0.12 + 0.88 * this.tone, hard = 1 + wish.stiff * 1.6, limp = 1 - this.tone, bagRoom = 1.05 - 0.75 * wish.bag;
+    const s = 0.12 + 0.88 * this.tone, hard = 1 + wish.stiff * 1.6, limp = 1 - this.tone, bag = wish.bag;
+    if (bag && !this.flung) this.fling(seat);
     // They shrink away from the side it comes from.
     if (wish.duck < 0.05 && wish.look) this.side = wish.look.x > seat.x ? -1 : 1;
     this.duck += (wish.duck - this.duck) * Math.min(1, dt * 14);
     const D = this.duck;
+    // The cushion pushes back harder the deeper they sink in, and its cloth arrives at 60 km/h.
+    const hard1 = bag ? bag.pressure : 0;
+    // Cloth has no give at first, then the gas throws the head back out.
+    const punch = this.face > 0 ? Math.min(4600, hard1 * (this.face * 13000 + Math.max(0, this.faceV) * 90 + (this.faceV < 0.4 ? 2300 : 0))) : 0;
+    const shove = this.chest > 0 ? Math.min(900, hard1 * (this.chest * 700 + Math.max(0, this.chestV) * 14 + (this.chestV < 0 ? 60 : 0))) : 0;
+    // Thrown off the bag, the head whips back until the neck stops it.
+    this.recoil = this.face > 0 ? 0.2 : Math.max(0, this.recoil - dt);
+    const loose = 1 - 0.75 * Math.min(1, this.recoil / 0.1);
     for (let i = 0; i < n; i++) {
-      this.trunkF.step(-f.z * 1.7 - up.z * limp, limp * 0.34 + D * 0.12, 95 * s * hard, 13 * (0.5 + s), -0.1, Math.min(0.72, bagRoom), hs);
+      this.trunkF.step(-f.z * 1.7 - up.z * limp - shove - punch * 0.05, limp * 0.34 + D * 0.12, 95 * s * hard + 1500 * Math.max(0, this.trunkF.a - 0.18), 13 * (0.5 + s), -0.1, 0.72, hs);
       this.trunkS.step(-f.x * 1.5 - up.x * limp, limp * 0.22 * Math.sign(this.trunkS.a || 1) + D * 0.16 * this.side, 90 * s * hard, 12 * (0.5 + s), -0.6, 0.6, hs);
-      this.headF.step(-f.z * 3 - up.z * 2 * limp, limp * 0.6 + D * 0.3, 170 * s * hard, 17 * (0.5 + s), -0.85, 0.95, hs);
+      this.headF.step(-f.z * 2.2 * loose - up.z * 2 * limp - punch, (limp * 0.6 + D * 0.3) * loose, 170 * s * hard * loose, 17 * (0.5 + s) * (0.4 + 0.6 * loose), -0.85, 0.8, hs);
       this.headS.step(-f.x * 2.6 - up.x * 2 * limp, limp * 0.35 * Math.sign(this.headS.a || 1) + D * 0.25 * this.side, 160 * s * hard, 16 * (0.5 + s), -0.8, 0.8, hs);
     }
-    if (len > 70) this.lost = Math.min(1, this.lost + dt * 25); else this.lost = Math.max(0, this.lost - dt * 1.4);
+    if (bag && wish.fired < 0.45) this.lost = 1; else if (len > 70) this.lost = Math.min(1, this.lost + dt * 25); else this.lost = Math.max(0, this.lost - dt * 1.4);
 
     // Eyes go first, the head follows, the shoulders help for a long way round.
     let wy = 0, wp = -0.05;
@@ -101,6 +119,7 @@ export class SeatedBody {
     // Hip joint sits a hand's width above the cushion.
     pose.hips.set(seat.x, seat.y + 0.1, seat.z - 0.02 + Math.max(0, this.trunkF.a) * 0.08);
     pose.solve(sk);
+    this.meet(sk, seat, pose, bag, dt);
 
     // Feet: right on the pedals, left on the rest.
     const c = v.controls, brake = Math.max(c.brake, wish.stiff);
@@ -115,7 +134,7 @@ export class SeatedBody {
     }
 
     // Hands.
-    this.guard += (wish.guard - this.guard) * Math.min(1, dt * 13);
+    this.guard += ((bag ? 0 : wish.guard) - this.guard) * Math.min(1, dt * 13);
     this.spare += ((wish.spare === 'wheel' ? 0 : 1) - this.spare) * Math.min(1, dt * 5);
     const grip = clamp(this.tone * 1.4 - 0.4, 0, 1) * (1 - this.lost), steer = clamp(handTurn(c.steer), -1.5, 1.5);
     const head = pose.pos[bone.head];
@@ -150,13 +169,55 @@ export class SeatedBody {
         f.lerp(d.set(-s1 * 0.2, -0.25, 0.95), 1 - grip);
       }
       H.lerp(t, this.guard > 0.3 ? Math.min(1, dt * 30) : grip > 0.99 ? Math.min(1, dt * 22) : grip * Math.min(1, dt * 9));
-      if (wish.bag > 0.3) H.z = Math.min(H.z, seat.z + 0.42 - (Math.abs(H.x - seat.x) < 0.2 ? 0.14 * wish.bag : 0));
+      if (bag) {
+        // Hands go round the bag, not through it.
+        const side1 = H.x - seat.x, room = bag.radius + 0.05, in_ = seat.z + WHEEL.z - bag.depth - 0.03;
+        if (H.z > in_ && Math.abs(side1) < room) { const out = room - Math.abs(side1), back = H.z - in_; if (out < back) H.x += s1 * out; else H.z = in_; }
+        else H.z = Math.min(H.z, seat.z + 0.5);
+      }
       pose.reach(sk, i ? 'armR' : 'armL', H, h.set(s1 * (1.3 - 0.55 * grip), -0.3 - 0.5 * grip, -0.25));
       pose.aim(sk, side, f, thumb);
       pose.fist[i] = fist; pose.point[i] = 0;
     }
     this.fresh = false;
     pose.finish(sk);
+  }
+
+  /** The bag throws the arms off the wheel. */
+  private fling(seat: Vector3): void {
+    this.flung = true;
+    for (const [i, s1] of [[0, 1], [1, -1]] as const) {
+      this.handV[i].set(s1 * 4.5, 2.4, -5);
+      this.hands[i].x = seat.x + s1 * Math.max(0.17, Math.abs(this.hands[i].x - seat.x));
+    }
+  }
+
+  /** Where the face and the chest are against the bag, and what the skull goes through. */
+  private meet(sk: Skeleton, seat: Vector3, pose: Pose, bag: BagShape | null, dt: number): void {
+    const N = noseOf(sk, this.nose).sub(sk.rest[bone.head]).applyQuaternion(pose.rot[bone.head]).add(pose.pos[bone.head]);
+    if (dt > 0) {
+      d.subVectors(N, this.was).divideScalar(dt);
+      if (this.was.lengthSq() > 0) this.jolt.subVectors(d, this.rate).divideScalar(Math.max(dt, 0.0025)); else d.set(0, 0, 0);
+      this.rate.copy(d);
+    }
+    this.was.copy(N);
+    if (!bag) { this.face = this.chest = this.press = 0; return; }
+    // In the wheel's frame.
+    const cs = Math.cos(WHEEL.tilt), sn = Math.sin(WHEEL.tilt);
+    const deep = (p: Vector3) => {
+      const y = p.y - seat.y - WHEEL.y, z = p.z - seat.z - WHEEL.z;
+      return z * cs - y * sn + bagFront(bag, p.x - seat.x, y * cs + z * sn);
+    };
+    const a = deep(N), c = deep(d.set(0, 0.06, 0.13).applyQuaternion(pose.rot[bone.chest]).add(pose.pos[bone.chest]));
+    if (dt > 0) { this.faceV = (a - this.face) / dt; this.chestV = (c - this.chest) / dt; }
+    this.face = Math.max(0, a); this.chest = Math.max(0, c);
+    // Nobody goes through it: a head that was already on its way when the bag came is carried back with the cloth.
+    const past = Math.min(a - 0.075, 5 * dt);
+    if (past > 0 && bag.pressure > 0.15) {
+      this.trunkF.a -= past * 1.2; this.trunkF.v = Math.min(this.trunkF.v, -2.5);
+      this.headF.a -= past * 1.2; this.headF.v = Math.min(this.headF.v, -4);
+    }
+    this.press = Math.min(1, bag.pressure * this.face * 20);
   }
 
   private felt(v: Vehicle, axis: 0 | 1 | 2): number {

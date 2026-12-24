@@ -10,5 +10,7 @@ Builds everything in `src/drivers/people/assets`. Only needed to change a person
    `people.py`, `topack.py`, `node lod.mjs`, then `retarget.py`. Results land in `out/`.
 
 `PEOPLE` in `people.py` lists everyone: body, clothes, hair, eyes and which parts of the shirt can be dyed.
+The policeman (`people.py cop`) is not a driver: move his three files to `src/round/cop`, not to the drivers' assets.
+`moves.py` makes the player's cartwheel and needs only `cmu.h5`.
 The clip list is in `retarget.py`. The bone order must match `RIG` in `src/drivers/people/rig.ts`, and `CAST` in
 `src/drivers/person.ts` must list the ids in alphabetical order.

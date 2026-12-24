@@ -17,7 +17,7 @@ Work is split across parallel threads. Stay in your folders. If you need a chang
 | Vehicles, damage, crash physics | `src/physics`, `src/vehicles` | `PhysicsWorld`, `SoftBody`, `Vehicle`, `DamageSystem`, `shape.ts`, `carMaterial.ts` |
 | Drivers | `src/drivers` | `DriverBrain.think()`, `Person`, `DriverFigures`, `people/` |
 | Throwing, items, effects, sound, HUD | `src/throwing`, `src/fx`, `src/main.ts`, `src/style.css` | `CATALOG`, `ItemSystem`, `Player`, `Effects`, `GameAudio` |
-| Rounds, instant replay, getaway | `src/round` | `RoundSystem`, `rules.ts` (pacing), `shots.ts` (camera moves), `Runner`, `Figure` |
+| Rounds, instant replay, getaway | `src/round` | `RoundSystem`, `rules.ts` (pacing, bust odds), `shots.ts` (camera moves), `Getaway`, `Bust`, `Runner`, `Figure`, `Cop` |
 | Shared | `src/core`, `src/game.ts`, `src/world/road.ts` | `GameContext`, `System`, `GameEvents` |
 
 ## How modules talk
@@ -89,6 +89,9 @@ Work is split across parallel threads. Stay in your folders. If you need a chang
 - A pose is one rotation per bone, relative to rest, in the person's own frame (`people/rig.ts`). `SeatedBody` is springs and arm reaches driven by `vehicle.accel`; `FootBody` plays motion capture with reaches on top. To reuse the bodies elsewhere, start from `Crowd` (`load()`, `draw(figures, camera)`).
 - To replay: `drivers.capture()` after each drawn frame, then set `drivers.replay = { a, b, t }`. `drivers.eyes()` gives a driver's view and `drivers.pointOfView` hides that driver's head.
 - People open the door with `controls.door` (0 to 1) and stay in if `vehicle.doorJammed`. They belong to their car and vanish with it.
+- The driver's airbag is `people/airbag.ts`: `bagAt(seconds since firing)` gives its shape, so any instant can be drawn. The same shape pushes the face back (`SeatedBody.meet`) and dents round it on the GPU. `Flesh` in `face.ts` squashes the face and sends waves through the skin (`pose.flesh`, drawn in `crowd.ts`).
+- `people/glasses.ts` holds the glasses and their flight. `airbagHitFace` tells when the bag lands and whether glasses came off; `drivers.hasGlasses(car)` who set out with some.
+- For 0.9 s after an airbag fires, `capture()` also keeps steps of 5 ms (`fine`), and playback uses `ctx.time` to find them, so very slow motion stays smooth.
 - `scripts/people` builds the assets; read its README first.
 
 ## How a round works
@@ -98,7 +101,11 @@ Work is split across parallel threads. Stay in your folders. If you need a chang
 - `aftermath` is an instant replay. While playing, `Tape` copies every car and item each frame (`Vehicle.snapshot()`, `Item.snapshot()`) and notes every sight and sound event. During the replay the simulation stands still: the tape puts old copies back into the same objects, the usual renderers draw them, and the events go again to `Effects` and `GameAudio` only. At the end the exact present is put back, so nobody else needs to know it happened.
 - Anything new that is drawn on a car or item and changes over time must be added to its `snapshot` and `restore`. A new sight or sound event must be added to `CUES` in `tape.ts`.
 - `Witness` picks the throw and the smashes worth showing, `planReplay()` in `replay.ts` lists the angles, among them the airbag from the passenger's side when one went off. The laughs on the bridge and the moves that go with them are timed in `gloat.ts`.
-- The character is built from distance fields in `figure.ts` and posed by `Runner`, which plants each foot on the ground and solves the legs from that.
+- `Getaway` films what follows: dab and laughs, skipping, cartwheels, then either the woods or the policeman. The odds are `bustChance(round)`, drawn with `ctx.random()` when the getaway starts. A bust sets the round count back to 1. To see it at once, open the page with `?busted` or set `round.fate = true`.
+- The character is built from distance fields in `figure.ts` and posed by `Runner`, which plants each foot on the ground and solves the legs from that. To put him in any other position, fill a `Stance` (trunk, hands, feet, in world space) and set `runner.hold` and `runner.held`.
+- The cartwheel is motion capture (`moves.json`, made by `scripts/people/moves.py`). `Cartwheel` pins hands and feet to the real ground.
+- `Bust` times the tackle and what follows with keys in seconds from the hit. `LAND` (0.35 s) must match the sound of the `tackle` event.
+- `Cop` is one of the realistic people, loaded with `crowd.enlist()` and drawn with `crowd.append()` after the drivers. His cap, belt, tie and moustache are distance fields in `cop.ts`.
 
 ## Known gaps
 - Seats and dashboard do not move in a crash. Bonnets and doors that swing do not collide until they tear off.

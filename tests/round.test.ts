@@ -1,6 +1,8 @@
 import { Vector3 } from 'three';
 import { describe, expect, it } from 'vitest';
-import { RoundRules, THROWS } from '../src/round/rules';
+import { ambush, Bust, BUST, CHARGE, LAND } from '../src/round/bust';
+import { Cop } from '../src/round/cop';
+import { bustChance, RoundRules, THROWS } from '../src/round/rules';
 import { footing, planRoute, REST, Runner, TOP } from '../src/round/runner';
 import { BRIDGE } from '../src/world/road';
 
@@ -35,6 +37,12 @@ describe('round pacing', () => {
   });
 });
 
+describe('the odds of getting busted', () => {
+  it('start at 10% and go up by 10 points a round', () => {
+    expect([1, 2, 3, 9, 10, 14].map(bustChance)).toEqual([0.1, 0.2, 0.3, 0.9, 1, 1]);
+  });
+});
+
 describe('the getaway', () => {
   const trunks = Array.from({ length: 160 }, (_, i) => ({ x: (i % 2 ? -1 : 1) * (32 + ((i * 37) % 70)), z: ((i * 53) % 170) - 85, r: 0.25 })).filter((t) => Math.abs(t.z) > 14);
   it('leaves by the nearest end, misses every tree and ends in the woods', () => {
@@ -49,7 +57,7 @@ describe('the getaway', () => {
   it('plants its feet, keeps its bones and never sinks into the ground', () => {
     const r = new Runner(), thigh = new Vector3(...REST.hip).distanceTo(new Vector3(...REST.knee));
     r.stand(-6.4, -4.45, Math.PI);
-    r.run(planRoute(r.pos, trunks));
+    r.skip(planRoute(r.pos, trunks));
     const last = [r.joints.footL.p.clone(), r.joints.footR.p.clone()];
     let slid = 0, planted = 0;
     for (let i = 0; i < 60 * 12; i++) {
@@ -69,5 +77,60 @@ describe('the getaway', () => {
     expect(r.speed).toBeGreaterThan(TOP * 0.8);
     expect(planted).toBeGreaterThan(20);
     expect(slid).toBeLessThan(0.05);
+  });
+  it('turns a cartwheel on its hands and skips on', () => {
+    const r = new Runner(), up = new Vector3();
+    r.stand(-6.4, -4.45, Math.PI);
+    r.skip(planRoute(r.pos, trunks));
+    for (let i = 0; i < 120; i++) r.update(1 / 60);
+    r.cartwheel();
+    let lowest = 1, hands = 0, slid = 0, from = 0;
+    const last = [new Vector3(), new Vector3()], down = [false, false], arm = new Vector3(...REST.elbow).distanceTo(new Vector3(...REST.wrist));
+    for (let i = 0; i < 60 * 3; i++) {
+      const was = r.upsideDown;
+      r.update(1 / 60);
+      if (r.upsideDown && !was) from = r.along;
+      const j = r.joints;
+      lowest = Math.min(lowest, up.set(0, 1, 0).applyQuaternion(j.chest.q).y);
+      expect(j.foreL.p.distanceTo(j.handL.p)).toBeCloseTo(arm, 2);
+      [j.handL, j.handR].forEach((h, k) => {
+        const low = h.p.y - footing(h.p.x, h.p.z) < 0.1;
+        expect(h.p.y - footing(h.p.x, h.p.z)).toBeGreaterThan(0.03);
+        if (low && down[k]) { hands++; slid = Math.max(slid, Math.hypot(h.p.x - last[k].x, h.p.z - last[k].z)); }
+        down[k] = low; last[k].copy(h.p);
+      });
+    }
+    expect(lowest).toBeLessThan(-0.8);
+    expect(hands).toBeGreaterThan(15);
+    expect(slid).toBeLessThan(0.05);
+    expect(r.along - from).toBeGreaterThan(3);
+    expect(r.upsideDown).toBe(false);
+    expect(up.set(0, 1, 0).applyQuaternion(r.joints.chest.q).y).toBeGreaterThan(0.9);
+  });
+});
+
+describe('the policeman', () => {
+  const trunks = Array.from({ length: 60 }, (_, i) => ({ x: -40 - ((i * 37) % 40), z: ((i * 53) % 120) - 85, r: 0.25 }));
+  it('brings him down in time with the sound, and sits on his head', () => {
+    const r = new Runner(), cop = new Cop(null);
+    r.stand(-6.4, -4.45, Math.PI);
+    r.skip(planRoute(r.pos, trunks));
+    r.skipTo(r.route!.offBridge + 8);
+    const trap = ambush((m) => r.sample(m, new Vector3()), r.along, r.along + 8, trunks, footing, new Vector3(0, 0, 0)), b = new Bust(r, cop, footing), s = cop.stance;
+    b.start(r.sample(trap.along), trap.yaw);
+    for (let t = -13; t <= 4; t++) { const p = b.place(t, 0, 0, new Vector3()); for (const q of trunks) expect(Math.hypot(p.x - q.x, p.z - q.z)).toBeGreaterThan(0.6); }
+    const head = b.head(new Vector3()), above = (p: Vector3) => p.y - footing(p.x, p.z);
+    const step = 1 / 60;
+    for (let t = -CHARGE; t < BUST; t += step) {
+      b.update(step); r.update(step);
+      for (const j of Object.values(r.joints)) expect(Number.isFinite(j.p.x + j.p.y + j.p.z + j.q.w)).toBe(true);
+      for (const e of [...s.ends, s.hips]) { expect(Number.isFinite(e.x + e.y + e.z)).toBe(true); expect(above(e)).toBeGreaterThan(0.03); }
+      if (b.t > LAND && b.t < LAND + 0.03) expect(above(r.joints.pelvis.p)).toBeLessThan(0.25);
+      if (b.t > 4 && b.t < 5.8) {
+        expect(Math.hypot(s.hips.x - head.x, s.hips.z - head.z)).toBeLessThan(0.15);
+        expect(s.hips.y - head.y).toBeLessThan(0.4);
+        expect(Math.hypot(r.joints.head.p.x - head.x, r.joints.head.p.z - head.z)).toBeLessThan(0.3);
+      }
+    }
   });
 });

@@ -86,11 +86,16 @@ export class DriverSystem implements System {
 
   render(ctx: GameContext, dt: number): void {
     const r = this.replay;
-    if (r) this.figures?.playback(r.a, r.b, r.t, ctx.camera); else this.figures?.update(ctx, [...this.people.values()], dt);
+    if (!r) this.now = ctx.time;
+    if (r) this.figures?.playback(r.a, r.b, r.t, ctx.time, ctx.camera); else this.figures?.update(ctx, [...this.people.values()], dt);
   }
 
   /** What everyone looks like right now, to put in `replay` later. Call after render. */
-  capture(): PeopleFrame | null { return this.figures?.capture() ?? null; }
+  capture(): PeopleFrame | null { return this.figures?.capture(this.now) ?? null; }
+  private now = 0;
+
+  /** Did this driver set out with glasses on? They may have lost them since. */
+  hasGlasses(car: Vehicle): boolean { return !!this.people.get(car)?.glasses; }
 
   /** The driver's eyes in world space, camera style, live or in a replay. False if nobody is there. */
   eyes(car: Vehicle, position: Vector3, rotation: Quaternion): boolean { return this.figures?.eyes(car, !!this.replay, position, rotation) ?? false; }

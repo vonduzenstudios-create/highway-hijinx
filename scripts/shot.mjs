@@ -22,9 +22,12 @@ const SCENES = {
   // The instant replay of a washing machine on a bonnet: from the driver's seat, then all of it up to the bridge, then the dab.
   replay: 'hit(); while (game.round.show?.angle?.name !== "The driver") go(1 / 30); go(5)',
   // A car runs into the barrier, and the bag meets the driver's face.
-  airbag: 'game.round.enabled = true; go(2); const v = pick(); throwNear(v); go(0.6); v.place(-1.9, v.position.z, 0.9, 24); go(4); game.round.aftermath(ctx); while (game.round.show && game.round.show.angle?.name !== "Airbag") go(1 / 30); go(3.2)',
+  airbag: 'game.round.enabled = true; go(2); const v = pick(); throwNear(v); go(0.6); v.place(-1.9, v.position.z, 0.9, 24); go(4); game.round.aftermath(ctx); while (game.round.show && game.round.show.angle?.name !== "Airbag") go(1 / 30); go(4.6)',
   dab: 'hit(); while (game.round.phase === "aftermath") go(1 / 30); go(1.2)',
   getaway: 'hit(); while (game.round.phase === "aftermath") go(1 / 30); go(10.8)',
+  // The policeman: on top of him, then sitting on his head.
+  tackle: 'hit(); game.round.fate = true; while ((game.round.getaway.bust?.t ?? -1) < 0.3) go(1 / 30)',
+  busted: 'hit(); game.round.fate = true; while ((game.round.getaway.bust?.t ?? -1) < 5) go(1 / 30)',
   // A minute of throwing everything at the road: looks for blow-ups.
   soak: 'for (let i = 0; i < 60; i++) { game.player.select(i % game.catalog.length); game.player.yaw = Math.sin(i) * 0.35; game.player.pitch = -0.35 - (i % 5) * 0.08; ctx.camera.rotation.set(game.player.pitch, game.player.yaw, 0, "YXZ"); ctx.camera.updateMatrixWorld(); game.player.throw(ctx, 0.6 + (i % 4) * 0.13); go(1); }',
   wall: 'go(1); const v = pick(); go(0.2); v.place(-10, v.position.z, 0.9, 27); go(1.2); follow(v, 3.6, 2.2, 4.6)',

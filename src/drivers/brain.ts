@@ -139,7 +139,9 @@ export class DriverBrain {
     if (!this.car.crashed) return;
     const x = v.x - h[0], y = v.y - h[1], z = v.z - h[2], dv = Math.hypot(x, y, z), F = this.car.forward;
     if (dv < 3) return;
-    if (this.airbagAt < 0 && -(x * F.x + y * F.y + z * F.z) > 4.6) {
+    // The sensor also knows a bad one early, from how steeply it starts: 10 g for a thirtieth of a second.
+    const o = Math.max(0, h.length - 3 * (1 + Math.max(1, Math.round(0.033 / dt)))), steep = -((v.x - h[o]) * F.x + (v.y - h[o + 1]) * F.y + (v.z - h[o + 2]) * F.z);
+    if (this.airbagAt < 0 && (this.car as { airbags?: boolean }).airbags !== false && (steep > 3.3 || -(x * F.x + y * F.y + z * F.z) > 4.6)) {
       this.airbagAt = ctx.time;
       ctx.events.emit('airbagFired', { vehicle: this.car, position: this.car.toWorld(this.car.spec.seat[0], 1, this.car.spec.seat[2] + 0.4) });
     }
