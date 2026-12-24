@@ -1,106 +1,160 @@
 import {
-  CapsuleGeometry, Color, Group, InstancedMesh, Matrix4, MeshStandardMaterial, Quaternion, SphereGeometry, TorusGeometry,
-  Vector3, type BufferGeometry,
+  BoxGeometry, BufferGeometry, Color, CylinderGeometry, DynamicDrawUsage, Group, InstancedMesh, Matrix4, MeshStandardMaterial, Quaternion, SphereGeometry,
+  TorusGeometry, Vector3,
 } from 'three';
-import type { DriverBrain } from './brain';
+import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
+import type { GameContext } from '../core/context';
+import { nodeIndex } from '../vehicles/lattice';
+import type { Vehicle } from '../vehicles/vehicle';
+import { Crowd, MAX_PEOPLE, type Figure } from './people/crowd';
+import { Face } from './people/face';
+import { FootBody } from './people/onfoot';
+import { bone, Pose } from './people/rig';
+import { SeatedBody, WHEEL, type SeatedWish } from './people/seated';
+import type { Person } from './person';
 
-const CAP = 64;
-const SKIN = [0xe0ac8a, 0xc68863, 0x8d5a3b, 0x5b3823, 0xf0c5a5];
-const HAIR = [0x17120f, 0x3b2618, 0x6d4a2a, 0x9a9590, 0xa8793f];
-const SHIRT = [0x2b3a55, 0x7a2222, 0xd9d6cf, 0x1c1d20, 0x39593f, 0xc0a24a, 0x59748c];
+/** Shirt dyes: mostly washed-out blues, greys and whites, like a real queue of traffic. */
+const SHIRT = [0x3b4a63, 0x8c3432, 0xd9d6cf, 0x2a2c31, 0x55705a, 0xb8a064, 0x6d8aa6, 0x9b9a95, 0x5e4a63, 0xc9b8a0, 0x274a4a, 0xb5653f];
 
-const A = new Vector3(), B = new Vector3(), C = new Vector3(), T = new Vector3(), Q = new Quaternion(), S = new Vector3(), M = new Matrix4();
-const UP = new Vector3(0, 1, 0), acc = new Vector3(), gaze = new Vector3();
-const col = new Color();
+const Q = new Quaternion(), P = new Vector3(), S = new Vector3(), M = new Matrix4(), L = new Vector3(), ONE = new Vector3(1, 1, 1), X = new Vector3(1, 0, 0), Z = new Vector3(0, 0, 1);
 
-interface Pose { lean: Vector3; vel: Vector3; arms: number; look: Vector3 }
+interface Actor { figure: Figure; seat: SeatedBody; foot: FootBody; face: Face; wish: SeatedWish; look: Vector3; at: Vector3; bent: number }
 
-/**
- * Stand-in people behind the wheel. They already sway with the g-forces, grip the wheel, look up
- * at what is coming and throw their arms over their face. The driver thread replaces the bodies.
- */
+const plastic = (color: number, roughness: number) => new MeshStandardMaterial({ color, roughness });
+
+function wheelGeometry(): BufferGeometry {
+  const r = WHEEL.radius, spoke = (a: number) => new BoxGeometry(r * 0.72, 0.034, 0.014).translate(r * 0.58, 0, 0.006).rotateZ(a);
+  const hub = new SphereGeometry(0.068, 20, 12).scale(1, 0.92, 0.42).translate(0, 0, 0.008);
+  const column = new CylinderGeometry(0.036, 0.045, 0.2, 14).rotateX(Math.PI / 2).translate(0, 0, 0.11);
+  return mergeGeometries([new TorusGeometry(r, 0.0155, 12, 48), spoke(-0.12), spoke(Math.PI + 0.12), spoke(-Math.PI / 2), hub, column])!;
+}
+
+/** A cushion with sewn edges and a few folds. */
+function bagGeometry(): BufferGeometry {
+  const g = new SphereGeometry(1, 40, 28), p = g.getAttribute('position');
+  for (let i = 0; i < p.count; i++) {
+    const x = p.getX(i), y = p.getY(i), z = p.getZ(i), a = Math.atan2(y, x), rim = Math.hypot(x, y);
+    const fold = 1 + 0.035 * Math.sin(a * 11) * rim ** 4 + 0.02 * Math.sin(a * 5 + z * 4) * rim;
+    p.setXYZ(i, x * fold, y * fold, Math.sign(z) * Math.abs(z) ** 0.8 + 0.03 * Math.sin(x * 9 + y * 5) * (1 - rim));
+  }
+  g.computeVertexNormals();
+  return g;
+}
+
+/** Draws everyone: in the seat with a wheel and airbag in front of them, or out on the road. */
 export class DriverFigures {
   readonly group = new Group();
-  private parts: Record<string, InstancedMesh> = {};
-  private poses = new WeakMap<DriverBrain, Pose>();
+  readonly crowd = new Crowd();
+  ready = false;
+  private actors = new Map<Person, Actor>();
+  private list: Figure[] = [];
+  private wheels: InstancedMesh; private bags: InstancedMesh; private phones: InstancedMesh;
 
   constructor() {
-    const add = (k: string, g: BufferGeometry, rough: number, per = 1) => {
-      const m = new InstancedMesh(g, new MeshStandardMaterial({ roughness: rough }), CAP * per);
-      m.frustumCulled = false; m.count = 0; this.parts[k] = m; this.group.add(m);
-      m.setColorAt(0, col);
+    const mesh = (g: BufferGeometry, m: MeshStandardMaterial) => {
+      const o = new InstancedMesh(g, m, MAX_PEOPLE); o.count = 0; o.frustumCulled = false; o.instanceMatrix.setUsage(DynamicDrawUsage); this.group.add(o); return o;
     };
-    add('head', new SphereGeometry(0.105, 18, 14).scale(0.86, 1.15, 1), 0.6);
-    add('hair', new SphereGeometry(0.112, 16, 10, 0, Math.PI * 2, 0, 1.75).scale(0.9, 1.12, 1).rotateX(-0.45), 0.9);
-    add('torso', new CapsuleGeometry(0.17, 0.3, 6, 14).scale(1.1, 1, 0.72), 0.9);
-    add('limb', new CapsuleGeometry(0.045, 0.2, 4, 10), 0.85, 4);
-    add('hand', new SphereGeometry(0.048, 10, 8), 0.6, 2);
-    add('wheel', new TorusGeometry(0.185, 0.015, 8, 28), 0.7);
+    this.wheels = mesh(wheelGeometry(), plastic(0x0c0c0e, 0.55));
+    this.bags = mesh(bagGeometry(), plastic(0xcfccc4, 0.9));
+    this.phones = mesh(new BoxGeometry(0.072, 0.15, 0.009), plastic(0x08080a, 0.25));
+    this.bags.castShadow = true;
+    this.group.add(this.crowd.group);
   }
 
-  update(brains: Iterable<DriverBrain>, dt: number): void {
-    let n = 0;
-    const step = Math.min(dt, 0.03);
-    for (const b of brains) {
-      const v = b.car;
-      if (n >= CAP || v.slot < 0) continue;
-      let p = this.poses.get(b);
-      if (!p) this.poses.set(b, (p = { lean: new Vector3(), vel: new Vector3(), arms: 0, look: new Vector3(0, 0, 1) }));
-      // Felt acceleration in the car's frame pushes the body the other way, against the belt.
-      acc.copy(v.accel).clampLength(0, 260).transformDirection(M.copy(v.matrix).transpose()).multiplyScalar(-Math.min(260, v.accel.length()));
-      p.vel.x += (acc.x * 0.5 - p.lean.x * 170 - p.vel.x * 15) * step;
-      p.vel.z += (acc.z * 0.5 - p.lean.z * 170 - p.vel.z * 15) * step;
-      p.lean.addScaledVector(p.vel, step);
-      p.lean.x = Math.max(-0.28, Math.min(0.28, p.lean.x)); p.lean.z = Math.max(-0.08, Math.min(0.36, p.lean.z));
-      const slump = b.mood === 'stunned' ? 0.12 : 0;
-      p.arms += ((b.mood === 'brace' ? 1 : 0) - p.arms) * Math.min(1, dt * 14);
-      gaze.set(0, b.mood === 'stunned' ? -0.6 : -0.08, 1);
-      if (b.gaze && b.mood !== 'stunned') { v.toLocal(b.gaze, gaze).sub(T.set(v.spec.seat[0], v.spec.seat[1] + 0.7, v.spec.seat[2])).normalize(); gaze.z = Math.max(0.15, gaze.z); }
-      p.look.lerp(gaze.normalize(), Math.min(1, dt * 7)).normalize();
+  async load(): Promise<void> { await this.crowd.load(); this.ready = true; }
 
-      const [sx, sy, sz] = v.spec.seat, id = v.body.id;
-      const hx = sx + p.lean.x, hz = sz - 0.1 + p.lean.z + slump;
-      this.seg('torso', n, v.matrix, A.set(sx, sy + 0.08, sz - 0.14), B.set(sx + p.lean.x * 0.7, sy + 0.5, sz - 0.2 + p.lean.z * 0.7 + slump * 0.7), 0.64, SHIRT[id % SHIRT.length]);
-      const head = C.set(hx, sy + 0.72 - slump * 0.6 - p.lean.z * 0.2, hz - 0.08);
-      Q.setFromUnitVectors(T.set(0, 0, 1), p.look);
-      for (const k of ['head', 'hair']) {
-        M.compose(head, Q, S.setScalar(1)).premultiply(v.matrix);
-        this.parts[k].setMatrixAt(n, M);
-        this.parts[k].setColorAt(n, col.set(k === 'head' ? SKIN[id % SKIN.length] : HAIR[(id * 7) % HAIR.length]));
+  update(ctx: GameContext, people: ReadonlySet<Person> | readonly Person[], dt: number): void {
+    if (!this.ready) return;
+    const seen = new Set(people);
+    for (const p of this.actors.keys()) if (!seen.has(p)) this.actors.delete(p);
+    let bags = 0, wheels = 0, phones = 0;
+    this.list.length = 0;
+    for (const p of people) {
+      if (this.list.length >= MAX_PEOPLE) break;
+      const v = p.car, b = p.brain, model = this.crowd.models[p.cast], sk = model.skeleton;
+      let a = this.actors.get(p);
+      if (!a) {
+        a = {
+          figure: { model: p.cast, pose: new Pose(), matrix: new Matrix4(), tint: new Color(SHIRT[Math.floor(p.quirk * 997) % SHIRT.length]), hurt: 0 },
+          seat: new SeatedBody(), foot: new FootBody(p.quirk), face: new Face(1 + Math.floor(p.quirk * 1e6)),
+          wish: { look: null, tone: 1, guard: 0, stiff: 0, spare: 'wheel', bag: 0 }, look: new Vector3(), at: new Vector3(), bent: -1,
+        };
+        this.actors.set(p, a);
       }
-      const wy = sy + 0.38, wz = sz + 0.4;
-      M.makeRotationX(-0.45).setPosition(sx, wy, wz).premultiply(v.matrix);
-      M.multiply(new Matrix4().makeRotationZ(v.controls.steer * 6));
-      this.parts.wheel.setMatrixAt(n, M); this.parts.wheel.setColorAt(n, col.set(0x0b0b0c));
-      const turn = v.controls.steer * 3;
-      for (const s of [1, -1]) {
-        const i = s > 0 ? 0 : 1;
-        const sh = new Vector3(sx + s * 0.2 + p.lean.x * 0.7, sy + 0.55, sz - 0.18 + p.lean.z * 0.7);
-        const onWheel = new Vector3(sx + s * 0.18 * Math.cos(turn), wy + 0.05 + s * 0.18 * Math.sin(turn), wz - 0.03);
-        const guard = new Vector3(hx + s * 0.07, head.y + 0.03, head.z + 0.22);
-        const hand = onWheel.lerp(guard, p.arms);
-        const elbow = sh.clone().add(hand).multiplyScalar(0.5).add(T.set(s * 0.1, -0.11 + p.arms * 0.04, -0.02));
-        const shirt = SHIRT[id % SHIRT.length];
-        this.seg('limb', n * 4 + i * 2, v.matrix, sh, elbow, 0.29, shirt);
-        this.seg('limb', n * 4 + i * 2 + 1, v.matrix, elbow, hand, 0.29, id % 2 ? shirt : SKIN[id % SKIN.length]);
-        M.makeTranslation(hand.x, hand.y, hand.z).premultiply(v.matrix);
-        this.parts.hand.setMatrixAt(n * 2 + i, M); this.parts.hand.setColorAt(n * 2 + i, col.set(SKIN[id % SKIN.length]));
-      }
-      n++;
-    }
-    for (const [k, m] of Object.entries(this.parts)) {
-      m.count = n * (k === 'limb' ? 4 : k === 'hand' ? 2 : 1);
-      m.instanceMatrix.needsUpdate = true;
-      if (m.instanceColor) m.instanceColor.needsUpdate = true;
-    }
-  }
+      const { figure, face, wish } = a, pose = figure.pose;
+      if (a.bent !== v.body.deformVersion) { a.bent = v.body.deformVersion; seatIn(v, a.at); }
 
-  /** Stretches a capsule of natural length `len` between two points in the car's frame. */
-  private seg(part: string, i: number, frame: Matrix4, a: Vector3, b: Vector3, len: number, color: number): void {
-    T.subVectors(b, a); const l = T.length();
-    Q.setFromUnitVectors(UP, T.divideScalar(l || 1));
-    M.compose(new Vector3().addVectors(a, b).multiplyScalar(0.5), Q, S.set(1, Math.max(0.5, (l + 0.09) / len), 1)).premultiply(frame);
-    this.parts[part].setMatrixAt(i, M);
-    this.parts[part].setColorAt(i, col.set(color));
+      const since = b.airbagAt < 0 ? -1 : ctx.time - b.airbagAt;
+      // Full in 40 milliseconds, soft again before the car has stopped, then a limp sack.
+      const bag = since < 0 ? 0 : since < 0.04 ? since / 0.04 : 0.24 + 0.76 * Math.exp(-Math.max(0, since - 0.12) * 2.6);
+      if (p.state === 'seat') {
+        const dazed = b.dazed(ctx), out = !p.conscious;
+        wish.tone = out ? 0 : dazed ? 0.45 : 1;
+        wish.guard = b.mood === 'brace' && b.steering !== 'swerve' && !dazed ? 1 : 0;
+        wish.stiff = b.steering === 'brake' ? 1 : 0;
+        wish.spare = b.distracted ? 'lap' : v.crashed && !dazed && b.injury > 0.12 ? 'head' : v.controls.horn ? 'horn' : 'wheel';
+        wish.bag = bag > 0.24 ? bag : 0;
+        const g = p.gaze ?? b.gaze;
+        wish.look = g && !dazed ? v.toLocal(g, a.look) : null;
+        face.look = out ? 'out' : dazed ? 'dazed' : b.mood === 'brace' ? 'brace' : b.steering !== 'none' ? 'fear' : v.crashed ? (b.injury > 0.3 ? 'pain' : 'worried')
+          : b.mood === 'alert' ? 'alert' : b.mood === 'panic' ? 'fear' : v.controls.horn ? 'angry' : b.waiting > 6 ? (p.quirk > 0.5 ? 'worried' : 'angry') : 'calm';
+        face.voice = v.controls.horn && b.waiting > 2 ? 0.8 : 0;
+        a.seat.update(v, sk, a.at, wish, dt, pose);
+        figure.matrix.copy(v.matrix);
+      } else {
+        face.look = p.look; face.voice = p.voice;
+        a.foot.update(p, sk, this.crowd.motion, dt, pose);
+        figure.matrix.copy(a.foot.matrix);
+      }
+      face.update(dt, pose.face);
+      figure.hurt = b.injury;
+      this.list.push(figure);
+
+      if ((p.state === 'seat' && wish.spare === 'lap') || (p.out && a.foot.phone)) {
+        // Lying in the palm: along the fingers, facing where the palm faces.
+        const h = bone.handR, r = pose.rot[h];
+        P.copy(sk.rest[bone.middle1R]).sub(sk.rest[h]); Q.setFromUnitVectors(S.set(0, 1, 0), L.copy(P).normalize());
+        M.compose(P.multiplyScalar(1.05).add(palmOut(sk.rest, S).multiplyScalar(0.028)), Q, ONE);
+        M.premultiply(new Matrix4().compose(pose.pos[h], r, ONE)).premultiply(figure.matrix);
+        this.phones.setMatrixAt(phones++, M);
+      }
+      P.set(a.at.x, a.at.y + WHEEL.y, a.at.z + WHEEL.z);
+      Q.setFromAxisAngle(X, WHEEL.tilt);
+      M.compose(P, Q, ONE); L.setFromMatrixPosition(M);
+      if (bag > 0) {
+        const w = 0.3 * Math.sqrt(bag), deep = Math.max(0.035, 0.16 * bag), hang = 1 - bag;
+        const B = new Matrix4().compose(S.set(0, -0.09 * hang * (since > 0.1 ? 1 : 0), -0.03 - deep), new Quaternion(), new Vector3(w, w * (1 + 0.15 * hang), deep));
+        this.bags.setMatrixAt(bags++, B.premultiply(M).premultiply(v.matrix));
+      }
+      M.multiply(new Matrix4().makeRotationAxis(Z, -v.controls.steer * 3.2)).premultiply(v.matrix);
+      this.wheels.setMatrixAt(wheels++, M);
+    }
+    this.crowd.draw(this.list, ctx.camera);
+    for (const [m, n] of [[this.wheels, wheels], [this.bags, bags], [this.phones, phones]] as const) { m.count = n; m.visible = n > 0; m.instanceMatrix.needsUpdate = true; }
   }
+}
+
+/** The way the right palm faces in the rest pose. */
+function palmOut(rest: readonly Vector3[], out: Vector3): Vector3 {
+  const a = rest[bone.index1R], b = rest[bone.pinky1R], w = rest[bone.handR];
+  return out.subVectors(a, w).cross(new Vector3().subVectors(b, w)).normalize();
+}
+
+/** Where the seat has ended up in the car's frame once the body has bent. */
+function seatIn(v: Vehicle, out: Vector3): void {
+  const [x, y, z] = v.spec.seat, { stations, rest } = v.lattice, X4 = v.body.x;
+  out.set(x, y, z);
+  if (v.driven) return;
+  // Floor and sill nodes on the driver's side, either end of the seat.
+  let k = 0;
+  while (k < stations.length - 2 && z > stations[k + 1]) k++;
+  const f = (z - stations[k]) / (stations[k + 1] - stations[k]);
+  let dx = 0, dy = 0, dz = 0;
+  for (const [i, w] of [[2, 0.5], [3, 0.5]] as const) for (const [q, u] of [[k, 1 - f], [k + 1, f]] as const) {
+    const n = nodeIndex(i, 0, q) * 3;
+    v.toLocal(P.set(X4[n], X4[n + 1], X4[n + 2]), L);
+    dx += (L.x - rest[n]) * w * u; dy += (L.y - rest[n + 1]) * w * u; dz += (L.z - rest[n + 2]) * w * u;
+  }
+  const m = Math.min(1, 0.35 / Math.max(1e-6, Math.hypot(dx, dy, dz)));
+  out.x += dx * m; out.y += Math.max(-0.05, Math.min(0.12, dy * m)); out.z += dz * m;
 }

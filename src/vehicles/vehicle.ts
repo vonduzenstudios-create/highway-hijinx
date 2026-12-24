@@ -11,6 +11,7 @@ export interface VehicleControls {
   /** Road-wheel angle in radians, positive turns left */ steer: number;
   hazards: boolean;
   horn: boolean;
+  /** Driver's door: 0 shut .. 1 wide open. */ door: number;
 }
 
 export interface Wheel {
@@ -51,7 +52,7 @@ export class Vehicle {
   /** Row in the shared node texture. */
   slot = -1;
 
-  readonly controls: VehicleControls = { throttle: 0, brake: 0, steer: 0, hazards: false, horn: false };
+  readonly controls: VehicleControls = { throttle: 0, brake: 0, steer: 0, hazards: false, horn: false, door: 0 };
   readonly wheels: Wheel[];
 
   /** Pose of the undamaged frame, refreshed every step in every mode. */
@@ -69,6 +70,8 @@ export class Vehicle {
   damage = 0;
   /** True from the first real impact on. */
   crashed = false;
+  /** The frame is too bent for the driver's door to open. */
+  doorJammed = false;
   crackedGlass = 0;
   brokenGlass = 0;
   /** Bits: 1 front left, 2 front right, 4 rear left, 8 rear right. */

@@ -114,11 +114,11 @@ export class SeatedBody {
     const head = pose.pos[bone.head];
     for (const [i, s1] of [[0, 1], [1, -1]] as const) {
       const side = i ? 'R' : 'L', a = s1 * 1.12 - clamp(steer, -1.1, 1.1);
-      const thumb = up.set(-s1 * 0.25, 0.9, 0.2);
-      wheelPoint(seat, a, t);
-      f.set(-s1 * 0.42, 0.3, 0.86).normalize();
-      t.addScaledVector(f, -0.085).add(d.set(s1 * 0.022, 0.01, -0.02));
-      let fist = 0.62;
+      // The rim runs through the fist: thumb along it, fingers over the far side.
+      const thumb = up.set(-Math.cos(a) * s1, Math.abs(Math.sin(a)) * Math.cos(WHEEL.tilt), Math.sin(WHEEL.tilt));
+      f.set(-s1 * 0.22, -0.3, 0.93).addScaledVector(thumb, -f.dot(thumb)).normalize();
+      wheelPoint(seat, a, t).addScaledVector(f, -0.083).addScaledVector(d.crossVectors(f, thumb).normalize(), -s1 * 0.03);
+      let fist = 0.7;
       if (i === 1 && this.spare > 0.01) {
         if (wish.spare === 'head') { h.copy(head).add(d.set(-0.09, 0.1, 0.05)); f.lerp(d.set(0.55, 0.8, 0.1), this.spare); thumb.lerp(d.set(0, 0.2, -1), this.spare); fist = 0.25; }
         else if (wish.spare === 'horn') { wheelPoint(seat, 0, h, 0.03); h.add(d.set(-0.02, 0, -0.1)); f.lerp(d.set(0.1, 0.35, 0.95), this.spare); fist = 0.1; }
@@ -138,13 +138,13 @@ export class SeatedBody {
           d.copy(H).sub(h).multiplyScalar(-45); d.x -= v.accel.lengthSq() ? this.felt(v, 0) : 0; d.z -= this.felt(v, 2); d.y -= this.felt(v, 1);
           V.addScaledVector(d, hs).multiplyScalar(1 - 5 * hs); H.addScaledVector(V, hs);
         }
-        H.x = clamp(H.x, seat.x - 0.75, seat.x + 0.42); H.y = clamp(H.y, seat.y + 0.12, seat.y + 0.95); H.z = clamp(H.z, seat.z - 0.1, seat.z + 0.68);
+        H.x = clamp(H.x, seat.x - 0.75, seat.x + 0.42); H.y = clamp(H.y, seat.y + 0.12, seat.y + 0.95); H.z = clamp(H.z, seat.z + 0.06, seat.z + 0.68);
         fist += (0.3 - fist) * (1 - grip);
         f.lerp(d.set(-s1 * 0.2, -0.25, 0.95), 1 - grip);
       }
       H.lerp(t, this.guard > 0.3 ? Math.min(1, dt * 30) : grip > 0.99 ? Math.min(1, dt * 22) : grip * Math.min(1, dt * 9));
       if (wish.bag > 0.3) H.z = Math.min(H.z, seat.z + 0.42 - (Math.abs(H.x - seat.x) < 0.2 ? 0.14 * wish.bag : 0));
-      pose.reach(sk, i ? 'armR' : 'armL', H, h.set(s1 * 0.75, -0.8, -0.25));
+      pose.reach(sk, i ? 'armR' : 'armL', H, h.set(s1 * (1.3 - 0.55 * grip), -0.3 - 0.5 * grip, -0.25));
       pose.aim(sk, side, f, thumb);
       pose.fist[i] = fist; pose.point[i] = 0;
     }

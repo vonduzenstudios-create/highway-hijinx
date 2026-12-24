@@ -63,6 +63,13 @@ export class DriverBrain {
   private nextLapse: number;
   private nextLook: number;
   private stuck = 0;
+  /** People walking about, whom a driver should not run over. Set by the driver system. */
+  onFoot: readonly { position: Vector3; velocity: Vector3 }[] = [];
+  /** Nobody in the driver's seat any more. */
+  absent = false;
+  /** Game time the airbag went off, or -1. */
+  airbagAt = -1;
+  private past: number[] = [];
   /** Seconds of driving carefully left after something scary. */
   private wary = 0;
   private wobble: number;
@@ -89,8 +96,32 @@ export class DriverBrain {
     this.mood = 'brace';
     this.lapseUntil = 0;
     this.stunUntil = Math.max(this.stunUntil, ctx.time + Math.min(5, 0.35 + severity * 0.3));
-    this.injury = Math.min(1, this.injury + Math.max(0, severity - 3) / 16);
     ctx.events.emit('driverReacted', { vehicle: this.car, kind: 'brace' });
+  }
+
+  /** Seconds stopped in a jam. */
+  get waiting(): number { return this.stuck; }
+  get distracted(): boolean { return this.plan === 'none' && this.eyesOff && !this.car.crashed; }
+  private eyesOff = false;
+  get steering(): 'none' | 'brake' | 'swerve' { return this.plan; }
+  dazed(ctx: GameContext): boolean { return ctx.time < this.stunUntil; }
+
+  /** What the body goes through: speed lost in a tenth of a second is what hurts and fires airbags. */
+  private feel(ctx: GameContext, dt: number): void {
+    const v = this.car.velocity, h = this.past, n = Math.max(1, Math.round(0.1 / dt));
+    h.push(v.x, v.y, v.z);
+    while (h.length > (n + 1) * 3) h.splice(0, 3);
+    if (!this.car.crashed) return;
+    const x = v.x - h[0], y = v.y - h[1], z = v.z - h[2], dv = Math.hypot(x, y, z), F = this.car.forward;
+    if (dv < 3) return;
+    if (this.airbagAt < 0 && -(x * F.x + y * F.y + z * F.z) > 4.6) {
+      this.airbagAt = ctx.time;
+      ctx.events.emit('airbagFired', { vehicle: this.car, position: this.car.toWorld(this.car.spec.seat[0], 1, this.car.spec.seat[2] + 0.4) });
+    }
+    // The belt and bag take the edge off; past that, people get hurt.
+    const hurt = Math.min(1, Math.max(0, dv - 5.5) / 19);
+    if (hurt > this.injury) this.injury = hurt;
+    this.stunUntil = Math.max(this.stunUntil, ctx.time + Math.min(5, dv * 0.22));
   }
 
   /** Something frightening at a point: a thing falling, a crash alongside. */
@@ -113,13 +144,16 @@ export class DriverBrain {
 
   think(ctx: GameContext, dt: number): void {
     const v = this.car, c = v.controls, t = ctx.time;
+    this.feel(ctx, dt);
+    if (this.absent) { c.throttle = 0; c.brake = 0.9; c.horn = false; c.hazards = true; return; }
     if (v.crashed) { this.afterCrash(ctx, dt); return; }
     if (t > this.nextLapse) {
       this.lapseUntil = t + 0.7 + 2.8 * ctx.random() * (1.3 - this.traits.attention);
       this.nextLapse = this.lapseUntil + 4 + ctx.random() * 16;
     }
     // Eyes off the road: feet and hands keep doing what they were doing.
-    if (t < this.lapseUntil && this.plan === 'none') { this.steerTo(this.targetX + this.drift(t) * 2, 1.1, dt); return; }
+    this.eyesOff = t < this.lapseUntil;
+    if (this.eyesOff && this.plan === 'none') { this.steerTo(this.targetX + this.drift(t) * 2, 1.1, dt); return; }
 
     const { gap, speed: leadSpeed } = this.probe(ctx, this.targetX, here);
     const sight = 35 + 120 * this.traits.attention, seen = gap < sight;
@@ -268,6 +302,7 @@ export class DriverBrain {
       const fx = Math.abs(o.forward.x), fz = Math.abs(o.forward.z), L = o.spec.length / 2, W = o.spec.width / 2;
       see(o.position.x, o.position.z, o.velocity.x, o.velocity.z, fz * L + fx * W, fx * L + fz * W);
     }
+    for (const p of this.onFoot) see(p.position.x, p.position.z, p.velocity.x, p.velocity.z, 0.35, 0.45);
     // Junk on the road is worth steering around if it is big enough to see.
     for (const i of ctx.items) if (!i.airborne && i.def.size > 0.16 && i.position.y < 1.2)
       see(i.position.x, i.position.z, i.velocity.x, i.velocity.z, i.def.size, i.def.size);

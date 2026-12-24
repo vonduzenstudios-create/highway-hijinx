@@ -28,6 +28,9 @@ export interface GameEvents {
   wheelDetached: { vehicle: Vehicle; wheel: Wheel };
   engineDied: { vehicle: Vehicle };
   driverReacted: { vehicle: Vehicle; kind: 'startle' | 'brake' | 'swerve' | 'brace' | 'horn' };
+  /** Someone cries out. `pitch` is the speaker's base voice in Hz. */
+  voice: { kind: 'gasp' | 'scream' | 'shout' | 'groan'; position: Vector3; pitch: number; seconds: number };
+  airbagFired: { vehicle: Vehicle; position: Vector3 };
   /** The round moved on: throwing, the camera's look at the damage, the character's escape. */
   roundPhase: { phase: 'play' | 'aftermath' | 'getaway'; round: number };
 }
