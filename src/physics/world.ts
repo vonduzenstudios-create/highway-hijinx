@@ -27,13 +27,24 @@ export interface Contact {
   slide: number;
 }
 
+/** One touching point of a hard object in the current substep. b is a triangle of a car, or null for scenery. */
+interface Touch {
+  a: SoftBody; i: number; b: SoftBody | null; ia: number; ib: number; ic: number; ba: number; bb: number; bc: number;
+  nx: number; ny: number; nz: number; pen: number; mu: number; surface: string; floor: number;
+  /** Speed along the normal to leave with, per substep; accumulated push. */
+  want: number; W: number; sum: number; close: number; slide: number; fx: number; fy: number; fz: number;
+}
+
 export interface GroundSample { height: number; friction: number; material: string }
 
+const V = [0, 0, 0];
 /** Solver substep. Game time always advances in whole multiples of this. */
 export const H = 1 / 960;
 const G = -9.81;
 /** Overlap is pushed out at this speed (m/s) at most, so deep contacts never explode. */
 const RECOVERY = 1.4;
+/** Overlap left alone between hard objects and car bodies, so a wedged object does not saw at the metal. */
+const SLOP = 0.01;
 
 export class PhysicsWorld {
   readonly bodies: SoftBody[] = [];
@@ -50,6 +61,7 @@ export class PhysicsWorld {
   private pairs: { a: SoftBody; b: SoftBody; list: Int32Array; count: number; skin: boolean }[] = [];
   private pool: Int32Array[] = [];
   private now = 0;
+  private touches: Touch[] = [];
   private boxHits = new Map<SoftBody, StaticBox[]>();
 
   add(b: SoftBody): SoftBody { this.bodies.push(b); return b; }
@@ -78,6 +90,7 @@ export class PhysicsWorld {
           x[k] += v[k] * H; x[k + 1] += v[k + 1] * H; x[k + 2] += v[k + 2] * H;
         }
         b.solveBeams(H);
+        if (b.rigid) b.readPose();
       }
       for (const p of this.pairs) if (p.skin) this.solveSkinPair(p); else this.solveNodePair(p);
       for (const b of live) {
@@ -227,13 +240,17 @@ export class PhysicsWorld {
       const rx = xa[i3] - pa[i3] - xb[j3] + pb[j3], ry = xa[i3 + 1] - pa[i3 + 1] - xb[j3 + 1] + pb[j3 + 1],
         rz = xa[i3 + 2] - pa[i3 + 2] - xb[j3 + 2] + pb[j3 + 2];
       const vn = rx * nx + ry * ny + rz * nz, close = vn < 0 ? -vn : 0;
-      const push = Math.min(r - d, close + RECOVERY * H) + (close / H > 1 ? close * e : 0);
-      const wa = a.invMass[i], wb = b.invMass[j], lam = push / (wa + wb);
-      const tx = rx - vn * nx, ty = ry - vn * ny, tz = rz - vn * nz, tl = Math.sqrt(tx * tx + ty * ty + tz * tz);
-      const f = tl > 1e-9 ? Math.min(mu * push, tl) / tl / (wa + wb) : 0;
+      // Stopping the approach takes an impulse; easing out old overlap only moves things. Rigid bodies
+      // stop all at once, so the rebound comes from `restitution` and nothing else.
+      const hard = (a.rigid || b.rigid) && close > H, stop = hard ? close : Math.min(r - d, close), ease = Math.min(r - d - stop, RECOVERY * H), push = stop + (close / H > 1 ? close * e : 0);
+      const W = a.mobility(i, nx, ny, nz) + b.mobility(j, nx, ny, nz), lam = push / W;
+      let tx = rx - vn * nx, ty = ry - vn * ny, tz = rz - vn * nz;
+      const tl = Math.sqrt(tx * tx + ty * ty + tz * tz);
+      let f = 0;
+      if (tl > 1e-9) { tx /= tl; ty /= tl; tz /= tl; f = Math.min(mu * lam, tl / (a.mobility(i, tx, ty, tz) + b.mobility(j, tx, ty, tz))); }
       const cx = nx * lam - tx * f, cy = ny * lam - ty * f, cz = nz * lam - tz * f;
-      xa[i3] += cx * wa; xa[i3 + 1] += cy * wa; xa[i3 + 2] += cz * wa;
-      xb[j3] -= cx * wb; xb[j3 + 1] -= cy * wb; xb[j3 + 2] -= cz * wb;
+      a.push(i, cx, cy, cz, false); b.push(j, -cx, -cy, -cz, false);
+      if (ease > 0) { const m = ease / W; a.push(i, nx * m, ny * m, nz * m, true); b.push(j, -nx * m, -ny * m, -nz * m, true); }
       this.record(a, b, '', xb[j3] + nx * b.radius[j], xb[j3 + 1] + ny * b.radius[j], xb[j3 + 2] + nz * b.radius[j],
         nx, ny, nz, lam / H, close / H, tl / H);
     }
@@ -242,7 +259,7 @@ export class PhysicsWorld {
   /** Nodes of `a` against the triangles of `b`. */
   private solveSkinPair(p: { a: SoftBody; b: SoftBody; list: Int32Array; count: number }): void {
     const { a, b, list, count } = p;
-    const xa = a.x, y = b.x, pa = a.xp, yp = b.xp, skin = b.skin;
+    const xa = a.x, y = b.x, skin = b.skin;
     const mu = Math.sqrt(a.friction * b.friction), e = Math.max(a.restitution, b.restitution);
     for (let q = 0; q < count; q++) {
       const i = list[q * 2], t = list[q * 2 + 1], k = i * 3;
@@ -265,25 +282,76 @@ export class PhysicsWorld {
       if (ba < slack || bb < slack || bc < slack) continue;
       ba = Math.max(0, ba); bb = Math.max(0, bb); bc = Math.max(0, bc);
       const sum = ba + bb + bc; ba /= sum; bb /= sum; bc /= sum;
-      const vx = ba * (y[A] - yp[A]) + bb * (y[B] - yp[B]) + bc * (y[C] - yp[C]);
-      const vy = ba * (y[A + 1] - yp[A + 1]) + bb * (y[B + 1] - yp[B + 1]) + bc * (y[C + 1] - yp[C + 1]);
-      const vz = ba * (y[A + 2] - yp[A + 2]) + bb * (y[B + 2] - yp[B + 2]) + bc * (y[C + 2] - yp[C + 2]);
-      const rx = xa[k] - pa[k] - vx, ry = xa[k + 1] - pa[k + 1] - vy, rz = xa[k + 2] - pa[k + 2] - vz;
-      const vn = rx * nx + ry * ny + rz * nz, close = vn < 0 ? -vn : 0;
-      const push = Math.min(r - dist, close + RECOVERY * H) + (close / H > 1 ? close * e : 0);
-      const w0 = a.invMass[i], wA = b.invMass[ia], wB = b.invMass[ib], wC = b.invMass[ic];
-      const W = w0 + ba * ba * wA + bb * bb * wB + bc * bc * wC, lam = push / W;
-      const tx = rx - vn * nx, ty = ry - vn * ny, tz = rz - vn * nz, tl = Math.sqrt(tx * tx + ty * ty + tz * tz);
-      const f = tl > 1e-9 ? Math.min(mu * push, tl) / tl / W : 0;
-      const cx = nx * lam - tx * f, cy = ny * lam - ty * f, cz = nz * lam - tz * f;
-      xa[k] += cx * w0; xa[k + 1] += cy * w0; xa[k + 2] += cz * w0;
-      y[A] -= cx * wA * ba; y[A + 1] -= cy * wA * ba; y[A + 2] -= cz * wA * ba;
-      y[B] -= cx * wB * bb; y[B + 1] -= cy * wB * bb; y[B + 2] -= cz * wB * bb;
-      y[C] -= cx * wC * bc; y[C + 1] -= cy * wC * bc; y[C + 2] -= cz * wC * bc;
-      const ra = a.radius[i];
-      this.record(a, b, '', xa[k] - nx * ra, xa[k + 1] - ny * ra, xa[k + 2] - nz * ra, nx, ny, nz,
-        lam / H, close / H, tl / H);
+      // A point already behind the skin leaves by the nearest face only. Pushing it out through
+      // several at once would squeeze it between them and tear the car apart.
+      const T = this.touches, last = T.length ? T[T.length - 1] : null;
+      if (last && last.i === i) {
+        if (dist < 0 && last.pen <= r - dist) continue;
+        if (last.pen > r) T.pop();
+      }
+      this.touch(a, i, b, ia, ib, ic, ba, bb, bc, nx, ny, nz, r - dist, mu, e, '', -1e9);
     }
+    this.solveTouches();
+  }
+
+  private touch(
+    a: SoftBody, i: number, b: SoftBody | null, ia: number, ib: number, ic: number, ba: number, bb: number, bc: number,
+    nx: number, ny: number, nz: number, pen: number, mu: number, e: number, surface: string, floor: number,
+  ): void {
+    const t: Touch = { a, i, b, ia, ib, ic, ba, bb, bc, nx, ny, nz, pen, mu, surface, floor, want: 0, W: 0, sum: 0, close: 0, slide: 0, fx: 0, fy: 0, fz: 0 };
+    this.travel(t);
+    const vn = V[0] * nx + V[1] * ny + V[2] * nz;
+    t.close = Math.max(0, -vn);
+    t.slide = Math.sqrt(Math.max(0, V[0] * V[0] + V[1] * V[1] + V[2] * V[2] - vn * vn));
+    t.want = t.close > H ? t.close * e : 0;
+    t.W = a.mobility(i, nx, ny, nz) + (b ? ba * ba * b.invMass[ia] + bb * bb * b.invMass[ib] + bc * bc * b.invMass[ic] : 0);
+    this.touches.push(t);
+  }
+
+  /** How far the touching points moved relative to each other this substep, into V. */
+  private travel(t: Touch): void {
+    const { a, b } = t, k = t.i * 3;
+    for (let c = 0; c < 3; c++) {
+      V[c] = a.x[k + c] - a.xp[k + c];
+      if (b) V[c] -= t.ba * (b.x[t.ia * 3 + c] - b.xp[t.ia * 3 + c]) + t.bb * (b.x[t.ib * 3 + c] - b.xp[t.ib * 3 + c]) + t.bc * (b.x[t.ic * 3 + c] - b.xp[t.ic * 3 + c]);
+    }
+  }
+
+  private shove(t: Touch, x: number, y: number, z: number, shift: boolean): void {
+    t.a.push(t.i, x, y, z, shift);
+    if (!t.b) return;
+    t.b.push(t.ia, -x * t.ba, -y * t.ba, -z * t.ba, shift);
+    t.b.push(t.ib, -x * t.bb, -y * t.bb, -z * t.bb, shift);
+    t.b.push(t.ic, -x * t.bc, -y * t.bc, -z * t.bc, shift);
+  }
+
+  /**
+   * Finds the pushes that stop every touching point together. Solving them one by one would
+   * overshoot, and a hard object would leave the ground faster than its restitution allows.
+   */
+  private solveTouches(): void {
+    const T = this.touches, rounds = T.length > 1 ? 8 : 1;
+    if (!T.length) return;
+    for (let r = 0; r < rounds; r++) for (const t of T) {
+      this.travel(t);
+      const vn = V[0] * t.nx + V[1] * t.ny + V[2] * t.nz, sum = Math.max(0, t.sum + (t.want - vn) / t.W), d = sum - t.sum;
+      t.sum = sum;
+      if (d) this.shove(t, t.nx * d, t.ny * d, t.nz * d, false);
+      this.travel(t);
+      const v2 = V[0] * t.nx + V[1] * t.ny + V[2] * t.nz;
+      let fx = t.fx - (V[0] - v2 * t.nx) / t.W, fy = t.fy - (V[1] - v2 * t.ny) / t.W, fz = t.fz - (V[2] - v2 * t.nz) / t.W;
+      const l = Math.sqrt(fx * fx + fy * fy + fz * fz), cap = t.mu * t.sum;
+      if (l > cap) { const q = l > 0 ? cap / l : 0; fx *= q; fy *= q; fz *= q; }
+      this.shove(t, fx - t.fx, fy - t.fy, fz - t.fz, false);
+      t.fx = fx; t.fy = fy; t.fz = fz;
+    }
+    for (const t of T) {
+      const ease = Math.min(t.pen - t.close - (t.b ? SLOP : 0), (t.b ? 0.4 : RECOVERY) * H) / T.length;
+      if (ease > 0) this.shove(t, (t.nx * ease) / t.W, (t.ny * ease) / t.W, (t.nz * ease) / t.W, true);
+      const k = t.i * 3, x = t.a.x, r = t.a.radius[t.i];
+      this.record(t.a, t.b, t.surface, x[k] - t.nx * r, t.floor > -1e8 ? t.floor : x[k + 1] - t.ny * r, x[k + 2] - t.nz * r, t.nx, t.ny, t.nz, t.sum / H, t.close / H, t.slide / H);
+    }
+    T.length = 0;
   }
 
   private solveStatic(b: SoftBody): void {
@@ -317,21 +385,27 @@ export class PhysicsWorld {
         this.pushStatic(b, i, nx, ny, nz, pen, s.friction, s.material, -1e9);
       }
     }
+    this.solveTouches();
   }
 
   private pushStatic(
     b: SoftBody, i: number, nx: number, ny: number, nz: number, pen: number,
     friction: number, material: string, floor: number,
   ): void {
+    if (b.rigid) { this.touch(b, i, null, 0, 0, 0, 0, 0, 0, nx, ny, nz, pen, Math.sqrt(b.friction * friction), b.restitution, material, floor); return; }
     const { x, xp } = b, k = i * 3;
     const rx = x[k] - xp[k], ry = x[k + 1] - xp[k + 1], rz = x[k + 2] - xp[k + 2];
     const vn = rx * nx + ry * ny + rz * nz, close = vn < 0 ? -vn : 0;
-    const push = Math.min(pen, close + RECOVERY * H) + (close / H > 1 ? close * b.restitution : 0);
-    const tx = rx - vn * nx, ty = ry - vn * ny, tz = rz - vn * nz, tl = Math.sqrt(tx * tx + ty * ty + tz * tz);
-    const f = tl > 1e-9 ? Math.min(Math.sqrt(b.friction * friction) * push, tl) / tl : 0;
-    x[k] += nx * push - tx * f; x[k + 1] += ny * push - ty * f; x[k + 2] += nz * push - tz * f;
+    const stop = Math.min(pen, close), ease = Math.min(pen - stop, RECOVERY * H), push = stop + (close / H > 1 ? close * b.restitution : 0);
+    const W = b.mobility(i, nx, ny, nz), lam = push / W;
+    let tx = rx - vn * nx, ty = ry - vn * ny, tz = rz - vn * nz;
+    const tl = Math.sqrt(tx * tx + ty * ty + tz * tz);
+    let f = 0;
+    if (tl > 1e-9) { tx /= tl; ty /= tl; tz /= tl; f = Math.min(Math.sqrt(b.friction * friction) * lam, tl / b.mobility(i, tx, ty, tz)); }
+    b.push(i, nx * lam - tx * f, ny * lam - ty * f, nz * lam - tz * f, false);
+    if (ease > 0) b.push(i, (nx * ease) / W, (ny * ease) / W, (nz * ease) / W, true);
     const r = b.radius[i];
     this.record(b, null, material, x[k] - nx * r, floor > -1e8 ? floor : x[k + 1] - ny * r, x[k + 2] - nz * r,
-      nx, ny, nz, push / b.invMass[i] / H, close / H, tl / H);
+      nx, ny, nz, lam / H, close / H, tl / H);
   }
 }

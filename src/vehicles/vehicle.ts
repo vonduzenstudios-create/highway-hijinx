@@ -71,6 +71,8 @@ export class Vehicle {
   crashed = false;
   crackedGlass = 0;
   brokenGlass = 0;
+  /** Bits: 1 front left, 2 front right, 4 rear left, 8 rear right. */
+  brokenLamps = 0;
   dents: Dent[] = [];
   /** Lane bookkeeping, owned by traffic. */
   lane = 0;
@@ -149,6 +151,13 @@ export class Vehicle {
   }
 
   addDent(d: Dent): void {
+    // A second blow in the same place deepens the dent; it does not stack another one on top.
+    for (const o of this.dents) {
+      if (Math.hypot(o.x - d.x, o.y - d.y, o.z - d.z) > 0.5 * Math.max(o.radius, d.radius)) continue;
+      o.depth = Math.max(o.depth, Math.min(0.42, Math.hypot(o.depth, d.depth * 0.7)), d.depth);
+      o.radius = Math.max(o.radius, d.radius);
+      return;
+    }
     if (this.dents.length >= MAX_DENTS) {
       // Fold a new dent into the closest old one instead of dropping it.
       let best = 0, bd = Infinity;
