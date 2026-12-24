@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { Quaternion, Vector3 } from 'three';
+import { SoftBody } from '../src/physics/softbody';
 import { H, PhysicsWorld } from '../src/physics/world';
 import { CATALOG, wheelDef } from '../src/throwing/catalog';
 import { Item } from '../src/throwing/item';
@@ -149,6 +150,27 @@ describe('driving into junk', () => {
       run(2);
       expect(finite(c)).toBe(true);
       expect(c.body.crushEnergy).toBeLessThan(0.5 * SPECS[1].mass * 28 * 28 * 1.1);
+    }
+  });
+});
+
+describe('small broken pieces', () => {
+  it('survive being slammed into the road while spinning fast', () => {
+    // A 2.3 kg lump whose spheres are far bigger than the distance between them, as `Item` makes them.
+    const rest: number[] = [];
+    for (const x of [-1, 1]) for (const y of [-1, 1]) for (const z of [-1, 1]) rest.push(x * 0.018, y * 0.011, z * 0.015);
+    for (const spin of [0, 200, 600, 1000]) for (const tilt of [0.2, 0.9]) {
+      const b = new SoftBody({ kind: 'item', rest, mass: Array(8).fill(0.29), radius: Array(8).fill(0.071), beams: [], rigid: true, friction: 0.8, restitution: 0.06 });
+      const c = Math.cos(tilt), s = Math.sin(tilt);
+      b.setPose([c, s, 0, -s, c, 0, 0, 0, 1], 0, 0.1, 0, 3, -28, 20, spin, 0, spin / 2);
+      const w = new PhysicsWorld();
+      w.add(b);
+      w.step(16);
+      const at = `spin ${spin}, tilt ${tilt}`;
+      expect(b.x.every(Number.isFinite), at).toBe(true);
+      const v = [0, 0, 0, 0, 0, 0];
+      b.centre(v);
+      expect(Math.hypot(v[3], v[4], v[5]), at).toBeLessThan(45);
     }
   });
 });
