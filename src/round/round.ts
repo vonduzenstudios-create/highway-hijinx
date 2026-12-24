@@ -1,6 +1,5 @@
 import { Mesh, InstancedMesh, Raycaster, Vector3, type Object3D } from 'three';
 import type { GameContext, System } from '../core/context';
-import type { GameEvents } from '../core/events';
 import type { Player } from '../throwing/player';
 import { BRIDGE } from '../world/road';
 import { Figure } from './figure';
@@ -263,7 +262,7 @@ export class RoundSystem implements System {
     LAUGHS.forEach((l, i) => {
       if (t < l.at || t - dt >= l.at) return;
       const mouth = r.joints.head.p.clone().add(Q.set(Math.sin(r.yaw) * 0.12, 0.1, Math.cos(r.yaw) * 0.12));
-      ctx.events.emit('voice', { kind: 'laugh', position: mouth, pitch: 125, seconds: l.seconds, seed: i + 1 } as unknown as GameEvents['voice']);
+      ctx.events.emit('voice', { kind: 'laugh', position: mouth, pitch: 125, seconds: l.seconds, seed: i + 1 });
     });
     // The camera snaps in with the dab and creeps closer while he laughs.
     const chest = this.figure!.chest(r, P);

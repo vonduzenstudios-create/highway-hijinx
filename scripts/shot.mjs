@@ -20,7 +20,7 @@ const SCENES = {
   traffic: 'go(1); const v = pick(); go(0.4); v.place(v.position.x, v.position.z, 0.5, 26); go(4.5)',
   pileup: 'go(1); const v = pick(); v.controls.brake = 1; drop("washing-machine", v, 0.6); go(4); follow(v, 7, 4, 9)',
   // The instant replay of a washing machine on a bonnet: from the driver's seat, then all of it up to the bridge, then the dab.
-  replay: 'hit(); while (game.round.show?.angle?.name !== "The driver") go(1 / 30); go(3.2)',
+  replay: 'hit(); while (game.round.show?.angle?.name !== "The driver") go(1 / 30); go(5)',
   dab: 'hit(); while (game.round.phase === "aftermath") go(1 / 30); go(1.2)',
   getaway: 'hit(); while (game.round.phase === "aftermath") go(1 / 30); go(10.8)',
   // A minute of throwing everything at the road: looks for blow-ups.
