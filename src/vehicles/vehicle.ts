@@ -8,11 +8,13 @@ import type { VehicleSpec } from './spec';
 
 /** What a driver can do. The driver module writes this; the vehicle reads it. */
 export interface VehicleControls {
-  /** 0..1 */ throttle: number;
+  /** 0..1, below 0 backs up */ throttle: number;
   /** 0..1, 1 is a panic stop */ brake: number;
   /** Road-wheel angle in radians, positive turns left */ steer: number;
   hazards: boolean;
   horn: boolean;
+  /** Locks the rear wheels. */
+  handbrake?: boolean;
   /** Driver's door: 0 shut, 1 wide open. Does nothing while the door is jammed. */
   door: number;
 }
@@ -70,6 +72,8 @@ const TREAD = 0.1, TYRE = 240000, RIM = 1100000, BITE = 1.1, BLOW = 75000;
 const SHEET = 6000;
 /** Wheel, hub and brake, kg. */
 const UNSPRUNG = 34;
+/** Past this speed, m/s, a strong engine runs out of breath: it delivers the same power, not the same push. */
+const FULL = 17;
 const SAG = 0.075, DAMPER = 4200, GRIP = 0.95, SLIDE_GRIP = 0.72, GRAVITY = 9.81;
 
 export class Vehicle {
@@ -125,6 +129,10 @@ export class Vehicle {
   doorJammed = false;
   /** Only police cars have this. `siren`: 0 off, 1 slow wail, 2 fast yelp for when they are close. */
   police?: { lights: boolean; siren: 0 | 1 | 2 };
+  /** Who has the wheel. DriverBrain writes `controls` only for 'traffic'. */
+  pilot: 'traffic' | 'player' | 'police' = 'traffic';
+  /** How much stronger the engine is than the everyday one of `spec.power`. */
+  tune = 1;
   /** Lane bookkeeping, owned by traffic. */
   lane = 0;
   dir: 1 | -1 = 1;
@@ -272,6 +280,22 @@ export class Vehicle {
   }
   private mix = new Float64Array(FRAME);
 
+  /**
+   * Turns the car and the way it is going, all at once, by an angle to the left. The road is straight for physics;
+   * where it is drawn in a bend, this is what it does to someone who does not steer along.
+   */
+  swing(angle: number): void {
+    const s = Math.sin(angle), c = Math.cos(angle), v = this.velocity, p = this.position;
+    const turn = (a: Float32Array | Float64Array | number[], i: number, x0: number, z0: number) => {
+      const x = a[i] - x0, z = a[i + 2] - z0;
+      a[i] = x0 + x * c + z * s; a[i + 2] = z0 - x * s + z * c;
+    };
+    for (const a of [v, this.prevVel]) a.set(a.x * c + a.z * s, a.y, -a.x * s + a.z * c);
+    if (this.driven) { this.yaw += angle; return; }
+    if (this.body.mode === 'asleep') return;
+    for (let i = 0; i < this.body.n * 3; i += 3) { turn(this.body.x, i, p.x, p.z); turn(this.body.v, i, 0, 0); }
+  }
+
   /** Runs before the physics step. Moves the car while nothing has touched it. */
   preStep(dt: number): void {
     if (this.driven) this.drive(dt);
@@ -334,22 +358,23 @@ export class Vehicle {
     const vl = vx * fx + vz * fz, vt = vx * fz - vz * fx; // forward, leftward
     const v = Math.hypot(vl, vt);
     const cap = share / h;
-    let brake = c.brake * load * 1.15;
+    const locked = c.handbrake && !w.steered;
+    let brake = (locked ? 1 : c.brake) * load * 1.15;
     if (!this.engineAlive) brake = Math.max(brake, load * 0.04);
-    const drive = this.engineAlive ? c.throttle * this.spec.power * this.spec.mass * 0.25 : 0;
+    const drive = this.engineAlive ? c.throttle * this.spec.power * this.tune * this.spec.mass * 0.25 * (this.tune > 1 ? Math.min(1, FULL / Math.max(1, v)) : 1) : 0;
     let along = drive - Math.sign(vl) * Math.min(brake + load * 0.012, Math.abs(vl) * cap * 0.5);
     const slipAngle = Math.atan2(vt, Math.abs(vl) + 0.4);
     let across = -Math.sign(vt) * Math.min(load * GRIP * Math.min(1, Math.abs(slipAngle) * 9), Math.abs(vt) * cap * 0.5);
     const limit = load * GRIP, f = Math.hypot(along, across);
     w.slip = 0;
     if (f > limit && v > 0.5) {
-      if (c.brake > 0.85 && brake > limit) {
+      if ((c.brake > 0.85 || locked) && brake > limit) {
         // Locked wheel: friction points straight back along the slide.
         const s = -Math.min(load * SLIDE_GRIP, v * cap * 0.5) / v;
         along = vl * s; across = vt * s; w.slip = v;
       } else { along *= limit / f; across *= limit / f; w.slip = Math.abs(vt); }
     } else if (Math.abs(slipAngle) > 0.14 && v > 2) w.slip = Math.abs(vt);
-    w.spinRate = c.brake > 0.85 && w.slip > 0.5 ? 0 : vl / this.spec.wheelRadius;
+    w.spinRate = (c.brake > 0.85 || locked) && w.slip > 0.5 ? 0 : vl / this.spec.wheelRadius;
     tyreOut[0] = along * fx + across * fz;
     tyreOut[1] = along * fz - across * fx;
   }

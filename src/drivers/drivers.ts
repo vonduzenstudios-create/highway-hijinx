@@ -21,7 +21,7 @@ export class DriverSystem implements System {
   init(ctx: GameContext): Promise<void> | void {
     ctx.events.on('itemThrown', (e) => { this.unrest = true; this.scene.culprit = (this.scene.culprit ?? new Vector3()).copy(e.item.position); });
     ctx.events.on('roundPhase', (e) => {
-      if (e.phase === 'play') { this.scene.culprit = null; this.unrest = false; }
+      if (e.phase === 'play' || e.phase === 'drive') { this.scene.culprit = null; this.unrest = false; }
       if (e.phase === 'getaway') for (const p of this.people.values()) p.alarm(ctx, this.scene);
     });
     ctx.events.on('vehicleCrashed', (e) => {
@@ -51,10 +51,7 @@ export class DriverSystem implements System {
   preStep(ctx: GameContext, dt: number): void {
     // Everyone leaves with their car, wherever they have walked to.
     for (const v of this.brains.keys()) if (v.slot < 0) { this.brains.delete(v); this.people.delete(v); this.blocks.delete(v); }
-    for (const v of ctx.vehicles) if (!this.brains.has(v)) {
-      const b = new DriverBrain(v, ctx);
-      this.brains.set(v, b); this.people.set(v, new Person(b, this.pick(ctx), ctx.random)); this.blocks.set(v, new CarBlock(v));
-    }
+    for (const v of ctx.vehicles) this.meet(ctx, v);
     // Things in the air that will come down in a driver's path.
     const S = this.scene;
     S.falling.length = 0; S.blocks.length = 0; this.walkers.length = 0;
@@ -79,6 +76,19 @@ export class DriverSystem implements System {
     for (const p of this.people.values()) if (p.out) this.walkers.push(p);
     for (const b of this.brains.values()) { b.onFoot = this.walkers; b.unrest = this.unrest; b.think(ctx, dt); }
     for (const p of this.people.values()) p.step(ctx, S, dt);
+  }
+
+  /** Gives a car its driver, if it has none yet. */
+  private meet(ctx: GameContext, v: Vehicle): void {
+    if (this.brains.has(v)) return;
+    const b = new DriverBrain(v, ctx);
+    this.brains.set(v, b); this.people.set(v, new Person(b, this.pick(ctx), ctx.random)); this.blocks.set(v, new CarBlock(v));
+  }
+
+  /** Takes the driver out of a car that somebody else wants: thrown with that speed, or already standing beside it. */
+  oust(ctx: GameContext, car: Vehicle, throwAt: Vector3 | null = null): void {
+    this.meet(ctx, car);
+    this.people.get(car)!.oust(ctx, this.scene, throwAt);
   }
 
   /** Two recorded moments to show instead of the live road, and how far between them. */

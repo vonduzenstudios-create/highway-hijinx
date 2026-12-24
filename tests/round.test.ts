@@ -3,8 +3,12 @@ import { describe, expect, it } from 'vitest';
 import { ambush, Bust, BUST, CHARGE, LAND } from '../src/round/bust';
 import { Cop } from '../src/round/cop';
 import { bustChance, RoundRules, THROWS } from '../src/round/rules';
+import { sit } from '../src/round/seat';
+import { Stance } from '../src/round/stance';
 import { footing, planRoute, REST, Runner, TOP } from '../src/round/runner';
-import { BRIDGE } from '../src/world/road';
+import { SPECS } from '../src/vehicles/spec';
+import { Vehicle } from '../src/vehicles/vehicle';
+import { BRIDGE, SHOULDER_X } from '../src/world/road';
 
 describe('round pacing', () => {
   const play = (f: (r: RoundRules) => void) => { const r = new RoundRules(); r.start(); f(r); return r; };
@@ -131,6 +135,24 @@ describe('the policeman', () => {
         expect(s.hips.y - head.y).toBeLessThan(0.4);
         expect(Math.hypot(r.joints.head.p.x - head.x, r.joints.head.p.z - head.z)).toBeLessThan(0.3);
       }
+    }
+  });
+});
+
+describe('at the wheel', () => {
+  it('sits in every kind of car, on both sides of the road, with both hands on the wheel however it is turned', () => {
+    const r = new Runner(), p = new Vector3();
+    for (const spec of SPECS) for (const dir of [1, -1] as const) for (const steer of [-0.4, 0, 0.4]) {
+      const car = new Vehicle(spec, 0xffffff);
+      car.place(-dir * SHOULDER_X, dir * 34, dir > 0 ? 0 : Math.PI, 0);
+      r.stand(0, 4, 0);
+      r.downed = true; r.held = 1; r.hold = sit(car, new Stance(), 0, steer);
+      r.update(1 / 60);
+      const { handL, handR, head, pelvis } = r.joints, [x, y, z] = spec.seat;
+      expect(car.toLocal(pelvis.p, p).distanceTo(new Vector3(x, y, z))).toBeLessThan(0.1);
+      for (const [i, h] of [handL, handR].entries()) expect(h.p.distanceTo(r.hold.ends[i])).toBeLessThan(0.03);
+      expect(car.toLocal(head.p, p).y).toBeLessThan(spec.height - 0.2);
+      expect(p.y).toBeGreaterThan(y + 0.45);
     }
   });
 });

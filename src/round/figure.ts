@@ -254,6 +254,7 @@ export class Figure {
   private bones = BONES.map(() => new Bone());
   /** The cap on his head, and the same cap once it has been knocked off. */
   private worn!: Mesh;
+  private bag!: Mesh;
   readonly hat = new Mesh();
 
   constructor() {
@@ -267,6 +268,7 @@ export class Figure {
       m.bindMode = 'detached';
       m.bindMatrixInverse.identity();
       this.group.add(m);
+      if (p.field === pack) this.bag = m;
       if (p.field === cap) { this.worn = m; this.hat.geometry = m.geometry; this.hat.material = m.material; }
     }
     this.hat.castShadow = true; this.hat.visible = false; this.hat.matrixAutoUpdate = false;
@@ -276,6 +278,12 @@ export class Figure {
   /** Takes the cap off his head, to fly on its own, or puts it back. */
   set bareheaded(off: boolean) { this.worn.visible = !off; this.hat.visible = off; }
 
+  /** Takes the bag off his back. */
+  set unburdened(on: boolean) { this.bag.visible = !on; }
+
+  /** Leaves out his head, for a camera that sits in it. */
+  headless = false;
+
   /** Puts the loose cap where a head at `p`, turned by `q`, would wear it. It turns about its own middle, `rise` above that. */
   placeHat(p: Vector3, q: Quaternion, rise: number): void {
     const [x, y, z] = REST.head;
@@ -284,9 +292,10 @@ export class Figure {
 
   follow(r: Runner): void {
     BONES.forEach((b, i) => { this.bones[i].position.copy(r.joints[b].p); this.bones[i].quaternion.copy(r.joints[b].q); });
+    this.bones[HEAD].scale.setScalar(this.headless ? 1e-3 : 1);
   }
 
   /** Middle of the chest, for the camera. */
   chest(r: Runner, out: Vector3): Vector3 { return out.copy(r.joints.chest.p); }
 }
-const OFF = new Matrix4();
+const OFF = new Matrix4(), HEAD = BONES.indexOf('head');
