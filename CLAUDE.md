@@ -132,7 +132,7 @@ Work is split across parallel threads. Stay in your folders. If you need a chang
 - `game.pursuit` does nothing by itself: whoever owns the drive calls `start(ctx, car)`, `preStep` each step before the cars move, and `clear`. `state` says how it ended, `hold` and `lost` (0 to 1) how close it is.
 - `Pursuit` sends up to 5 cars, 3 at a time, deals out moves (`ram`, `pit`, `block`) and decides. Caught: standing still near a patrol car for 2.4 s. Escaped: nobody within 135 m for 6 s, or nobody left.
 - `Officer` drives one car. It sees the player late, picks a line 10 times a second (`look`), and is shaken by hits (`struck`). Food in `vehicle.splats` on the windscreen blinds it until the wipers have cleared it.
-- Balance with `tests/chase.ts`, a chase on an endless road without a screen. Its driver weaves like a decent player but never throws or dodges, lasts 20 to 90 s and gets away about 1 time in 4.
+- Balance with `tests/chase.ts`, a chase on an endless road without a screen. Its driver weaves like a decent player but never throws or dodges, lasts 30 to 100 s and gets away about 1 time in 4.
 
 ## How the drive works
 - `Drive` is the act `round.drive`: it starts from a `Handover`, owns the camera in the driver's seat, and sets `outcome`. Without police he is away after 1700 m, 100 s or a wreck. With them (`drive.chase`, the `Pursuit`) their `state` decides. `drive.window` is told each frame after the camera is placed. A new round calls `reset()`, which puts the road back.

@@ -19,7 +19,7 @@ const REACH = 15, ARREST = 2.4;
 /** Seconds with nobody near a car that has stopped before a patrol car turns up anyway. */
 const FOUND = 9;
 /** The fastest they drive at first, how much of that goes every second, and what is left at the end, m/s. */
-const TOP = 55, TIRE = 0.09, SLOWEST = 45;
+const TOP = 55, TIRE = 0.17, SLOWEST = 38;
 
 /**
  * The police chase during the getaway drive. Sends the cars, shares out who does what, and decides how it ends.
