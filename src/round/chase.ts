@@ -1,7 +1,7 @@
 import { Vector3 } from 'three';
 import type { Vehicle } from '../vehicles/vehicle';
 import { BRIDGE, groundHeight, RAIL_X } from '../world/road';
-import { smooth, type View } from './shots';
+import { lamp, smooth, type View } from './shots';
 
 /** A car as a box: its matrix, half width, height and half length. */
 export interface Box { car: Vehicle; m: ArrayLike<number>; w: number; h: number; l: number }
@@ -30,6 +30,17 @@ export function entered(box: Box, from: Vector3, to: Vector3, room: number): num
     near = Math.max(near, Math.min(p, q)); far = Math.min(far, Math.max(p, q));
   }
   return near < far ? near : 1;
+}
+
+/** The last moment at which the camera still sees the body, looking back from `to`. */
+export function lastSeen(path: Path, move: (t: number, out: View) => void, landed: number, to: number, boxes: (t: number) => Box[]): number {
+  const v: View = { pos: new Vector3(), look: new Vector3(), fov: 0 };
+  for (let t = to; t > landed; t -= 0.05) {
+    move(t, v);
+    along(path, t, 0.02, T);
+    if (!boxes(t).some((o) => entered(o, v.pos, T, 0) < 1)) return t;
+  }
+  return landed;
 }
 
 /** Where the body is at `t`, with its jerks averaged out over `span` seconds. */
@@ -62,20 +73,24 @@ export function chase(path: Path, from: number, to: number, landed: number, boxe
   };
   const cost: number[][] = [], back: number[][] = [];
   for (let k = 0; k < knots; k++) {
-    const t = from + k * dt, cars = boxes(t), before = t < path[0].t + 0.1;
+    // Looked at three times per knot, so a car that shoots past is noticed.
+    const t = from + k * dt, looks = [-0.11, 0, 0.11].map((d) => boxes(Math.max(from, Math.min(to, t + d)))), before = t < path[0].t + 0.1;
     along(path, t, 0.12, T);
     const row: number[] = [], prev: number[] = [];
     for (let s = 0; s < n; s++) {
       place(s, T, C);
       const w = ((s % STEPS) / STEPS) * Math.PI * 2, x = Math.sin(w), z = Math.cos(w), ahead = x * go.x + z * go.z;
       let c = Math.abs(ahead - 0.35) * 0.8 - (x * sun.x + z * sun.z) * 0.5 + (s >= 2 * STEPS ? 0.5 : 0);
-      for (const o of cars) {
+      for (const cars of looks) for (const o of cars) {
         if (Math.abs(o.m[12] - T.x) + Math.abs(o.m[14] - T.z) > 16) continue;
-        if (entered(o, C, T, 0.45) === 0) c += 9; // inside it, or nearly
+        if (entered(o, C, T, 0.45) === 0) c += 3; // inside it, or nearly
         // Before the glass breaks, their own car is the thing to see.
-        else if (!(before && o.car === own) && entered(o, C, T, 0.05) < 0.9) c += 4;
+        else if (!(before && o.car === own) && entered(o, C, T, 0.05) < 0.9) c += 1.4;
       }
       if (Math.abs(C.x) < 0.8 || C.x * T.x < 0) c += C.y < 1.6 ? 3 : 0.6; // the median barrier
+      // A lamp post on the median, close by or in the line of sight.
+      const cross = C.x * T.x < 0 ? C.z + ((T.z - C.z) * C.x) / (C.x - T.x) : C.z;
+      if ((C.x * T.x < 0 || Math.abs(C.x) < 1) && Math.abs(cross - lamp(cross)) < 1) c += 3;
       if (Math.abs(C.x) > RAIL_X - 0.4 && Math.abs(C.x) < RAIL_X + 0.6 && C.y < 1.4) c += 4;
       if (Math.abs(C.x) > RAIL_X + 5) c += 1.5; // branches
       if (Math.abs(C.z) < BRIDGE.halfWidth + 1 && C.y > BRIDGE.under - 0.6) c += 9;
@@ -84,7 +99,7 @@ export function chase(path: Path, from: number, to: number, landed: number, boxe
         best = Infinity;
         for (let q = 0; q < n; q++) {
           const turn = Math.abs(((s - q) % STEPS + STEPS + STEPS / 2) % STEPS - STEPS / 2), rise = Math.abs(Math.floor(s / STEPS) - Math.floor(q / STEPS));
-          const v = cost[k - 1][q] + turn * turn * 0.35 + rise * rise * 0.8;
+          const v = cost[k - 1][q] + turn * turn * 0.28 + rise * rise * 0.8;
           if (v < best) { best = v; from = q; }
         }
       }
