@@ -10,7 +10,8 @@ import type { VehicleSpec } from './spec';
  * Vertex layout: position, normal, aLatt (place in the crash grid) and
  * aInfo = part, material, metres to the nearest panel gap (glass: to the pane's rim), extra (pane bit or metres to a lamp's rim).
  */
-export interface BodyGeometry { shell: BufferGeometry; glass: BufferGeometry }
+/** `covered` is how many indices of the shell to draw while nothing is open: the engine bay comes after them. */
+export interface BodyGeometry { shell: BufferGeometry; glass: BufferGeometry; covered: number }
 
 class Builder {
   pos: number[] = []; nor: number[] = []; info: number[] = []; idx: number[] = [];
@@ -90,12 +91,20 @@ function lip(t: Tris, depth: number, inward = false): Tris {
   return out;
 }
 
-export interface Detail { cell: number; fine: boolean }
-export const LODS: Detail[] = [{ cell: 0.055, fine: true }, { cell: 0.115, fine: false }, { cell: 0.21, fine: false }];
+/** How much of a car a mesh holds. `fine` adds thickness, trim and engine; without `panels` it is one shell that cannot come apart. */
+export interface Detail { cell: number; fine: boolean; panels: boolean; cabin: boolean }
+export const LODS: Detail[] = [
+  { cell: 0.064, fine: true, panels: true, cabin: true },
+  { cell: 0.115, fine: false, panels: true, cabin: true },
+  { cell: 0.2, fine: false, panels: true, cabin: false },
+  { cell: 0.3, fine: false, panels: false, cabin: false },
+];
+/** Stands in for the car when shadows are drawn. Sits just under the skin, so it never shades the car it belongs to by mistake. */
+export const SHADE: Detail = { cell: 0.24, fine: false, panels: false, cabin: false };
 
 /** Builds a car body from its shape: separate panels with real gaps, glass, lamps, cabin and engine. */
 export function buildBody(s: VehicleSpec, lod: Detail): BodyGeometry {
-  const sh = shapeFor(s), d = sh.d, C = cuts(sh), hl = s.length / 2, hw = s.width / 2, van = s.id === 'van';
+  const sh = shapeFor(s), d = sh.d, C = cuts(sh), hw = s.width / 2, van = s.id === 'van';
   const shell = new Builder(), glass = new Builder();
   let rest = skin(sh, lod.cell);
   const take = (g: Cut) => { const [a, b] = split(sh, rest, g); rest = b; return a; };
@@ -148,6 +157,7 @@ export function buildBody(s: VehicleSpec, lod: Detail): BodyGeometry {
     for (const [g] of plan) { const f = g(q); e = Math.min(e, Math.abs(f)); if (f < 0) break; }
     return d.tailgate === 'barn' ? Math.min(e, barn(q)) : e;
   };
+  if (!lod.panels) plan.length = 0;
   const whole = new Map<PartName, Tris>(); // each part's full outline, whatever it is made of
   const place = (p: Piece, part: PartName, t: Tris) => {
     if (!t.length) return;
@@ -196,11 +206,12 @@ export function buildBody(s: VehicleSpec, lod: Detail): BodyGeometry {
       shell.add(back, partId(p), door ? Mat.cabin : Mat.inner);
     }
   }
-  trim(shell, glass, sh, C, lod);
-  cabin(shell, s, lod);
-  mechanics(shell, sh, lod);
-  void hl;
-  return { shell: shell.finish(s), glass: glass.finish(s) };
+  if (lod.panels) trim(shell, glass, sh, C, lod);
+  if (lod.cabin) cabin(shell, s, lod);
+  if (lod.panels) wells(shell, sh, lod);
+  const covered = shell.idx.length;
+  if (lod.fine) mechanics(shell, sh);
+  return { shell: shell.finish(s), glass: glass.finish(s), covered };
 }
 
 /** Finds the skin along a ray in z from outside. dir +1 looks for the nose, -1 the tail. */
@@ -301,6 +312,36 @@ function cabin(shell: Builder, s: VehicleSpec, lod: Detail): void {
     }
   };
   post(s.bPillar, s.height - 0.1);
+  // From the dash to the foot of the windscreen, and the wall in front of everyone's feet.
+  const foot = sh.topY(s.cowl - 0.02), z9 = s.cowl + 0.18, yd = s.beltY - 0.03;
+  const under = (gap: number, f: (x: number, y: number, z: number) => number) => (x: number, y: number, z: number) => Math.max(f(x, y, z), sh.at(x, y, z) + gap);
+  shell.add(solid(under(0.02, (x, y, z) => Math.max(Math.abs(x) - w / 2 - 0.03, dz - z, z - z9, y - yd - (foot + 0.03 - yd) * Math.max(0, (z - dz) / (s.cowl - dz)), yd - 0.12 - y)),
+    [-w / 2 - 0.08, yd - 0.16, dz - 0.04], [w / 2 + 0.08, foot + 0.14, z9 + 0.04], 0.045), 0, Mat.cabin);
+  shell.add(solid(under(0.05, rbox(0, (s.beltY + s.clearance) / 2, s.cowl - 0.04, s.width - 0.12, s.beltY - s.clearance, 0.1, 0.01)), [-s.width / 2, s.clearance, s.cowl - 0.14], [s.width / 2, s.beltY + 0.04, s.cowl + 0.06], 0.06), 0, Mat.cabin);
+  /** A flat picture facing the seats, leaning back by `lean`. */
+  const face = (cx: number, cy: number, cz: number, fw: number, fh: number, lean: number, mat: number, turn = 0) => {
+    const n = [Math.sin(turn), Math.sin(lean), -Math.cos(lean)];
+    const c = [[1, -1], [-1, -1], [-1, 1], [1, 1]].map(([a, b]): Pt => ({ ...pt([cx + (a * fw) / 2 * Math.cos(turn), cy + (b * fh) / 2 * Math.cos(lean), cz + (b * fh) / 2 * Math.sin(lean) + (a * fw) / 2 * Math.sin(turn)], n), u: (a + 1) / 2, side: (b + 1) / 2 }));
+    shell.add([c[0], c[1], c[2], c[0], c[2], c[3]], 0, mat, (q) => q.side, (q) => q.u);
+  };
+  face(sx, s.beltY - 0.028, dz - 0.2, 0.31, 0.1, 0.2, Mat.dials);
+  shell.add(solid(rbox(0, s.beltY + 0.005, dz - 0.19, 0.25, 0.15, 0.022, 0.008, -0.12), [-0.15, s.beltY - 0.09, dz - 0.24], [0.15, s.beltY + 0.1, dz - 0.14], 0.03), 0, Mat.rubber);
+  face(0, s.beltY + 0.005, dz - 0.205, 0.235, 0.135, 0.12, Mat.screen);
+  for (const x of [sx + 0.27, -sx - 0.27, 0.19, -0.19]) if (Math.abs(x) < w / 2 - 0.06) shell.add(solid(rbox(x, s.beltY - 0.1, dz - 0.17, 0.11, 0.065, 0.03, 0.008, 0.25), [x - 0.08, s.beltY - 0.15, dz - 0.22], [x + 0.08, s.beltY - 0.05, dz - 0.12], 0.025), 0, Mat.grille);
+  // Rear-view mirror, hung from the top of the windscreen.
+  const my = s.height - 0.17; let mz = s.cowl;
+  while (mz > s.roofFront - 0.2 && sh.at(0, my, mz) > -0.09) mz -= 0.01;
+  const turn = Math.sign(sx) * 0.24, ct = Math.cos(turn), st = Math.sin(turn), glass = rbox(0, 0, 0, 0.25, 0.07, 0.035, 0.014);
+  shell.add(solid((x, y, z) => glass(x * ct + (z - mz) * st, y - my, (z - mz) * ct - x * st), [-0.15, my - 0.06, mz - 0.07], [0.15, my + 0.06, mz + 0.07], 0.02), 0, Mat.rubber);
+  face(st * 0.02, my, mz - ct * 0.02, 0.232, 0.054, 0.06, Mat.mirror, turn);
+  shell.add(tube([[0, my, mz], [0, my + 0.05, mz + 0.015], [0, my + 0.1, mz + 0.005]], 0.012, 6), 0, Mat.rubber);
+  // Sun visors against the roof, and something to pull the door shut by.
+  for (const k of [1, -1]) {
+    const vz = s.roofFront - 0.09, vy = sh.topY(vz) - 0.055;
+    shell.add(solid(rbox(k * Math.abs(sx), vy, vz, 0.36, 0.022, 0.15, 0.01), [k * Math.abs(sx) - 0.22, vy - 0.04, vz - 0.11], [k * Math.abs(sx) + 0.22, vy + 0.04, vz + 0.11], 0.035), 0, Mat.cover);
+    const az = sz + 0.3, ay = s.beltY - 0.27, ax = k * (sh.halfAt(ay, az) - 0.11);
+    shell.add(solid(rbox(ax, ay, az, 0.09, 0.06, 0.44, 0.025), [Math.min(ax - 0.07, ax + 0.07), ay - 0.06, az - 0.26], [ax + 0.07, ay + 0.06, az + 0.26], 0.035), partId(k > 0 ? 'doorFL' : 'doorFR'), Mat.cabin);
+  }
   const y = s.clearance + 0.13, z0 = s.id === 'van' ? -2.6 : Math.max(s.deck - 0.1, -s.length / 2 + 0.4), z1 = s.cowl - 0.05, X = s.width / 2 - 0.1;
   const floor: Tris = [], n = 10;
   for (let i = 0; i < n; i++) for (let j = 0; j < 4; j++) {
@@ -312,9 +353,8 @@ function cabin(shell: Builder, s: VehicleSpec, lod: Detail): void {
   shell.add(floor, 0, Mat.cabin);
 }
 
-/** What shows once panels are gone: engine, radiator, crash beams, wheel wells, axles. */
-function mechanics(shell: Builder, sh: Shape, lod: Detail): void {
-  const s = sh.s, hw = s.width / 2, c = s.clearance, hl = s.length / 2, R = sh.archR + 0.012;
+function wells(shell: Builder, sh: Shape, lod: Detail): void {
+  const s = sh.s, hw = s.width / 2, c = s.clearance, R = sh.archR + 0.012;
   // Wheel wells: a drum around each wheel, closed on the inside.
   const seg = lod.fine ? 18 : 8;
   for (const z0 of [s.frontAxle, s.rearAxle]) for (const k of [1, -1]) {
@@ -330,7 +370,11 @@ function mechanics(shell: Builder, sh: Shape, lod: Detail): void {
     }
     shell.add(well, 0, Mat.hidden);
   }
-  if (!lod.fine) return;
+}
+
+/** What shows once panels are gone: engine, radiator, crash beams, axles. */
+function mechanics(shell: Builder, sh: Shape): void {
+  const s = sh.s, hw = s.width / 2, c = s.clearance, hl = s.length / 2;
   const top = Math.min(sh.topY(s.frontAxle), sh.topY(s.frontAxle + 0.35)) - 0.1, ez = s.id === 'van' ? s.frontAxle + 0.25 : s.frontAxle - 0.02;
   const block = rbox(0, (c + 0.1 + top) / 2 - 0.02, ez, 0.62, top - c - 0.16, 0.6, 0.05);
   const cover = rbox(0, top - 0.06, ez, 0.56, 0.08, 0.5, 0.03);
@@ -354,3 +398,10 @@ function mechanics(shell: Builder, sh: Shape, lod: Detail): void {
 }
 
 export const PART_COUNT = PARTS.length;
+
+/** Outline used to cast the car's shadow. */
+export function buildShade(s: VehicleSpec): BufferGeometry {
+  const g = buildBody(s, SHADE).shell, P = g.attributes.position, N = g.attributes.normal;
+  for (let i = 0; i < P.count; i++) P.setXYZ(i, P.getX(i) - N.getX(i) * 0.025, P.getY(i) - N.getY(i) * 0.025, P.getZ(i) - N.getZ(i) * 0.025);
+  return g;
+}

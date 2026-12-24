@@ -46,7 +46,8 @@ Work is split across parallel threads. Stay in your folders. If you need a chang
 
 ## How cars are built and come apart
 - `shape.ts` is the source for everything about a body: `DESIGNS` holds the numbers per model and `Shape` is a distance field of the outside. `lattice.ts`, `cuts.ts`, `bodyMesh.ts` and `fx/surfaces.ts` all read it, so mesh, physics and debris agree.
-- `mesher.ts` turns the field into triangles and cuts it along `cuts.ts` into real panels with gaps and folded edges. Never draw seams in the shader: they turn into blocks of black pixels at corners. Three levels of detail (`LODS`), built at start in about 4 s.
+- `mesher.ts` turns the field into triangles and cuts it along `cuts.ts` into real panels with gaps and folded edges. Never draw seams in the shader: they turn into blocks of black pixels at corners. Built at start in about 3 s.
+- `FleetRenderer` picks a mesh per car when the picture is drawn: four levels (`LODS`) by distance and lens, at most 3 close-ups, nothing outside the view. Cars nothing has happened to use the `clean` shader, which has all damage compiled out. Shadows come from their own small shapes (`buildShade`). Built-in graphics chips struggle, so keep new detail in the first level only and count triangles (`tris` in `npm run shot`).
 - `aInfo` on each vertex: part number, material (`Mat`), metres to the nearest gap or glass rim, extra. The texture row of a car holds nodes, then state, dents, parts and splats; offsets are at the top of `carMaterial.ts`.
 - `parts.ts` says how each panel hangs: hinge, lock, and the strain (`lockAt`, `tearAt`) or blow (`shock`) that opens it or tears it off. Parts go `fixed`, `loose`, `gone`. A torn panel becomes a rigid `Panel` that keeps its bent shape, chips and splatter.
 - `controls.door` (0 to 1) opens the driver's door unless `vehicle.doorJammed`.
