@@ -2,6 +2,8 @@
 
 First-person destruction game in Three.js. You stand on a bridge over a highway and throw junk at the traffic.
 
+Play it: https://vonduzenstudios-create.github.io/highway-hijinx/ (updates itself after every merge to `main`)
+
 ```
 npm install
 npm run dev      # play at the address it prints
