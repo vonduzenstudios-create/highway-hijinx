@@ -103,7 +103,7 @@ export class Bust {
     if (t >= 0) {
       this.fall(t);
       const r = this.runner;
-      r.route = null; r.speed = 0; r.hold = this.victim; r.held = Math.min(1, t / 0.1);
+      r.downed = true; r.hold = this.victim; r.held = Math.min(1, t / 0.1);
     }
     this.officer(t, dt);
   }

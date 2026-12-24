@@ -13,11 +13,13 @@ export const SUN = new Vector3(0.62, 0.56, 0.62).normalize();
 const FADE = 0.7;
 /** Seconds on the bridge, and seconds among the trees when nobody stops him. */
 const FIRST = 3.7, SECOND = 9.6;
-/** Metres after the cut at which he turns cartwheels. */
-const WHEELS = [6.5, 14, 23];
+/** Where he turns cartwheels: metres along the bridge, and metres after the cut. */
+const ON_BRIDGE = 3.4, WHEELS = [6.5, 14, 23];
 /** Seconds after the hit at which the camera cuts in close. */
 const CLOSE = 1.15;
 const P = new Vector3(), Q = new Vector3();
+/** The lens that shows `tall` metres at a distance, within reason. */
+const frame = (distance: number, tall: number) => Math.min(46, Math.max(20, (Math.atan(tall / 2 / distance) * 360) / Math.PI));
 
 interface Ground { trunks?: Trunk[]; group: Object3D }
 
@@ -92,6 +94,7 @@ export class Getaway {
     this.gloating = false; this.t = 0;
     this.floor = this.ground();
     r.skip(planRoute(r.pos, this.environment.trunks ?? [], this.floor));
+    if (r.route!.offBridge > ON_BRIDGE + 5) this.wheels = [ON_BRIDGE];
   }
 
   /** He turns, skips along the bridge, then past a camera waiting where the grass begins. */
@@ -106,7 +109,7 @@ export class Getaway {
       const e = smooth(t / FIRST);
       v.look.lerp(Q.copy(chest).setY(Math.max(chest.y, r.pos.y + 1) + 0.02), Math.min(1, dt * 7));
       v.pos.x += (chest.x - v.pos.x) * dt * 0.35 * e;
-      v.fov += (38 - v.fov) * Math.min(1, dt * 3);
+      v.fov += (frame(v.pos.distanceTo(chest), 2.6) - v.fov) * Math.min(1, dt * 3);
       return;
     }
     this.shake = 1.6;
@@ -248,7 +251,7 @@ export class Getaway {
         out.pos.y = floor(out.pos.x, out.pos.z) + 1.25 + 0.9 * smooth(push / 12);
         look.lerp(Q.set(c.x, c.y - 0.12, c.z), Math.min(1, dt * 9));
         out.look.copy(look);
-        out.fov = 46 - 14 * smooth((past - 3) / 24);
+        out.fov = frame(out.pos.distanceTo(c), 2.3 + 1.2 * smooth(past / 20));
       },
     };
   }

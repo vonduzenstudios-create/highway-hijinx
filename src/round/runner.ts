@@ -124,6 +124,8 @@ export class Runner {
   /** A stance somebody else puts him in, and how much of the pose it is, 0..1. */
   hold: Stance | null = null;
   held = 0;
+  /** Off his feet: he goes no further along the route. */
+  downed = false;
   private wheel = new Cartwheel();
   /** Seconds into a cartwheel, or -1. */
   private turning = -1;
@@ -151,7 +153,7 @@ export class Runner {
   cartwheel(): void { this.wheelWanted = true; }
   get upsideDown(): boolean { return this.turning >= 0; }
 
-  private release(): void { this.hold = null; this.held = 0; this.turning = -1; this.wheelWanted = false; }
+  private release(): void { this.hold = null; this.held = 0; this.turning = -1; this.wheelWanted = this.downed = false; }
 
   /** Jumps along the route at full speed, for a cut. */
   skipTo(metres: number): void {
@@ -199,7 +201,8 @@ export class Runner {
     this.glance = Math.max(0, this.glance - dt);
     if (this.gloating >= 0) { this.gloating += dt; this.lean = Math.max(0, this.lean - dt / 0.3); this.act.at(this.gloating); }
     this.proud = Math.max(0, Math.min(1, this.proud + dt / (this.gloating >= 0 ? 0.3 : -0.3)));
-    if (this.route) {
+    if (this.downed) this.speed = 0;
+    else if (this.route) {
       this.lean = Math.max(0, this.lean - dt / 0.45);
       const turn = Math.atan2(Math.sin(this.heading() - this.yaw), Math.cos(this.heading() - this.yaw));
       this.yaw += turn * Math.min(1, dt * (Math.abs(turn) > 0.5 ? 6 : 9));
