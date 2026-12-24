@@ -173,9 +173,9 @@ export class Replay {
   /** The driver sees it, babbles louder and louder, and screams as it lands. */
   private cry(ctx: GameContext, s: Strike, was: number, now: number): void {
     const sees = Math.max(this.angle!.from + 0.15, s.t - 1.5), groans = s.t + 0.3;
-    const say = (kind: string, seconds: number) => {
+    const say = (kind: GameEvents['voice']['kind'], seconds: number) => {
       s.car.toWorld(s.car.spec.seat[0], s.car.spec.seat[1] + 0.73, s.car.spec.seat[2], A);
-      this.tape.say({ kind, position: A.clone(), pitch: this.tape.pitchOf(s.car) ?? 160, seconds, seed: this.seed, vehicle: s.car } as unknown as GameEvents['voice']);
+      this.tape.say({ kind, position: A.clone(), pitch: this.tape.pitchOf(s.car) ?? 160, seconds, seed: this.seed, vehicle: s.car });
     };
     if (was <= sees && now > sees) say('panic', s.t - sees);
     if (was <= groans && now > groans) say('groan', 0.9);

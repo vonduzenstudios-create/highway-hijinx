@@ -21,7 +21,6 @@ export interface Stage {
 /** The drivers' own recording, once they have one. */
 interface People { capture?(): unknown; replay?: { a: unknown; b: unknown; t: number } | null }
 
-type Spoken = GameEvents['voice'] & { vehicle?: Vehicle };
 /** Events that make a sight or a sound. */
 const CUES: (keyof GameEvents)[] = ['itemThrown', 'itemHitVehicle', 'itemHitWorld', 'itemBroke', 'vehicleHit', 'vehicleCrashed', 'glassCracked', 'glassBroke',
   'lampBroke', 'wheelDetached', 'engineDied', 'partDetached', 'fireStarted', 'airbagFired', 'voice', 'driverReacted'];
@@ -139,7 +138,7 @@ export class Tape {
   say(e: GameEvents['voice']): void { this.host.stage.audio.emit('voice', e); }
   /** The speaking voice of a car's driver, if they made a sound. */
   pitchOf(v: Vehicle): number | undefined {
-    for (const c of this.cues) if (c.kind === 'voice' && (c.data as Spoken).vehicle === v) return (c.data as Spoken).pitch;
+    for (const c of this.cues) if (c.kind === 'voice' && (c.data as GameEvents['voice']).vehicle === v) return (c.data as GameEvents['voice']).pitch;
     return undefined;
   }
 
