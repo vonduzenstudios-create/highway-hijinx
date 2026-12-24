@@ -2,6 +2,7 @@ import { Group, InstancedMesh, Mesh, Quaternion, Raycaster, Vector3, type Object
 import type { GameContext } from '../core/context';
 import type { Crowd } from '../drivers/people/crowd';
 import { BRIDGE } from '../world/road';
+import type { Act } from './acts';
 import { ambush, Bust, BUST, CHARGE, CHUCKLE, FARTS } from './bust';
 import { Cop } from './cop';
 import type { Figure } from './figure';
@@ -27,7 +28,7 @@ interface Ground { trunks?: Trunk[]; group: Object3D }
  * The end of a round: he dabs and laughs, skips off along the bridge, turns cartwheels through the grass and
  * either vanishes among the trees or meets a policeman.
  */
-export class Getaway {
+export class Getaway implements Act {
   /** Things drawn only here. */
   readonly group = new Group();
   busted = false;

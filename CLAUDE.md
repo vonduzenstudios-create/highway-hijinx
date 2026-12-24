@@ -105,7 +105,9 @@ Work is split across parallel threads. Stay in your folders. If you need a chang
 - `scripts/people` builds the assets; read its README first.
 
 ## How a round works
-- `RoundRules` counts throws (5) and crashes and decides when the pile-up has settled. Then `RoundSystem` moves through `play`, `aftermath` and `getaway`, and announces each with the `roundPhase` event.
+- `RoundRules` counts throws (5) and crashes and decides when the pile-up has settled. Then `RoundSystem` moves through `play`, `aftermath`, `getaway`, `drive` and `arrest`, and announces each with the `roundPhase` event.
+- Everything after the replay is an `Act` (`acts.ts`): it moves people and the camera, and says when it is `told` and `done`. `round.drive` is the act in which the player drives. It starts from a `Handover`: a clean car on the hard shoulder with our man in it. While there is none, the round ends with the getaway.
+- `vehicle.pilot` says who writes a car's `controls`: 'traffic' is its own `DriverBrain`, for the others it keeps its hands off. `traffic.deliver()` puts a car where a scene needs one, `drivers.oust()` takes the driver out of it, `sit()` (`seat.ts`) puts our man at the wheel.
 - In the last two it sets `player.enabled = false` and owns the camera. `player.armed` is false once the throws are used up.
 - A round ends in `Game.reset()`: every car and item is removed, traffic is refilled and `DamageSystem.clear()` and `Effects.clear()` run. Anything new that lingers on the road must be cleared there too.
 - `aftermath` is an instant replay. While playing, `Tape` copies every car and item each frame (`Vehicle.snapshot()`, `Item.snapshot()`) and notes every sight and sound event. During the replay the simulation stands still: the tape puts old copies back into the same objects, the usual renderers draw them, and the events go again to `Effects` and `GameAudio` only. At the end the exact present is put back, so nobody else needs to know it happened.

@@ -26,6 +26,8 @@ export interface VehicleSpec {
   /** Where the driver's hips are (driver sits on the left, +x). */
   seat: [number, number, number];
   colors: number[];
+  /** Dressed up as something special: same body and structure as the model `id`, with its own fittings and paint scheme. */
+  look?: 'police';
 }
 
 const paint = [0xf2f2ef, 0x0c0d10, 0x8d9196, 0x4a4e54, 0x9c1218, 0x14315c, 0xc9ccd0, 0x1e3a2c, 0x5b1a1f, 0x6f6655];
@@ -56,3 +58,9 @@ export const SPECS: VehicleSpec[] = [
     power: 2.1, stiffness: 1.2, share: 1, seat: [0.45, 0.85, 0.95], colors: [0xf4f4f2, 0xf4f4f2, 0xd9dadb, 0x23364f],
   },
 ];
+
+/** The sedan in black and white, with a bigger engine, a light bar and a push bumper (`policeCar.ts`). Never part of normal traffic. */
+export const POLICE: VehicleSpec = { ...SPECS[0], look: 'police', power: 5.4, share: 0, colors: [0x08090b] };
+
+/** Tells apart cars that share a model but not their looks. */
+export const lookOf = (s: VehicleSpec): string => s.look ?? s.id;
