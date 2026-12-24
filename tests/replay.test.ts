@@ -25,13 +25,13 @@ function round() {
   const heard: { kind: string; t: number }[] = [], stage = { effects: new EventBus(), audio: new EventBus() };
   stage.audio.on('itemHitVehicle', () => heard.push({ kind: 'hit', t: ctx.time }));
   const fleet = { add: (v: Vehicle) => { v.slot = 1; }, remove: (v: Vehicle) => { v.slot = -1; } };
-  const tape = new Tape({ fleet, items: {}, drivers: {}, stage } as never), witness = new Witness();
+  const tape = new Tape({ fleet, items: {}, drivers: {}, wreckage: {}, stage } as never), witness = new Witness();
   tape.listen(ctx.events); witness.listen(ctx.events, () => ctx.time);
   const run = (sec: number) => {
     for (const end = ctx.time + sec; ctx.time < end; ctx.time += 16 * H) {
       drivers.preStep(ctx, 16 * H); traffic.preStep(ctx, 16 * H);
       ctx.physics.step(16);
-      traffic.postStep(ctx, 16 * H); damage.postStep(ctx);
+      traffic.postStep(ctx, 16 * H); damage.postStep(ctx, 16 * H);
       for (const i of ctx.items) { i.sync(); i.age += 16 * H; if (i.age > 0.6) i.airborne = false; }
       tape.record(ctx);
     }
@@ -46,7 +46,7 @@ function round() {
   run(4);
   return { ctx, run, tape, witness, car: v, item: i, heard };
 }
-const state = (ctx: GameContext) => ctx.vehicles.map((v) => [...v.matrix.elements, ...v.body.x, v.speed, v.damage, v.dents.length, v.brokenGlass]);
+const state = (ctx: GameContext) => ctx.vehicles.map((v) => [...v.matrix.elements, ...v.body.x, v.speed, v.damage, v.dents.length, v.brokenGlass, v.fire, v.soot, v.parts.map((p) => [p.state, p.angle, p.buckle, p.rate])]);
 
 describe('the instant replay', () => {
   it('shows what happened, then hands back a world that carries on as if nothing had', () => {

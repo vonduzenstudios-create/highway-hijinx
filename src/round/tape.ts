@@ -7,7 +7,7 @@ import type { Shard } from '../throwing/items';
 import type { Vehicle, VehicleFrame } from '../vehicles/vehicle';
 
 /** Everything that has to be put back to draw one moment again. */
-interface Moment { t: number; cars: Map<Vehicle, VehicleFrame>; items: Map<Item, ItemFrame>; people: unknown }
+interface Moment { t: number; cars: Map<Vehicle, VehicleFrame>; items: Map<Item, ItemFrame>; people: unknown; wreckage: unknown }
 /** Something that was heard or seen to happen. */
 type Cue = { t: number; kind: keyof GameEvents; data: GameEvents[keyof GameEvents] } | { t: number; kind: 'shard'; data: Shard };
 
@@ -16,14 +16,18 @@ export interface Stage {
   fleet: Pick<FleetRenderer, 'add' | 'remove'>;
   items: { onShard?: (s: Shard) => void };
   drivers: object;
+  /** Torn-off panels, fires and the like: whatever lies about that is neither a car nor an item. */
+  wreckage: object;
   stage: { effects: EventBus; audio: EventBus };
 }
+/** What the wreckage may offer to be part of the replay. `k` is the way from `a` to `b`. */
+interface Wreckage { snapshot?(ctx: GameContext): unknown; restore?(ctx: GameContext, a: unknown, b: unknown, k: number): void }
 /** The drivers' own recording, once they have one. */
 interface People { capture?(): unknown; replay?: { a: unknown; b: unknown; t: number } | null }
 
 /** Events that make a sight or a sound. */
 const CUES: (keyof GameEvents)[] = ['itemThrown', 'itemHitVehicle', 'itemHitWorld', 'itemBroke', 'vehicleHit', 'vehicleCrashed', 'glassCracked', 'glassBroke',
-  'lampBroke', 'wheelDetached', 'engineDied', 'partDetached', 'fireStarted', 'airbagFired', 'voice', 'driverReacted'];
+  'lampBroke', 'wheelDetached', 'engineDied', 'partLoosened', 'partDetached', 'fireStarted', 'airbagFired', 'voice', 'driverReacted'];
 /** Seconds of play kept, and the shortest time between two moments. */
 const KEEP = 32, GAP = 1 / 65;
 
@@ -78,7 +82,7 @@ export class Tape {
   private capture(ctx: GameContext, last?: Moment, exact = false): Moment {
     return {
       t: ctx.time, cars: new Map(ctx.vehicles.map((v) => [v, v.snapshot(last?.cars.get(v), exact)])), items: new Map(ctx.items.map((i) => [i, i.snapshot()])),
-      people: (this.host.drivers as People).capture?.(),
+      people: (this.host.drivers as People).capture?.(), wreckage: (this.host.wreckage as Wreckage).snapshot?.(ctx),
     };
   }
 
@@ -131,6 +135,7 @@ export class Tape {
     for (const it of ctx.items) if (!a.items.has(it)) ctx.scene.remove(it.object);
     ctx.items.length = 0;
     for (const [it, f] of a.items) { if (!it.object.parent) ctx.scene.add(it.object); it.restore(f, b.items.get(it) ?? f, b.items.has(it) ? k : 0); ctx.items.push(it); }
+    if (a.wreckage !== undefined) (this.host.wreckage as Wreckage).restore?.(ctx, a.wreckage, b.wreckage, k);
     if (a.people !== undefined) (this.host.drivers as People).replay = { a: a.people, b: b.people ?? a.people, t: k };
   }
 

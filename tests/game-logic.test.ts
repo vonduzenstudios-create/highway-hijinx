@@ -24,7 +24,7 @@ function rig(cars: Vehicle[], items: Item[] = [], seed = 1) {
       for (const c of cars) c.preStep(16 * H);
       ctx.physics.step(16);
       for (const c of cars) c.postStep(16 * H);
-      damage.postStep(ctx);
+      damage.postStep(ctx, 16 * H);
       for (const i of items) i.sync();
       ctx.time += 16 * H;
     }

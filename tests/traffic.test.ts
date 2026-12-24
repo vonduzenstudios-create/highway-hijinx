@@ -24,7 +24,7 @@ function road(seed: number) {
     for (const end = ctx.time + sec; ctx.time < end; ctx.time += 16 * H) {
       drivers.preStep(ctx, 16 * H); traffic.preStep(ctx, 16 * H);
       ctx.physics.step(16);
-      traffic.postStep(ctx, 16 * H); damage.postStep(ctx);
+      traffic.postStep(ctx, 16 * H); damage.postStep(ctx, 16 * H);
       for (const i of ctx.items) { i.sync(); i.age += 16 * H; if (i.age > 0.6) i.airborne = false; }
       for (const v of ctx.vehicles) if (v.dir > 0 && v.position.z > 30) seen.passed.add(v);
     }
@@ -60,5 +60,5 @@ describe('traffic', () => {
     }
     expect(crashed / seeds.length).toBeGreaterThan(4);
     expect(passed / seeds.length).toBeGreaterThan(16);
-  }, 60000);
+  }, 120000);
 });

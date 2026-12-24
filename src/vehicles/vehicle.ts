@@ -2,6 +2,8 @@ import { Color, Matrix4, Vector3 } from 'three';
 import type { SoftBody } from '../physics/softbody';
 import { H } from '../physics/world';
 import { buildVehicleBody, latticeFor, nodeIndex, NX, type Lattice } from './lattice';
+import { makeParts, type Part } from './parts';
+import { deform } from './bend';
 import type { VehicleSpec } from './spec';
 
 /** What a driver can do. The driver module writes this; the vehicle reads it. */
@@ -11,6 +13,8 @@ export interface VehicleControls {
   /** Road-wheel angle in radians, positive turns left */ steer: number;
   hazards: boolean;
   horn: boolean;
+  /** Driver's door: 0 shut, 1 wide open. Does nothing while the door is jammed. */
+  door: number;
 }
 
 export interface Wheel {
@@ -40,7 +44,10 @@ export type GlassPane = keyof typeof Glass;
 
 export interface Dent { x: number; y: number; z: number; radius: number; depth: number; dx: number; dy: number; dz: number }
 
+export interface Splat { x: number; y: number; z: number; radius: number; color: number; wet: number }
+
 export const MAX_DENTS = 12;
+export const MAX_SPLATS = 6;
 /** Matrix, velocity, acceleration, speed and pedals, then six numbers a wheel. */
 const FRAME = 26 + 4 * 6;
 /** A car's looks at one moment. */
@@ -50,6 +57,9 @@ export interface VehicleFrame {
   nodes: Float32Array | Float64Array | null;
   dents: Dent[]; depth: number;
   cracked: number; broken: number; lamps: number; damage: number; flags: number; off: boolean[];
+  splats: Splat[]; hit: Vector3; hole: number; fire: number; soot: number; door: number;
+  /** Panels in the order of PARTS, or null while every one sits where it belongs. */
+  parts: { state: Part['state']; angle: number; buckle: number; pivot: Vector3; axis: Vector3 }[] | null;
 }
 const SAG = 0.075, DAMPER = 4200, GRIP = 0.95, SLIDE_GRIP = 0.72, GRAVITY = 9.81;
 
@@ -61,7 +71,7 @@ export class Vehicle {
   /** Row in the shared node texture. */
   slot = -1;
 
-  readonly controls: VehicleControls = { throttle: 0, brake: 0, steer: 0, hazards: false, horn: false };
+  readonly controls: VehicleControls = { throttle: 0, brake: 0, steer: 0, hazards: false, horn: false, door: 0 };
   readonly wheels: Wheel[];
 
   /** Pose of the undamaged frame, refreshed every step in every mode. */
@@ -84,6 +94,24 @@ export class Vehicle {
   /** Bits: 1 front left, 2 front right, 4 rear left, 8 rear right. */
   brokenLamps = 0;
   dents: Dent[] = [];
+  /** Where the windscreen was struck (rest frame) and the size of the hole, metres. */
+  readonly glassHit = new Vector3();
+  glassHole = 0;
+  /** Paint, juice or flour on the body: rest-frame metres, hex colour, wet 1 .. dry 0. At most MAX_SPLATS. */
+  splats: Splat[] = [];
+  /** Doors, lids, bumpers and so on, in the order of PARTS. */
+  readonly parts: Part[];
+  /** Seconds until a holed radiator stops the engine. Infinity while it is whole. */
+  leak = Infinity;
+  /** Size of the engine fire, 0..1. */
+  fire = 0;
+  /** 0 clean .. 1 burnt out. */
+  soot = 0;
+  /** Road film, 0..1. Looks only. */
+  dirt = 0;
+  plate = 0;
+  /** The driver's door cannot be opened from inside. */
+  doorJammed = false;
   /** Lane bookkeeping, owned by traffic. */
   lane = 0;
   dir: 1 | -1 = 1;
@@ -107,6 +135,7 @@ export class Vehicle {
     this.body = buildVehicleBody(spec, this);
     this.body.applyForces = (h) => this.softForces(h);
     this.color = new Color(color);
+    this.parts = makeParts(spec);
     const track = spec.width / 2 - 0.13;
     const rest = this.lattice.rest;
     this.yLow = rest[1];
@@ -160,6 +189,9 @@ export class Vehicle {
     return out.set(x * e[0] + y * e[1] + z * e[2], x * e[4] + y * e[5] + z * e[6], x * e[8] + y * e[9] + z * e[10]);
   }
 
+  /** World position of a point of the undamaged car after the body has bent. */
+  deform(x: number, y: number, z: number, out = new Vector3()): Vector3 { return deform(this, x, y, z, out); }
+
   addDent(d: Dent): void {
     // A second blow in the same place deepens the dent; it does not stack another one on top.
     for (const o of this.dents) {
@@ -195,6 +227,9 @@ export class Vehicle {
       dents: before && before.dents.length === this.dents.length && before.depth === depth ? before.dents : this.dents.map((d) => ({ ...d })), depth,
       cracked: this.crackedGlass, broken: this.brokenGlass, lamps: this.brokenLamps, damage: this.damage,
       flags: +this.crashed | (+this.engineAlive << 1) | (+c.hazards << 2) | (+c.horn << 3), off: this.wheels.map((w) => !w.attached),
+      splats: this.splats.map((q) => ({ ...q })), hit: this.glassHit.clone(), hole: this.glassHole, fire: this.fire, soot: this.soot, door: c.door,
+      parts: !exact && this.parts.every((p) => p.state === 'fixed' && !p.angle && !p.buckle) ? null
+        : this.parts.map((p) => ({ state: p.state, angle: p.angle, buckle: p.buckle, pivot: p.pivot.clone(), axis: p.axis.clone() })),
     };
   }
 
@@ -213,6 +248,14 @@ export class Vehicle {
     this.dents = near.dents; this.damage = near.damage;
     this.crackedGlass = near.cracked; this.brokenGlass = near.broken; this.brokenLamps = near.lamps;
     this.crashed = !!(near.flags & 1); this.engineAlive = !!(near.flags & 2); c.hazards = !!(near.flags & 4); c.horn = !!(near.flags & 8);
+    this.splats = near.splats; this.glassHit.copy(near.hit); this.glassHole = near.hole; c.door = near.door;
+    this.fire = a.fire + (b.fire - a.fire) * k; this.soot = a.soot + (b.soot - a.soot) * k;
+    this.parts.forEach((p, i) => {
+      const q = near.parts?.[i], u = a.parts?.[i], w = b.parts?.[i];
+      p.state = q?.state ?? 'fixed'; p.angle = q?.angle ?? 0; p.buckle = q?.buckle ?? 0;
+      if (q) { p.pivot.copy(q.pivot); p.axis.copy(q.axis); }
+      if (u && w && u.state === w.state) { p.pivot.lerpVectors(u.pivot, w.pivot, k); p.angle = u.angle + (w.angle - u.angle) * k; }
+    });
   }
   private mix = new Float64Array(FRAME);
 
@@ -243,7 +286,8 @@ export class Vehicle {
       w.spin += w.spinRate * dt;
       if (!w.attached) continue;
       this.hub(w, w.pos);
-      if (!this.driven) w.pos.y += Math.min(0.1, w.comp);
+      // Springs only droop so far once the body is lifted off the road.
+      if (!this.driven) w.pos.y += Math.max(-0.11, Math.min(0.1, w.comp));
     }
   }
 
