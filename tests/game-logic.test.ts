@@ -1,4 +1,4 @@
-import { Quaternion, Vector3 } from 'three';
+import { Euler, Quaternion, Vector3 } from 'three';
 import { describe, expect, it } from 'vitest';
 import { mulberry, type GameContext } from '../src/core/context';
 import { EventBus } from '../src/core/events';
@@ -6,10 +6,11 @@ import { DriverBrain } from '../src/drivers/brain';
 import { H, PhysicsWorld } from '../src/physics/world';
 import { CATALOG } from '../src/throwing/catalog';
 import { Item } from '../src/throwing/item';
+import { launchPoint } from '../src/throwing/player';
 import { DamageSystem } from '../src/vehicles/damage';
 import { SPECS } from '../src/vehicles/spec';
 import { Vehicle } from '../src/vehicles/vehicle';
-import { laneX } from '../src/world/road';
+import { addStatics, BRIDGE, laneX } from '../src/world/road';
 
 /** The simulation without a screen: cars, drivers, items and damage. */
 function rig(cars: Vehicle[], items: Item[] = [], seed = 1) {
@@ -123,6 +124,15 @@ describe('items', () => {
       }
       expect(top, `${id} ${k}`).toBeLessThan(1);
       expect(Math.abs(i.position.z), `${id} ${k}`).toBeLessThan(16);
+    }
+  });
+  it('clear the railing when thrown over it, however weakly', () => {
+    const eye = new Vector3(-6.4, BRIDGE.deck + 1.68, -BRIDGE.halfWidth + 0.55);
+    for (const d of CATALOG) for (const yaw of [-0.8, 0, 0.8]) for (const pitch of [-1.2, -0.5, 0.2]) {
+      const w = new PhysicsWorld(), i = new Item(d), dir = new Vector3(0, 0, -1).applyEuler(new Euler(pitch, yaw, 0, 'YXZ'));
+      addStatics(w);
+      i.launch(launchPoint(eye, dir, d), new Quaternion(), dir.multiplyScalar(1.5), new Vector3(2, 0, 0)); w.add(i.body);
+      for (let t = 0; t < 0.3; t += 16 * H) { w.step(16); expect(w.contacts.length, `${d.id} ${yaw} ${pitch}`).toBe(0); }
     }
   });
   it('fall asleep in a heap, and wake when something lands on it', () => {

@@ -167,6 +167,8 @@ export class GameAudio implements System {
     e.on('glassCracked', ({ point }) => say('glass', point, 0.35, 0.8));
     e.on('wheelDetached', ({ wheel }) => say('tin', wheel.pos, 0.7, 0.7));
     e.on('partDetached', ({ point }) => { say('tin', point, 0.7, 0.65); say('crash0', point, 0.5, 1.2); });
+    e.on('partLoosened', ({ point }) => say('tin', point, 0.5, 0.8));
+    e.on('lampBroke', ({ point }) => say('glassBreak', point, 0.5, 1.3));
     e.on('airbagFired', ({ position }) => say('pop', position, 0.9, 1.15));
     e.on('fireStarted', ({ point }) => say('softBreak', point, 1.2, 0.5));
     e.on('voice', (v) => { if (this.ac) this.voices.cry(ctx, this.ac, this.out, this.wet, v); });

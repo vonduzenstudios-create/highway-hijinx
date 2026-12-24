@@ -4,10 +4,15 @@ html, body { margin: 0; height: 100%; overflow: hidden; background: #aebfcc; col
 #dot { position: fixed; left: 50%; top: 50%; width: 5px; height: 5px; margin: -2.5px; border-radius: 50%; background: #fff; box-shadow: 0 0 2px #000; opacity: .8; pointer-events: none; }
 #bar { position: fixed; left: 50%; top: calc(50% + 26px); width: 84px; height: 3px; margin-left: -42px; pointer-events: none; }
 #charge { height: 100%; background: #fff; transform: scaleX(0); transform-origin: left; box-shadow: 0 0 3px #0008; }
-#items { position: fixed; left: 0; right: 0; bottom: 18px; display: flex; flex-wrap: wrap; justify-content: center; gap: 6px; padding: 0 12px; }
-#items button { font: inherit; color: #fff; background: #1119; border: 0; border-radius: 4px; padding: 7px 12px; cursor: pointer; }
-#items button.on { background: #fff; color: #111; }
-#items kbd { font: inherit; opacity: .6; margin-right: 7px; }
+#items { position: fixed; left: 0; right: 0; bottom: 0; padding-bottom: 14px; overflow: hidden; mask-image: linear-gradient(90deg, transparent, #000 22%, #000 78%, transparent); transition: opacity .3s; pointer-events: none; }
+#items p { margin: 0 0 2px; text-align: center; font-size: 17px; font-weight: 600; text-shadow: 0 1px 5px #000b; }
+#items .row { display: flex; width: max-content; align-items: center; height: 84px; transition: transform .22s cubic-bezier(.2, .8, .3, 1); }
+#items button { flex: none; width: 62px; height: 62px; margin: 0 2px; padding: 0; background: none; border: 0; cursor: pointer; pointer-events: auto; opacity: .72; transition: transform .18s, opacity .18s; }
+#items button.on { opacity: 1; transform: scale(1.34); margin: 0 14px; }
+#items button:focus-visible { outline: 2px solid #fff; outline-offset: -2px; }
+#items canvas { width: 100%; height: 100%; display: block; filter: drop-shadow(0 2px 3px #0009); }
+body .rd-hint { bottom: 132px; }
+@media (prefers-reduced-motion: reduce) { #items .row, #items button { transition: none; } }
 #slow { position: fixed; top: 18px; left: 0; right: 0; text-align: center; text-shadow: 0 1px 4px #000a; pointer-events: none; }
 #intro { position: fixed; left: 0; right: 0; top: 12%; text-align: center; text-shadow: 0 2px 14px #000b; pointer-events: none; transition: opacity .6s; padding: 0 16px; }
 #intro.gone { opacity: 0; }

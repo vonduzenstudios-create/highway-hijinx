@@ -11,6 +11,6 @@ npm run check    # types, tests, production build
 npm run shot     # after a build: headless pictures of set scenes, into shots/
 ```
 
-Hold the mouse button to wind up and release to throw. WASD walks, the wheel or number keys pick an item, Q is slow motion, R starts a new round. After five throws, or a good pile-up, you get an instant replay from several angles, including the driver's own, your character gloats and runs for the woods, and a new round begins. E skips ahead to the replay, Space skips the camera work.
+Hold the mouse button to wind up and release to throw. WASD walks, the wheel picks an item, the right button zooms, Q is slow motion, R starts a new round. After five throws, or a good pile-up, you get an instant replay from several angles, including the driver's own, your character gloats and runs for the woods, and a new round begins. E skips ahead to the replay, Space skips the camera work.
 
 How the code fits together is in [CLAUDE.md](CLAUDE.md).

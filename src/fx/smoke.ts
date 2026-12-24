@@ -168,6 +168,9 @@ export class Sparks {
   private p: Float32Array; private v: Float32Array; private life: Float32Array; private total: Float32Array;
   private a: InstancedBufferAttribute; private c: InstancedBufferAttribute;
   private head = 0; private live = 0;
+  /** The camera's own speed: riding along with a spark, it is a dot, not a streak. */
+  private ride = { value: new Vector3() };
+  private eye = new Vector3();
   constructor(readonly cap: number) {
     const g = new PlaneGeometry(1, 1);
     this.a = new InstancedBufferAttribute(new Float32Array(cap * 4), 4); this.c = new InstancedBufferAttribute(new Float32Array(cap * 4), 4);
@@ -175,17 +178,19 @@ export class Sparks {
     g.setAttribute('iA', this.a); g.setAttribute('iC', this.c);
     this.mesh = new InstancedMesh(g, new ShaderMaterial({
       transparent: true, depthWrite: false,
-      vertexShader: `attribute vec4 iA, iC; varying vec2 vQ; varying float vHeat;
+      uniforms: { uRide: this.ride },
+      vertexShader: `attribute vec4 iA, iC; uniform vec3 uRide; varying vec2 vQ; varying float vHeat, vNear;
         void main() { vQ = position.xy * 2.; vHeat = iC.w;
-          vec4 c = viewMatrix * vec4(iA.xyz, 1.); vec3 d = (viewMatrix * vec4(iC.xyz, 0.)).xyz;
+          vec4 c = viewMatrix * vec4(iA.xyz, 1.); vec3 d = (viewMatrix * vec4(iC.xyz - uRide, 0.)).xyz;
           float l = length(d.xy); vec2 t = l > .01 ? d.xy / l : vec2(1., 0.);
-          float w = max(iA.w, -c.z * .0011); // never thinner than a pixel or so
-          c.xy += t * position.x * (w + l * .02) + vec2(-t.y, t.x) * position.y * w;
+          float w = clamp(iA.w, -c.z * .0011, max(.0001, -c.z * .0035)); // about a pixel at least, a few at most
+          vNear = smoothstep(.2, .9, -c.z);
+          c.xy += t * position.x * (w + min(l * .02, -c.z * .16)) + vec2(-t.y, t.x) * position.y * w;
           gl_Position = projectionMatrix * c; }`,
-      fragmentShader: `varying vec2 vQ; varying float vHeat;
+      fragmentShader: `varying vec2 vQ; varying float vHeat, vNear;
         void main() { float a = max(0., 1. - dot(vQ, vQ)); a *= a;
           vec3 hot = mix(vec3(1.6, .16, .02), vec3(9., 4.6, 1.5), vHeat * vHeat) + vec3(5., 5., 4.5) * pow(vHeat, 8.);
-          gl_FragColor = vec4(hot, a * smoothstep(0., .18, vHeat));
+          gl_FragColor = vec4(hot, a * smoothstep(0., .18, vHeat) * vNear);
           #include <tonemapping_fragment>
           #include <colorspace_fragment>
         }`,
@@ -198,7 +203,9 @@ export class Sparks {
     this.p[k] = x; this.p[k + 1] = y; this.p[k + 2] = z; this.v[k] = vx; this.v[k + 1] = vy; this.v[k + 2] = vz; this.life[i] = this.total[i] = life;
   }
   clear(): void { this.life.fill(0); this.live = this.head = this.mesh.count = 0; }
-  update(dt: number): void {
+  update(dt: number, eye: Vector3): void {
+    this.ride.value.copy(eye).sub(this.eye).divideScalar(Math.max(1e-4, dt)); this.eye.copy(eye);
+    if (this.ride.value.length() > 70) this.ride.value.set(0, 0, 0); // the picture jumped
     let any = false;
     for (let i = 0; i < this.live; i++) {
       if (this.life[i] <= 0) { this.a.array[i * 4 + 3] = 0; this.c.array[i * 4 + 3] = 0; continue; }
