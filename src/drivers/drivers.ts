@@ -4,7 +4,7 @@ import type { Vehicle } from '../vehicles/vehicle';
 import { DriverBrain } from './brain';
 import { DriverFigures, type PeopleFrame } from './figures';
 import { EJECT_ODDS } from './eject';
-import { CarBlock, CAST, Person, Wall, type Scene } from './person';
+import { CarBlock, CAST, OFFICER, Person, Wall, type Scene } from './person';
 
 /** Puts a person in every car and feeds them what they can see, hear and feel. */
 export class DriverSystem implements System {
@@ -89,7 +89,7 @@ export class DriverSystem implements System {
   private meet(ctx: GameContext, v: Vehicle): void {
     if (this.brains.has(v)) return;
     const b = new DriverBrain(v, ctx);
-    this.brains.set(v, b); this.people.set(v, new Person(b, this.pick(ctx), ctx.random)); this.blocks.set(v, new CarBlock(v));
+    this.brains.set(v, b); this.people.set(v, new Person(b, v.police && (this.figures?.crowd.models.length ?? 0) > OFFICER ? OFFICER : this.pick(ctx), ctx.random)); this.blocks.set(v, new CarBlock(v));
   }
 
   /** Takes the driver out of a car that somebody else wants: pulled out over `seconds` and thrown with that speed, or already standing beside it. */

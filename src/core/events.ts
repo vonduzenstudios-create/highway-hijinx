@@ -59,6 +59,8 @@ export interface GameEvents {
    * act on it, 'hit' the moment they are struck. `source` is what they are looking at or hit by.
    */
   driverReacted: { vehicle: Vehicle; kind: 'startle' | 'brake' | 'swerve' | 'brace' | 'horn' | 'notice' | 'panic' | 'hit'; source?: Vector3 };
+  /** The police chase began or ended. 'chase' again each time another car joins; `units` is how many are after the player. */
+  pursuit: { state: 'chase' | 'escaped' | 'caught'; units: number };
   /** The round moved on: throwing, the camera's look at the damage, the character's escape, the player at the wheel, the police getting him. */
   roundPhase: { phase: 'play' | 'aftermath' | 'getaway' | 'drive' | 'arrest'; round: number };
 }
