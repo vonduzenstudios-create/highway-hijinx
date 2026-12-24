@@ -67,7 +67,8 @@ function driver(s: Strike, tape: Tape, people: Eyes): Angle {
       const v = s.car, [x, y, z] = v.spec.seat;
       if (!people.eyes?.(v, head, face)) {
         // Eyes on the thing once it is on its way, on the road until then.
-        v.toWorld(x, y + 0.73, z + 0.06, head);
+        // The head ducks with the roof when that caves in.
+        v.deform(x, y + 0.73, z + 0.06, head);
         dir.copy(v.forward).addScaledVector(v.up, -0.04);
         const f = s.item && tape.spot(s.item, t);
         if (f && t < s.t + 0.1) {
