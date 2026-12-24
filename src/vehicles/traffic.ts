@@ -15,6 +15,10 @@ export class Traffic implements System {
 
   init(ctx: GameContext): void {
     ctx.scene.add(this.fleet.group);
+    this.fill(ctx);
+  }
+
+  private fill(ctx: GameContext): void {
     for (const dir of [1, -1] as const) for (let lane = 0; lane < LANES; lane++)
       for (let z = ROAD_START + ctx.random() * 40; z < ROAD_END; z += this.gap(ctx)) this.spawn(ctx, lane, dir, z);
   }
@@ -43,9 +47,11 @@ export class Traffic implements System {
     this.fleet.remove(v);
   }
 
-  /** Takes every wreck off the road. */
-  clearWrecks(ctx: GameContext): void {
-    for (const v of [...ctx.vehicles]) if (v.crashed || v.speed < 1) this.remove(ctx, v);
+  /** Swaps everything on the road for fresh, moving traffic. */
+  restart(ctx: GameContext): void {
+    for (const v of [...ctx.vehicles]) this.remove(ctx, v);
+    this.nextGap.clear();
+    this.fill(ctx);
   }
 
   preStep(ctx: GameContext, dt: number): void {

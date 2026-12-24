@@ -1,0 +1,15 @@
+.rd-top { position: fixed; left: 20px; top: 16px; display: flex; align-items: center; gap: 12px; text-shadow: 0 1px 4px #000a; pointer-events: none; transition: opacity .4s; }
+.rd-pips { display: flex; gap: 5px; }
+.rd-pips i { width: 9px; height: 16px; border-radius: 2px; background: #fff; box-shadow: 0 0 3px #0008; transition: opacity .25s; }
+.rd-pips i.used { opacity: .28; }
+.rd-hint { position: fixed; left: 16px; right: 16px; bottom: 84px; text-align: center; font-size: 17px; text-shadow: 0 1px 6px #000c; opacity: 0; transition: opacity .4s; pointer-events: none; }
+.rd-hint.on { opacity: 1; }
+.rd-tally { position: fixed; left: clamp(20px, 5vw, 64px); bottom: clamp(24px, 7vh, 64px); display: flex; flex-direction: column; text-shadow: 0 1px 10px #000c; opacity: 0; transition: opacity .7s; pointer-events: none; font-size: 18px; }
+.rd-tally strong { font-size: clamp(32px, 5vw, 56px); line-height: 1.05; font-weight: 700; margin-bottom: 6px; }
+.rd-tally.on { opacity: 1; }
+.rd-skip { position: fixed; right: 24px; bottom: 24px; text-shadow: 0 1px 5px #000c; opacity: 0; transition: opacity .4s; pointer-events: none; }
+.rd-veil { position: fixed; inset: 0; background: #000; opacity: 0; pointer-events: none; }
+.cinematic .rd-top, .cinematic .rd-hint, .cinematic #items, .cinematic #dot, .cinematic #bar, .cinematic #slow { opacity: 0; pointer-events: none; }
+.cinematic #items button { pointer-events: none; }
+.cinematic .rd-skip { opacity: .75; }
+.cinematic #view { cursor: default; }

@@ -26,6 +26,8 @@ export interface GameEvents {
   wheelDetached: { vehicle: Vehicle; wheel: Wheel };
   engineDied: { vehicle: Vehicle };
   driverReacted: { vehicle: Vehicle; kind: 'startle' | 'brake' | 'swerve' | 'brace' | 'horn' };
+  /** The round moved on: throwing, the camera's look at the damage, the character's escape. */
+  roundPhase: { phase: 'play' | 'aftermath' | 'getaway'; round: number };
 }
 
 type Handler<T> = (e: T) => void;

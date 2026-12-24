@@ -1,0 +1,51 @@
+import './round.css';
+import { THROWS, type Tally } from './rules';
+
+const el = (cls: string) => { const d = document.createElement('div'); d.className = cls; return d; };
+const many = (n: number, one: string, more = `${one}s`) => `${n} ${n === 1 ? one : more}`;
+
+/** What the round shows on screen: throws left, a short line of help, the tally and the fade. */
+export class RoundHud {
+  private top = el('rd-top');
+  private name = el('rd-name');
+  private pips = el('rd-pips');
+  private hint = el('rd-hint');
+  private tally = el('rd-tally');
+  private skip = el('rd-skip');
+  private veil = el('rd-veil');
+
+  constructor() {
+    for (let i = 0; i < THROWS; i++) this.pips.append(document.createElement('i'));
+    this.top.append(this.name, this.pips);
+    this.pips.setAttribute('role', 'img');
+    this.skip.textContent = 'Space to skip';
+    document.body.append(this.top, this.hint, this.tally, this.skip, this.veil);
+  }
+
+  round(n: number): void { this.name.textContent = `Round ${n}`; }
+
+  throws(left: number): void {
+    [...this.pips.children].forEach((c, i) => c.classList.toggle('used', i >= left));
+    this.pips.setAttribute('aria-label', `${many(left, 'throw')} left`);
+  }
+
+  say(text: string): void {
+    if (text) this.hint.textContent = text;
+    this.hint.classList.toggle('on', !!text);
+  }
+
+  cinematic(on: boolean): void { document.body.classList.toggle('cinematic', on); }
+
+  report(t: Tally | null): void {
+    this.tally.classList.toggle('on', !!t);
+    if (!t) return;
+    const small = [t.windows && many(t.windows, 'window') + ' smashed', t.wheels && many(t.wheels, 'wheel') + ' torn off',
+      t.fastest > 3 && `Hardest hit ${Math.round(t.fastest * 3.6)} km/h`].filter(Boolean) as string[];
+    const big = document.createElement('strong');
+    big.textContent = `${many(t.wrecked, 'car')} wrecked`;
+    this.tally.replaceChildren(big, ...small.map((s) => { const p = document.createElement('span'); p.textContent = s; return p; }));
+  }
+
+  /** 0 clear, 1 black. */
+  fade(k: number): void { this.veil.style.opacity = String(k); }
+}
