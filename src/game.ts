@@ -5,6 +5,7 @@ import { DriverSystem } from './drivers/drivers';
 import { GameAudio } from './fx/audio';
 import { Effects } from './fx/effects';
 import { Graphics, type GraphicsOptions } from './graphics/graphics';
+import { Pursuit } from './police/pursuit';
 import { H, PhysicsWorld } from './physics/world';
 import { RoundSystem } from './round/round';
 import { CATALOG } from './throwing/catalog';
@@ -30,6 +31,8 @@ export class Game {
   readonly drivers = new DriverSystem();
   readonly traffic = new Traffic();
   readonly damage = new DamageSystem();
+  /** The police chase. Runs only while the driving phase steps it. */
+  readonly pursuit = new Pursuit(this.traffic, this.drivers.brains);
   readonly items = new ItemSystem();
   readonly player = new Player(this.items);
   /** Throwing out of the getaway car. Whoever drives calls enter(), view() and leave(). */

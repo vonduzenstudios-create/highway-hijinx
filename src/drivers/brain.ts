@@ -255,7 +255,7 @@ export class DriverBrain {
     this.perceivedClosing += ((seen ? v.speed - leadSpeed : 0) - this.perceivedClosing) * Math.min(1, dt / (this.traits.reaction * 0.75));
     const closing = this.perceivedClosing;
     this.wary = Math.max(0, this.wary - dt);
-    const top = Math.min(this.traits.topSpeed, this.cautiousSpeed(ctx));
+    const top = Math.min(this.traits.topSpeed, this.cautiousSpeed(ctx), this.heed(ctx));
     const wanted = (this.stuck > 3 ? 1.1 : 2.5) + Math.max(0, v.speed * (this.traits.headway + (this.unrest ? 0 : 0.25)) + (v.speed * closing) / (2 * Math.sqrt(2.2 * 3)));
     let a = 2 * (1 - Math.pow(v.speed / top, 4) - (seen ? Math.pow(wanted / Math.max(0.5, gap), 2) : 0));
     if (v.speed > top) a = Math.max(a, -2.6);
@@ -352,6 +352,26 @@ export class DriverBrain {
     }
     if (best !== this.line) this.take(best);
   }
+
+  /** A siren coming up from behind: most people slow down and move to the right, one lane at a time, if they noticed. */
+  private heed(ctx: GameContext): number {
+    const v = this.car;
+    let near = Infinity;
+    for (const o of ctx.vehicles) {
+      const behind = (v.position.z - o.position.z) * v.dir;
+      if (o.police?.siren && o.position.x * v.position.x > 0 && behind > -12 && behind < 30 + 70 * this.traits.attention) near = Math.min(near, behind);
+    }
+    if (near === Infinity) return 99;
+    if (this.mood === 'calm') this.mood = 'alert';
+    this.wary = Math.max(this.wary, 1);
+    if (this.plan === 'none' && ctx.time > this.nextHeed) {
+      this.nextHeed = ctx.time + 0.8 + 1.4 * this.traits.reaction;
+      const right = Math.floor(this.line) + 1;
+      if (right < LANES) { this.probe(ctx, lineX(right, v.dir), there); if (there.clear && there.gap > 9) this.take(right); }
+    }
+    return 21 + 6 * this.traits.nerve;
+  }
+  private nextHeed = 0;
 
   /** Slower past wrecks and debris, and slower still while staring at them from the other side. */
   private cautiousSpeed(ctx: GameContext): number {

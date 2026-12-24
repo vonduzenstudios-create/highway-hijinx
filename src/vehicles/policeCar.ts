@@ -27,7 +27,7 @@ vec3 hhLivery(vec3 p, vec3 n) {
   vec3 black = vPaint, white = vec3(.8);
   // Doors: from the front wheel to the rear one, below the windows. Roof: everything above them.
   float side = step(.45, abs(n.x)), px = max(length(fwidth(p)), .002);
-  float door = smoothstep(px, -px, abs(p.z + .22) - .905) * step(.5, abs(p.x)), roof = smoothstep(-px, px, p.y - uCab.x - .02) * step(p.z, uCab.z + .1) * smoothstep(-px, px, p.z - uCab.y + .1);
+  float door = smoothstep(px, -px, abs(p.z + .22) - .905) * step(.5, abs(p.x)), roof = smoothstep(-px, px, p.y - uCab.x - .02) * step(p.z, uCab.z - .3) * smoothstep(-px, px, p.z - uCab.y + .1);
   vec3 c = mix(black, white, max(door, roof));
   // The word reads forwards from either side.
   vec2 uv = vec2(.5 - (p.z + .22) * sign(p.x) / 1.2, (p.y - .6) / .25);
@@ -74,7 +74,7 @@ function fittings(s: VehicleSpec, shell: Builder, lod: number): void {
   }
   if (!fine) return;
   // Spotlight by the driver's mirror, and two aerials on the boot.
-  const mz = s.cowl - 0.12, mx = sh.halfAt(s.beltY + 0.12, mz) + 0.03, my = s.beltY + 0.13;
+  const mz = s.cowl - 0.42, my = s.beltY + 0.14, mx = sh.halfAt(my, mz) + 0.05;
   shell.add(solid((a, b, c) => smin(Math.max(Math.hypot(a - mx, b - my) - 0.065, Math.abs(c - mz - 0.06) - 0.05), Math.hypot(a - mx, b - my, c - mz) - 0.05, 0.03), [mx - 0.09, my - 0.09, mz - 0.07], [mx + 0.09, my + 0.09, mz + 0.13], 0.022), 0, Mat.chrome);
   for (const k of [0.32, -0.32]) { const tz = s.deck - 0.12, ty = sh.topY(tz) - 0.02; shell.add(tube([[k, ty, tz], [k, ty + 0.3, tz - 0.05], [k, ty + 0.58, tz - 0.15]], 0.005, 5), partId('trunk'), Mat.rubber); }
 }

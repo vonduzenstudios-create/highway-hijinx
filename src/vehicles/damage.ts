@@ -64,7 +64,8 @@ export class DamageSystem implements System {
         w.attached = false;
         ctx.events.emit('wheelDetached', { vehicle: v, wheel: w });
       }
-      const crush = this.engineCrush(v);
+      // A push bumper is there to take knocks.
+      const crush = this.engineCrush(v) * (v.police ? 0.5 : 1);
       if (crush > 0.1 * tough * tough && v.leak === Infinity) v.leak = 5 + ctx.random() * 15;
       v.leak -= dt;
       if (v.engineAlive && (crush > 0.3 * tough || v.leak < 0)) {

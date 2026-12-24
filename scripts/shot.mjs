@@ -35,6 +35,9 @@ const SCENES = {
   // At the wheel of the getaway car, ten seconds on, then a look back.
   drive: 'drive(); press("KeyW"); go(10)',
   'drive-back': 'drive(); press("KeyW"); go(8); press("KeyC"); go(1)',
+  // Two patrol cars behind a car that speeds away, one of them with cake on its windscreen.
+  chase: 'const q = chase(); go(3.2); const o = game.pursuit.officers[0].car; splash(o); go(0.4); follow(o, 1.4, 1.75, 6.4)',
+  officer: 'const q = chase(); go(3.4); const o = game.pursuit.officers[0].car; follow(o, 1.0, 1.45, 2.3, 0.3, 1.05, 0)',
   // A minute of throwing everything at the road: looks for blow-ups.
   soak: 'for (let i = 0; i < 60; i++) { game.player.select(i % game.catalog.length); game.player.yaw = Math.sin(i) * 0.35; game.player.pitch = -0.35 - (i % 5) * 0.08; ctx.camera.rotation.set(game.player.pitch, game.player.yaw, 0, "YXZ"); ctx.camera.updateMatrixWorld(); game.player.throw(ctx, 0.6 + (i % 4) * 0.13); go(1); }',
   wall: 'go(1); const v = pick(); go(0.2); v.place(-10, v.position.z, 0.9, 27); go(1.2); follow(v, 3.6, 2.2, 4.6)',
@@ -72,6 +75,13 @@ for (const name of want.length ? want : ['view']) {
       ctx.events.emit('itemThrown', { item }); go(t);
     };
     const patrol = () => { const o = pick(), v = new o.constructor(game.police, game.police.colors[0]); v.police = { lights: true, siren: 1 }; v.dir = 1; v.lane = 1; v.place(o.position.x - 3.7 * (o.lane === 2 ? -1 : 1), o.position.z, 0, 28); game.traffic.add(ctx, v); return v; };
+    const chase = () => {
+      go(1); const q = pick(); q.pilot = 'player'; q.place(q.position.x, -320, 0, 36); game.pursuit.start(ctx, q);
+      const step = game.traffic.preStep.bind(game.traffic);
+      game.traffic.preStep = (c, dt) => { q.controls.throttle = 0.25; q.controls.steer = 0; q.controls.brake = 0; game.pursuit.preStep(c, dt); step(c, dt); };
+      const o = game.pursuit.officers[0].car; o.place(q.position.x - 1.2, -329, 0, 38); return q;
+    };
+    const splash = (v) => { const p = v.toWorld(0.15, 1.25, 4); const i = game.items.spawn(ctx, game.loot.find((d) => d.id === 'cake'), p, ctx.camera.quaternion.clone().identity(), v.velocity.clone().add(new V(0, 0.6, -15)), new V(1, 2, 0)); ctx.events.emit('itemThrown', { item: i }); };
     const throwNear = (v) => { const item = game.items.spawn(ctx, game.catalog.find((d) => d.id === 'bowling-ball'), v.position.clone().add(new V(0, 6, 5)), ctx.camera.quaternion.clone().identity(), v.velocity.clone(), new V()); ctx.events.emit('itemThrown', { item }); };
     const hit = () => { game.round.enabled = true; go(2.5); drop('washing-machine', pick(), 0.9, 1.1, 0); go(5); game.round.aftermath(ctx); };
     const drive = (pursued = false) => { game.round.enabled = true; game.round.fate = pursued; go(2); game.round.takeWheel(ctx); };
@@ -79,6 +89,7 @@ for (const name of want.length ? want : ['view']) {
     const lift = (...codes) => { for (const code of codes) dispatchEvent(new KeyboardEvent('keyup', { code })); };
     await eval(`(async () => { ${code} })()`);
     game.effects.render(ctx, 0); cam?.(); ctx.camera.updateMatrixWorld();
+    if (cam) game.drivers.render(ctx, 0); // people out of sight of the last camera were left out
     game.gfx.draw();
     const soft = ctx.vehicles.filter((v) => !v.driven).length;
     return { url: document.getElementById('view').toDataURL('image/jpeg', 0.92), cars: ctx.vehicles.length, soft, crashed: ctx.vehicles.filter((v) => v.crashed).length, simMs: +(sim / frames).toFixed(2), calls: ctx.renderer.info.render.calls, tris: ctx.renderer.info.render.triangles, bad: ctx.vehicles.filter((v) => !Number.isFinite(v.position.x)).length };
