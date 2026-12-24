@@ -364,6 +364,30 @@ export function horn(low: number, high: number): Float32Array {
   return finish(x, 1.3, true);
 }
 
+/**
+ * A police siren through its horn loudspeaker, one whole sweep, so it loops. `sweep` is its length in
+ * seconds: 4.4 for the slow wail, 0.33 for the yelp of a car right behind you.
+ */
+export function siren(sweep: number): Float32Array {
+  const n = Math.round(sweep * RATE), x = new Float32Array(n), lo = 620, hi = 1480, f = new Float32Array(n);
+  let turns = 0;
+  for (let i = 0; i < n; i++) {
+    // Quick to climb, slow to sink.
+    const u = i / n, up = u < 0.42 ? 0.5 - 0.5 * Math.cos((Math.PI * u) / 0.42) : 0.5 + 0.5 * Math.cos((Math.PI * (u - 0.42)) / 0.58);
+    f[i] = lo * Math.pow(hi / lo, up); turns += f[i] / RATE;
+  }
+  const fit = Math.round(turns) / turns; // whole cycles, so the loop has no click
+  let p = 0;
+  for (let i = 0; i < n; i++) {
+    p += (f[i] * fit) / RATE;
+    for (let h = 1; h * f[i] < 9000; h++) {
+      const at = h * f[i];
+      x[i] += (Math.sin(TAU * p * h) / h) * (h % 2 ? 1 : 0.45) * (0.3 + 1.2 * Math.exp(-(((at - 1500) / 1100) ** 2)) + 0.35 * Math.exp(-(((at - 3300) / 700) ** 2)));
+    }
+  }
+  return finish(x, 1.5, true);
+}
+
 /** Bare metal dragged along tarmac or concrete. */
 export function scrape(b: Bank, r: Rnd): Float32Array {
   const x = secs(2.75);

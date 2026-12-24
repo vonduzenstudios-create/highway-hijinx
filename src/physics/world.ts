@@ -167,7 +167,7 @@ export class PhysicsWorld {
       for (let j = i + 1; j < bs.length && bs[j].min[2] < a.max[2]; j++) {
         const b = bs[j];
         if (a.mode === 'asleep' && b.mode === 'asleep') continue;
-        if (!PhysicsWorld.overlap(a, b)) continue;
+        if (!PhysicsWorld.overlap(a, b) || a.spares === b || b.spares === a) continue;
         this.addPair(a, b, dt);
       }
     }

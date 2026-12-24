@@ -1,9 +1,9 @@
-import { Quaternion, Vector3, type Mesh, type Object3D } from 'three';
+import { Quaternion, Vector3 } from 'three';
 import type { GameContext, System } from '../core/context';
 import { BRIDGE } from '../world/road';
 import { CATALOG, type ItemDef } from './catalog';
+import { Hand } from './hand';
 import type { ItemSystem } from './items';
-import { model } from './stock';
 
 /** Eye height over the deck. The kerb he stands on takes 0.16 of it. */
 const EYE = 2.1, FOV = 65, ZOOM = 27;
@@ -58,13 +58,9 @@ export class Player implements System {
   private vel = new Vector3();
   private keys = new Set<string>();
   private charging = false;
-  private held: Object3D | null = null;
-  private heldId = -1;
   private bob = 0;
-  private kick = 0;
+  private readonly hand = new Hand();
   private zooming = false;
-  /** 0..1 while the next thing is lifted into view. */
-  private lift = 1;
   private lean = 0;
   onSelect?: (i: number) => void;
   onSlow?: () => void;
@@ -129,7 +125,7 @@ export class Player implements System {
     const right = new Vector3(1, 0, 0).applyQuaternion(ctx.camera.quaternion);
     const spin = right.multiplyScalar(-(1.5 + 5 * power)).add(new Vector3(ctx.random() - 0.5, ctx.random() - 0.5, ctx.random() - 0.5));
     const item = this.items.spawn(ctx, def, p, new Quaternion().setFromAxisAngle(new Vector3(0, 1, 0), this.yaw), dir.multiplyScalar(throwSpeed(def.mass, power)), spin);
-    this.kick = power; this.lift = 0;
+    this.hand.threw(power);
     ctx.events.emit('itemThrown', { item });
   }
 
@@ -142,7 +138,7 @@ export class Player implements System {
 
   render(ctx: GameContext, _dt: number, dt: number): void {
     if (!this.ready) { this.charging = false; this.charge = 0; }
-    if (!this.enabled) { if (this.held) this.held.visible = false; return; }
+    if (!this.enabled) { this.hand.hide(); return; }
     const k = this.keys, f = (+k.has('KeyW') || +k.has('ArrowUp')) - (+k.has('KeyS') || +k.has('ArrowDown'));
     const s = (+k.has('KeyD') || +k.has('ArrowRight')) - (+k.has('KeyA') || +k.has('ArrowLeft'));
     const speed = k.has('ShiftLeft') ? 5 : 2.4, sy = Math.sin(this.yaw), cy = Math.cos(this.yaw), l = Math.hypot(f, s) || 1;
@@ -152,35 +148,15 @@ export class Player implements System {
     const lim = BRIDGE.halfWidth - 0.5;
     this.pos.z = Math.max(-lim, Math.min(lim, this.pos.z + this.vel.z * dt));
     this.bob += Math.hypot(this.vel.x, this.vel.z) * dt * 4.2;
-    const { size, mass } = CATALOG[this.selected];
+    const { mass } = CATALOG[this.selected];
     this.charge = this.charging ? Math.min(1, this.charge + dt / windUp(mass)) : 0;
-    this.kick *= Math.exp(-dt * 7);
     const c = ctx.camera;
     this.lean += (leanOut(this.pos, this.yaw, this.pitch) - this.lean) * Math.min(1, dt * 7);
     this.eye(c.position);
     c.position.y += Math.sin(this.bob) * 0.022;
-    c.rotation.set(this.pitch - this.kick * 0.035 + this.charge * 0.02, this.yaw, 0, 'YXZ');
+    c.rotation.set(this.pitch - this.hand.kick * 0.035 + this.charge * 0.02, this.yaw, 0, 'YXZ');
     const fov = c.fov + ((this.zooming ? ZOOM : FOV) - c.fov) * Math.min(1, dt * 11);
     if (Math.abs(fov - c.fov) > 0.01) { c.fov = fov; c.updateProjectionMatrix(); }
-    // The item in hand.
-    if (this.heldId !== this.selected) {
-      if (this.held) c.remove(this.held);
-      this.held = model(CATALOG[this.selected]);
-      this.heldId = this.selected; this.lift = Math.min(this.lift, 0.35);
-      this.held.traverse((o) => {
-        // Always in front of the railing: it is in your arms, not beyond it.
-        const m = o as Mesh; m.castShadow = false;
-        m.onBeforeRender = (r) => r.getContext().depthRange(0, 0.02); m.onAfterRender = (r) => r.getContext().depthRange(0, 1);
-      });
-      c.add(this.held);
-    }
-    const h = this.held!, near = 0.62 + size * 2.4, k0 = this.charge, strain = k0 * Math.min(1, mass / 40);
-    if (this.kick < 0.12) this.lift = Math.min(1, this.lift + dt / 0.38);
-    const up = 1 - (1 - this.lift) ** 3, t = performance.now() / 1000, sway = Math.sin(this.bob * 0.5) * 0.012, breath = Math.sin(t * 1.7) * 0.004;
-    h.visible = this.armed && this.kick < 0.12 && !(this.zooming && !this.charging);
-    // Winding up draws it back over the shoulder; heavy things tremble at the top.
-    h.position.set(0.27 + size * 0.9 + k0 * 0.05 + sway, -0.27 - size * 0.8 + k0 * (0.1 + size * 0.3) + breath - (1 - up) * (0.5 + size), -near + k0 * 0.17);
-    h.position.x += Math.sin(t * 47) * 0.004 * strain * k0; h.position.y += Math.sin(t * 39) * 0.004 * strain * k0;
-    h.rotation.set(0.25 - k0 * 0.75 + (1 - up) * 0.5, 0.5 + k0 * 0.12, 0.1 - k0 * 0.1);
+    this.hand.render(c, CATALOG[this.selected], dt, this.charge, this.armed && !(this.zooming && !this.charging), Math.sin(this.bob * 0.5) * 0.012);
   }
 }
