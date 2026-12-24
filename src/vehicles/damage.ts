@@ -2,29 +2,33 @@ import { Vector3 } from 'three';
 import type { GameContext, System } from '../core/context';
 import type { Contact } from '../physics/world';
 import { Item } from '../throwing/item';
-import { topline } from './spec';
+import { deform, paneAt } from './bend';
+import { Fires } from './fire';
+import { Panel, Panels } from './panels';
+import { partCentre, placeHinge, strain, swing, tent, type Part } from './parts';
 import { Glass, Vehicle, type GlassPane } from './vehicle';
 
 const P = new Vector3(), N = new Vector3(), L = new Vector3(), D = new Vector3();
-
-/** Which pane covers a point in the car's rest frame, if any. Mirrors hhPane in the shader. */
-export function paneAt(v: Vehicle, p: Vector3): GlassPane | null {
-  const s = v.spec;
-  if (p.y < s.beltY - 0.05) return null;
-  if (p.z < s.cowl && p.z > s.roofFront + 0.05) return 'windshield';
-  if (p.z < s.roofRear - 0.05 && p.z > s.deck) return 'rear';
-  if (p.y < topline(s, p.z) - 0.1 && p.z > s.sideGlassEnd && p.z < s.cowl) return p.x > 0 ? 'left' : 'right';
-  return null;
-}
 
 /**
  * Turns raw contacts into car damage: dents, glass, lost wheels, dead engines. Also the one
  * place that translates physics contacts into game events.
  */
 export class DamageSystem implements System {
+  readonly panels = new Panels();
+  readonly fires = new Fires();
   private glassHealth = new WeakMap<Vehicle, Record<GlassPane, number>>();
+  /** Body shape already looked at, so straight cars cost nothing. */
+  private seen = new WeakMap<Vehicle, number>();
 
-  postStep(ctx: GameContext): void {
+  init(ctx: GameContext): void { this.fires.init(ctx); }
+
+  /** Takes away the wreckage and puts out the fires, for a fresh road. */
+  clear(ctx: GameContext): void { this.panels.clear(ctx); this.fires.clear(); }
+
+  render(ctx: GameContext, dt: number): void { this.fires.render(ctx, dt); }
+
+  postStep(ctx: GameContext, dt: number): void {
     for (const c of ctx.physics.contacts) {
       const a = c.a.owner, b = c.b?.owner ?? null;
       P.set(c.x, c.y, c.z); N.set(c.nx, c.ny, c.nz);
@@ -33,22 +37,29 @@ export class DamageSystem implements System {
         if (c.speed > 2) this.itemStrike(ctx, a, b, c);
       } else if (a instanceof Vehicle) {
         const other = b instanceof Vehicle ? b : null;
-        if (b instanceof Item) continue;
+        if (b instanceof Item || b instanceof Panel) continue;
         this.crash(ctx, a, other, c);
         if (other) this.crash(ctx, other, a, c);
       } else if (a instanceof Item && !b) {
         ctx.events.emit('itemHitWorld', { item: a, surface: c.surface, point: P, normal: N, impulse: c.impulse, speed: c.speed });
       }
     }
+    for (const v of ctx.vehicles) this.holdTogether(ctx, v, dt);
+    this.panels.postStep(ctx, dt);
+    this.fires.postStep(ctx, dt);
     for (const v of ctx.vehicles) {
       if (v.driven) continue;
       for (const w of v.wheels) if (w.attached && v.wheelBend(w) > 0.24) {
         w.attached = false;
         ctx.events.emit('wheelDetached', { vehicle: v, wheel: w });
       }
-      if (v.engineAlive && this.engineCrush(v) > 0.3) {
+      const crush = this.engineCrush(v);
+      if (crush > 0.1 && v.leak === Infinity) v.leak = 5 + ctx.random() * 15;
+      v.leak -= dt;
+      if (v.engineAlive && (crush > 0.3 || v.leak < 0)) {
         v.engineAlive = false;
         ctx.events.emit('engineDied', { vehicle: v });
+        if (crush > 0.3 && ctx.random() < 0.3) this.fires.ignite(v, 1.5 + ctx.random() * 5);
       }
     }
   }
@@ -56,12 +67,17 @@ export class DamageSystem implements System {
   private itemStrike(ctx: GameContext, item: Item, v: Vehicle, c: Contact): void {
     this.markCrashed(ctx, v, c.speed, c.impulse > 60);
     v.toLocal(P, L);
+    this.shake(ctx, v, c.impulse * item.def.sharpness);
     const pane = paneAt(v, L);
-    if (pane) { this.hurtGlass(ctx, v, pane, c.impulse * item.def.sharpness); return; }
+    if (pane) {
+      if (pane === 'windshield' && c.impulse > 20) { v.glassHit.copy(L); v.glassHole = item.def.size * 0.9; } this.hurtGlass(ctx, v, pane, c.impulse * item.def.sharpness); return; }
     // Panels fold until they have eaten the energy of the blow.
     const depth = Math.min(0.42, 0.0028 * Math.sqrt(0.5 * c.impulse * c.speed) * item.def.sharpness);
     if (depth < 0.012) return;
+    // Folding the skin this far pulls the clips behind it apart, however soft the blow.
+    this.shake(ctx, v, depth * 5500);
     this.breakLamps(ctx, v, item.def.size + 0.12);
+    if (depth > 0.2 && L.z > v.spec.length / 2 - 0.5 && v.leak === Infinity) v.leak = 8 + ctx.random() * 20;
     D.copy(N).negate().transformDirection(new4(v));
     v.addDent({ x: L.x, y: L.y, z: L.z, radius: item.def.size * 0.9 + 0.16, depth, dx: D.x, dy: D.y, dz: D.z });
   }
@@ -74,6 +90,8 @@ export class DamageSystem implements System {
     this.markCrashed(ctx, v, c.speed, c.impulse > 900);
     if (c.impulse < 1500) return;
     v.toLocal(P, L);
+    // Mounts are made to shrug off a walking-pace bump.
+    this.shake(ctx, v, c.impulse * Math.max(0, Math.min(1, (c.speed - 2) / 4)));
     if (c.speed > 4) this.breakLamps(ctx, v, 0.35 + Math.min(0.5, c.impulse / 20000));
     // The shock runs through the body: panes near the hit go first.
     for (const pane of Object.keys(Glass) as GlassPane[]) {
@@ -102,12 +120,89 @@ export class DamageSystem implements System {
     }
   }
 
+  /** A blow at L reaches the locks and mounts near it. */
+  private shake(ctx: GameContext, v: Vehicle, impulse: number): void {
+    if (impulse < 150) return;
+    for (const p of v.parts) {
+      if (!p.mount || p.state !== 'fixed') continue;
+      const d = Math.min(L.distanceTo(p.mount.centre), L.distanceTo(p.mount.latch));
+      if (d > 1.1 || impulse * (1 - d / 1.1) < p.mount.shock * p.grit) continue;
+      if (p.name.startsWith('mirror')) this.tear(ctx, v, p); else this.loosen(ctx, v, p);
+    }
+  }
+
+  private loosen(ctx: GameContext, v: Vehicle, p: Part): void {
+    p.state = 'loose'; p.rate = p.name === 'hood' ? 1.5 + ctx.random() * 3 : ctx.random() * 2;
+    placeHinge(v, p);
+    ctx.events.emit('partLoosened', { vehicle: v, part: p.name, point: partCentre(v, p, new Vector3()) });
+  }
+
+  private tear(ctx: GameContext, v: Vehicle, p: Part): void {
+    const r = ctx.random, m = p.mount!;
+    placeHinge(v, p);
+    const point = partCentre(v, p, new Vector3());
+    // Sprung metal jumps away from the car.
+    const kick = new Vector3(Math.sign(m.centre.x) * (Math.abs(m.centre.x) > 0.3 ? 1.5 + r() * 2 : 0), 1 + r() * 2.5, 0).transformDirection(v.matrix).multiplyScalar(1 + r() * 2);
+    const panel = this.panels.detach(ctx, v, p, kick);
+    if (p.name.startsWith('door')) this.shatter(ctx, v, m.centre.x > 0 ? 'left' : 'right', point);
+    if (p.name === 'trunk' && v.spec.id !== 'pickup' && v.spec.id !== 'sedan') this.shatter(ctx, v, 'rear', point);
+    ctx.events.emit('partDetached', { vehicle: v, part: p.name, point, velocity: new Vector3().fromArray(panel.body.v as unknown as number[], 0) });
+  }
+
+  private shatter(ctx: GameContext, v: Vehicle, pane: GlassPane, point: Vector3): void {
+    if (v.brokenGlass & Glass[pane]) return;
+    v.brokenGlass |= Glass[pane];
+    ctx.events.emit('glassBroke', { vehicle: v, pane, point });
+  }
+
+  /** Locks, hinges and mounts: what the bent frame has done to them since last time. */
+  private holdTogether(ctx: GameContext, v: Vehicle, dt: number): void {
+    const bent = !v.driven && this.seen.get(v) !== v.body.deformVersion;
+    if (bent) {
+      if (!this.seen.has(v)) for (const p of v.parts) p.grit = 0.75 + ctx.random() * 0.55;
+      this.seen.set(v, v.body.deformVersion);
+    }
+    for (const p of v.parts) {
+      const m = p.mount;
+      if (!m || p.state === 'gone') continue;
+      if (bent) {
+        if (p.name === 'bumperF' || p.name === 'bumperR') {
+          const push = [m.a, m.b].map((q) => Math.abs(v.toLocal(deform(v, q.x, q.y, q.z, D), N).z - q.z));
+          if (Math.min(...push) > 0.2 * p.grit || Math.max(...push) > 0.5) { this.tear(ctx, v, p); continue; }
+          if (p.state === 'fixed' && Math.max(...push) > 0.16 * p.grit) this.loosen(ctx, v, p);
+        } else {
+          const e = strain(v, m), a = Math.abs(e);
+          if (p.name === 'hood') p.buckle = Math.max(p.buckle, tent(v, m, -e));
+          if (p.name === 'doorFL') v.doorJammed = p.state === 'fixed' && a > 0.045;
+          if (a > m.tearAt * p.grit) { this.tear(ctx, v, p); continue; }
+          if (p.state === 'fixed' && a > m.lockAt * p.grit) this.loosen(ctx, v, p);
+        }
+      }
+      if (p.state === 'loose') {
+        const torn = swing(v, p, dt);
+        if (p.name.startsWith('bumper') && v.speed > 2) p.drag += dt;
+        if (p.name === 'hood' && p.angle > 1.5 && v.glassHole === 0 && !(v.crackedGlass & 1)) {
+          // Thrown back over the windscreen.
+          P.copy(partCentre(v, p, D)); v.glassHit.set(0.1, (v.spec.cowlY + v.spec.height) / 2, v.spec.cowl - 0.4);
+          v.crackedGlass |= 1;
+          ctx.events.emit('glassCracked', { vehicle: v, pane: 'windshield', point: P.clone() });
+        }
+        if (torn || p.drag > 4 * p.grit) this.tear(ctx, v, p);
+      } else if (p.name === 'doorFL' && (p.angle > 0 || v.controls.door > 0)) {
+        // Opened by the driver.
+        const want = v.doorJammed ? Math.min(p.angle, 0.05) : v.controls.door * m.limit, step = 2.2 * dt;
+        p.angle += Math.max(-step, Math.min(step, want - p.angle));
+        placeHinge(v, p);
+      }
+    }
+  }
+
   /** Smashes the lamps within reach of the point in L. */
   private breakLamps(ctx: GameContext, v: Vehicle, reach: number): void {
     const s = v.spec;
     for (let i = 0; i < 4; i++) {
       if (v.brokenLamps & (1 << i)) continue;
-      const front = i < 2, x = (i % 2 ? -1 : 1) * s.width * 0.37, y = (front ? s.noseY : s.tailY) - 0.15, z = (front ? 1 : -1) * (s.length / 2 - 0.12);
+      const front = i < 2, x = (i % 2 ? -1 : 1) * s.width * 0.37, y = (front ? s.noseY - 0.12 : s.tailY - 0.12), z = (front ? 1 : -1) * (s.length / 2 - 0.12);
       if (Math.hypot(L.x - x, (L.y - y) * 0.7, L.z - z) > reach) continue;
       v.brokenLamps |= 1 << i;
       ctx.events.emit('lampBroke', { vehicle: v, front, point: v.toWorld(x, y, z) });

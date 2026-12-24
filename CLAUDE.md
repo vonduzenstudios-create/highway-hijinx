@@ -13,7 +13,7 @@ Work is split across parallel threads. Stay in your folders. If you need a chang
 | Area | Folders | Main entry points |
 |---|---|---|
 | Graphics and environment | `src/graphics`, `src/world`, `src/assets` | `Graphics`, `Post` (`post.ts`), `Environment`, `worldMaterial()` (`materials.ts`), `Woods` |
-| Vehicles, damage, crash physics | `src/physics`, `src/vehicles` | `PhysicsWorld`, `SoftBody`, `Vehicle`, `DamageSystem`, `carMaterial.ts`, `bodyMesh.ts` |
+| Vehicles, damage, crash physics | `src/physics`, `src/vehicles` | `PhysicsWorld`, `SoftBody`, `Vehicle`, `DamageSystem`, `shape.ts`, `carMaterial.ts` |
 | Drivers | `src/drivers` | `DriverBrain.think()`, `DriverFigures` |
 | Throwing, items, effects, sound, HUD | `src/throwing`, `src/fx`, `src/main.ts`, `src/style.css` | `CATALOG`, `ItemSystem`, `Player`, `Effects`, `GameAudio` |
 | Rounds, aftermath camera, getaway | `src/round` | `RoundSystem`, `rules.ts` (pacing), `shots.ts` (camera moves), `Runner`, `Figure` |
@@ -22,7 +22,7 @@ Work is split across parallel threads. Stay in your folders. If you need a chang
 ## How modules talk
 - Each part is a `System` (`src/core/context.ts`) with optional `init`, `preStep`, `postStep`, `render`. `game.ts` lists them in run order: environment, drivers, traffic, damage, items, player, round, effects, audio.
 - Modules tell each other things only through `ctx.events` (`src/core/events.ts`). Add an event there rather than reaching into another module. Event vectors are reused: clone to keep.
-- Drivers only write `vehicle.controls` (throttle, brake, steer, hazards, horn). Tyres and damage decide what the car does.
+- Drivers only write `vehicle.controls` (throttle, brake, steer, hazards, horn, door). Tyres and damage decide what the car does.
 - `DriverBrain.mood` and `gaze` are what the figure should show; `vehicle.accel` is what throws bodies around.
 - `DamageSystem` is the only reader of raw contacts. Everyone else uses `vehicleHit`, `itemHitVehicle` and so on.
 - New throwable: add one `ItemDef` to `CATALOG`. It gets a button, a held model, physics and breakage.
@@ -37,11 +37,20 @@ Work is split across parallel threads. Stay in your folders. If you need a chang
 ## How crashes work
 - Untouched cars are `driven`: a cheap tyre model moves them. First contact hands the body to the solver (`soft`), with the same tyre model, so an injured car can still brake and steer.
 - A car is a grid of about 120 heavy nodes joined by 1,000 beams (`lattice.ts`), solved 960 times a second. A beam bends for good when its force passes `yield`. Tune crash feel with the yields and the cabin factor in `lattice.ts`, not with visual tricks.
-- The GPU bends the visible body: every vertex stores its place in the grid (`aLatt`), and node positions arrive in one float texture, a row per car. Any mesh in the car frame works if it has `aLatt` from `latticeCoords()` and `aPart`.
+- The GPU bends the visible body: every vertex stores its place in the grid (`aLatt`), and node positions arrive in one float texture, a row per car. Any mesh in the car frame works if it has `aLatt` from `latticeCoords()`. On the CPU, `vehicle.deform(x, y, z)` gives the same answer.
 - Thrown objects are `rigid`: they answer contacts as a whole, all touching points solved together, so rebound equals `restitution`. Old overlap is eased out without adding speed.
 - Worked metal hardens (`HARDEN`), and the first half metre at each end is soft (`TIP`), so a narrow object bites in and a wall does not.
-- Small hits add a `Dent`, finer than the grid. Glass, seams, lights and scratches are drawn per pixel in `carMaterial.ts` from rest-pose position. `paneAt()` in `damage.ts` must match `hhPane()` there.
+- Small hits add a `Dent`, finer than the grid. Cracks, chipped paint, dirt, soot and splatter are drawn per pixel in `carMaterial.ts` from rest-pose position. `bend.ts` repeats what the vertex shader and `hhPane()` do there: change them together.
 - Game time moves in whole 1/960 s substeps, so slow motion is the same simulation, not a blend. More than 40 substeps in a frame slows the game instead of piling up.
+
+## How cars are built and come apart
+- `shape.ts` is the source for everything about a body: `DESIGNS` holds the numbers per model and `Shape` is a distance field of the outside. `lattice.ts`, `cuts.ts`, `bodyMesh.ts` and `fx/surfaces.ts` all read it, so mesh, physics and debris agree.
+- `mesher.ts` turns the field into triangles and cuts it along `cuts.ts` into real panels with gaps and folded edges. Never draw seams in the shader: they turn into blocks of black pixels at corners. Three levels of detail (`LODS`), built at start in about 4 s.
+- `aInfo` on each vertex: part number, material (`Mat`), metres to the nearest gap or glass rim, extra. The texture row of a car holds nodes, then state, dents, parts and splats; offsets are at the top of `carMaterial.ts`.
+- `parts.ts` says how each panel hangs: hinge, lock, and the strain (`lockAt`, `tearAt`) or blow (`shock`) that opens it or tears it off. Parts go `fixed`, `loose`, `gone`. A torn panel becomes a rigid `Panel` that keeps its bent shape, chips and splatter.
+- `controls.door` (0 to 1) opens the driver's door unless `vehicle.doorJammed`.
+- `Fires` burn for a minute or two and raise `vehicle.soot`. A crushed engine catches fire 3 times in 10.
+- To throw something on the paint, push to `vehicle.splats` (at most `MAX_SPLATS`, car frame).
 
 ## How the picture is made
 - The scene is drawn in high range to `Post`, which adds corner shading, glow, optional depth of field (`gfx.post.focus` in metres, `null` for off), film response and grain. Materials must not tone map themselves.
@@ -63,10 +72,10 @@ Work is split across parallel threads. Stay in your folders. If you need a chang
 ## How a round works
 - `RoundRules` counts throws (5) and crashes and decides when the pile-up has settled. Then `RoundSystem` moves through `play`, `aftermath` and `getaway`, and announces each with the `roundPhase` event.
 - In the last two it sets `player.enabled = false` and owns the camera. `player.armed` is false once the throws are used up.
-- A round ends in `Game.reset()`: every car and item is removed, traffic is refilled and `Effects.clear()` runs. Anything new that lingers on the road must be cleared there too.
+- A round ends in `Game.reset()`: every car and item is removed, traffic is refilled and `DamageSystem.clear()` and `Effects.clear()` run. Anything new that lingers on the road must be cleared there too.
 - The character is built from distance fields in `figure.ts` and posed by `Runner`, which plants each foot on the ground and solves the legs from that.
 
 ## Known gaps
-- Doors, bonnets and bumpers bend but do not come off. No fire, no airbags.
+- No airbags. Seats and dashboard do not move in a crash. Bonnets and doors that swing do not collide until they tear off.
 - Drivers are simple stand-in figures and never leave the car.
 - Trees and lamps have no collision; only the listed statics in `road.ts` do.

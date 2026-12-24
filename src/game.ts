@@ -81,6 +81,7 @@ export class Game {
   reset(): void {
     this.items.clear(this.ctx);
     this.traffic.restart(this.ctx);
+    this.damage.clear(this.ctx);
     this.effects.clear();
     this.audio.clear();
   }
