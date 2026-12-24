@@ -13,6 +13,11 @@ export const CAST = [
   ['luis', 'm', 0.3], ['marcus', 'm', 0.5], ['mei', 'f', 0.5], ['ray', 'm', 0.5], ['sofia', 'f', 0.4], ['walt', 'm', 0.85],
 ] as const;
 
+/** The policeman of the arrest (`src/round/cop`), who loads right after the drivers, at the wheel of a patrol car. */
+export const OFFICER = CAST.length;
+const UNIFORM = ['cop', 'm', 0] as const;
+const castOf = (row: number) => CAST[row] ?? UNIFORM;
+
 /** Gaits: leg lengths per second come from the motion capture, so feet do not slide. */
 export type Gait = 'stand' | 'walk' | 'limp' | 'jog' | 'run' | 'sprint';
 /** What someone on foot is busy with. */
@@ -143,11 +148,11 @@ export class Person {
   readonly glasses: number;
   readonly tint: number;
 
-  /** `cast` is a row of CAST. */
+  /** `cast` is a row of CAST, or OFFICER. */
   constructor(readonly brain: DriverBrain, readonly cast: number, random: () => number) {
-    this.quirk = random(); this.pitch = CAST[cast][1] === 'f' ? 180 + 60 * random() : 95 + 45 * random();
+    this.quirk = random(); this.pitch = castOf(cast)[1] === 'f' ? 180 + 60 * random() : 95 + 45 * random();
     // Older people more often, and people in cars with airbags, where they make the better picture.
-    const [, sex, odds] = CAST[cast], r = (this.quirk * 7919) % 1, bags = (brain.car as { airbags?: boolean }).airbags !== false, k = (this.quirk * 104729) % 1;
+    const [, sex, odds] = castOf(cast), r = (this.quirk * 7919) % 1, bags = (brain.car as { airbags?: boolean }).airbags !== false, k = (this.quirk * 104729) % 1;
     this.tint = Math.floor(this.quirk * 1e6) % 97;
     this.glasses = r > odds + (bags ? (1 - odds) * 0.2 : 0) ? 0 : odds < 0.45 && k < 0.45 ? 4 : sex === 'f' && k > 0.55 ? 3 : k * 7 % 1 < 0.6 ? 1 : 2;
   }
@@ -229,7 +234,8 @@ export class Person {
     const v = this.car, t = ctx.time;
     this.car.toWorld(v.spec.seat[0], v.spec.seat[1] + 0.7, v.spec.seat[2], this.position);
     const stuck = v.crashed ? v.speed < 0.4 : this.brain.waiting > 14 + 20 * this.quirk && this.quirk < 0.45;
-    if (!stuck || !this.conscious || this.brain.dazed(ctx)) { this.leaveAt = Infinity; return; }
+    // Officers stay in as long as the car can still chase somebody.
+    if (!stuck || (v.pilot === 'police' && v.engineAlive) || !this.conscious || this.brain.dazed(ctx)) { this.leaveAt = Infinity; return; }
     if (this.leaveAt === Infinity) { this.leaveAt = t + 0.9 + 3.2 * this.quirk + this.brain.injury * 5; return; }
     if (v.fire > 0) this.leaveAt = Math.min(this.leaveAt, t + 0.6);
     if (t < this.leaveAt) return;
