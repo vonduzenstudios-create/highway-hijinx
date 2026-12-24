@@ -255,7 +255,7 @@ export class RoundSystem implements System {
         const c = r.joints.chest.p;
         // Once he is past, drift after him, slower than he runs.
         const past = Math.max(0, r.along - spot - 1);
-        push += (Math.min(past * 0.42, 14) - push) * Math.min(1, dt * 1.6);
+        push += (Math.min(past * 0.66, 30) - push) * Math.min(1, dt * 1.6);
         const m = Math.min(r.length, spot + push), k = 1 - 0.65 * smooth(push / 9);
         r.sample(m, out.pos).addScaledVector(side, s * k).addScaledVector(Q.copy(base).sub(here).addScaledVector(side, -s), 1 - smooth(push / 5));
         for (const q of trunks) {
@@ -265,7 +265,7 @@ export class RoundSystem implements System {
         out.pos.y = floor(out.pos.x, out.pos.z) + 1.25 + 0.9 * smooth(push / 12);
         look.lerp(Q.set(c.x, c.y - 0.12, c.z), Math.min(1, dt * 9));
         out.look.copy(look);
-        out.fov = 46 - 12 * smooth((past - 3) / 26);
+        out.fov = 46 - 14 * smooth((past - 3) / 24);
       },
     };
   }
