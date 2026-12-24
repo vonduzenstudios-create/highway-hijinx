@@ -1,210 +1,177 @@
-import {
-  BoxGeometry, CanvasTexture, Color, DynamicDrawUsage, InstancedBufferAttribute, InstancedMesh, Matrix4, MeshPhysicalMaterial,
-  MeshStandardMaterial, NormalBlending, PlaneGeometry, Quaternion, ShaderMaterial, Vector3, type Material,
-} from 'three';
+import { Color, MeshPhysicalMaterial, MeshStandardMaterial, SphereGeometry, Vector3 } from 'three';
 import type { GameContext, System } from '../core/context';
-import { groundHeight } from '../world/road';
+import type { Spill } from '../throwing/catalog';
+import type { ItemSystem } from '../throwing/items';
+import type { Vehicle } from '../vehicles/vehicle';
+import { Chunks, crumb, Shards } from './debris';
+import { Marks } from './marks';
+import { Smoke, Sparks } from './smoke';
+import { Surfaces } from './surfaces';
 
-const v3 = new Vector3(), M = new Matrix4(), Q = new Quaternion(), S = new Vector3(), col = new Color();
+const v3 = new Vector3(), lo = new Vector3(), hi = new Vector3(), GREY = new Color(0xa8a298), tint = new Color();
+/** Broken stuff ground fine loses most of its colour. */
+const dustOf = (color: number) => tint.set(color).lerp(GREY, 0.72).getHex();
 
-/** Small tumbling solids: glass cubes, chips, pulp. */
-class Chunks {
-  readonly mesh: InstancedMesh;
-  private p: Float32Array; private v: Float32Array; private life: Float32Array; private size: Float32Array; private spin: Float32Array;
-  private head = 0;
-  constructor(readonly cap: number, mat: Material, private aspect: Vector3, private bounce: number) {
-    this.mesh = new InstancedMesh(new BoxGeometry(1, 1, 1), mat, cap);
-    this.mesh.instanceMatrix.setUsage(DynamicDrawUsage);
-    this.mesh.frustumCulled = false; this.mesh.castShadow = true;
-    this.p = new Float32Array(cap * 3); this.v = new Float32Array(cap * 3); this.spin = new Float32Array(cap * 2);
-    this.life = new Float32Array(cap); this.size = new Float32Array(cap);
-    M.makeScale(0, 0, 0);
-    for (let i = 0; i < cap; i++) { this.mesh.setMatrixAt(i, M); this.mesh.setColorAt(i, col.set(0xffffff)); }
-  }
-  add(x: Vector3, vx: number, vy: number, vz: number, size: number, life: number, color: number, r: () => number): void {
-    const i = this.head; this.head = (i + 1) % this.cap;
-    this.p.set([x.x, x.y, x.z], i * 3); this.v.set([vx, vy, vz], i * 3);
-    this.size[i] = size; this.life[i] = life; this.spin[i * 2] = r() * 6; this.spin[i * 2 + 1] = 5 + r() * 25;
-    this.mesh.setColorAt(i, col.set(color)); this.mesh.instanceColor!.needsUpdate = true;
-  }
-  clear(): void {
-    this.life.fill(0); M.makeScale(0, 0, 0);
-    for (let i = 0; i < this.cap; i++) this.mesh.setMatrixAt(i, M);
-    this.mesh.instanceMatrix.needsUpdate = true;
-  }
-  update(dt: number): void {
-    for (let i = 0; i < this.cap; i++) {
-      if (this.life[i] <= 0) continue;
-      const k = i * 3, p = this.p, v = this.v;
-      this.life[i] -= dt;
-      const moving = Math.abs(v[k]) + Math.abs(v[k + 1]) + Math.abs(v[k + 2]) > 0.05;
-      if (!moving && this.life[i] > 0.4) continue;
-      v[k + 1] -= 9.81 * dt;
-      for (let a = 0; a < 3; a++) p[k + a] += v[k + a] * dt;
-      const g = groundHeight(p[k], p[k + 2]) + this.size[i] * this.aspect.y * 0.5;
-      if (p[k + 1] < g) {
-        p[k + 1] = g; v[k + 1] = v[k + 1] < -0.6 ? -v[k + 1] * this.bounce : 0;
-        const f = Math.exp(-dt * 60 * 0.09); v[k] *= f; v[k + 2] *= f; this.spin[i * 2 + 1] *= 0.8;
-        if (Math.hypot(v[k], v[k + 2]) < 0.15 && v[k + 1] === 0) v.fill(0, k, k + 3);
-      }
-      this.spin[i * 2] += this.spin[i * 2 + 1] * dt;
-      const s = this.life[i] <= 0 ? 0 : this.size[i] * Math.min(1, this.life[i] * 2.5);
-      Q.setFromAxisAngle(v3.set(Math.sin(i), Math.cos(i * 2.3), Math.sin(i * 1.7)).normalize(), this.spin[i * 2]);
-      M.compose(v3.fromArray(p, k), Q, S.copy(this.aspect).multiplyScalar(s));
-      this.mesh.setMatrixAt(i, M);
-    }
-    this.mesh.instanceMatrix.needsUpdate = true;
-  }
-}
-
-/** Camera-facing soft sprites: tyre smoke, dust, sparks. */
-class Sprites {
-  readonly mesh: InstancedMesh;
-  private p: Float32Array; private v: Float32Array;
-  private a: InstancedBufferAttribute; private b: InstancedBufferAttribute; private c: InstancedBufferAttribute;
-  private life: Float32Array; private total: Float32Array; private grow: Float32Array; private rad: Float32Array; private alpha: Float32Array;
-  private head = 0;
-  constructor(readonly cap: number, private kind: 'smoke' | 'spark', map: CanvasTexture, private gravity: number, private drag: number) {
-    const g = new PlaneGeometry(1, 1);
-    this.a = new InstancedBufferAttribute(new Float32Array(cap * 4), 4); // position, size
-    this.b = new InstancedBufferAttribute(new Float32Array(cap * 4), 4); // colour, alpha
-    this.c = new InstancedBufferAttribute(new Float32Array(cap * 4), 4); // velocity, seed
-    for (const x of [this.a, this.b, this.c]) x.setUsage(DynamicDrawUsage);
-    g.setAttribute('iA', this.a); g.setAttribute('iB', this.b); g.setAttribute('iC', this.c);
-    const spark = kind === 'spark';
-    const m = new ShaderMaterial({
-      uniforms: { map: { value: map } }, transparent: true, depthWrite: false, blending: NormalBlending,
-      vertexShader: `attribute vec4 iA, iB, iC; varying vec2 vUv; varying vec4 vC;
-        void main() { vUv = uv; vC = iB;
-          vec4 c = viewMatrix * vec4(iA.xyz, 1.);
-          ${spark ? `vec3 d = (viewMatrix * vec4(iC.xyz, 0.)).xyz; float l = length(d.xy); vec2 t = l > .01 ? d.xy / l : vec2(1., 0.);
-          c.xy += t * position.x * (iA.w + l * .018) + vec2(-t.y, t.x) * position.y * iA.w;`
-          : 'float s = sin(iC.w), k = cos(iC.w); c.xy += mat2(k, s, -s, k) * position.xy * iA.w;'}
-          gl_Position = projectionMatrix * c; }`,
-      fragmentShader: `uniform sampler2D map; varying vec2 vUv; varying vec4 vC;
-        void main() { ${spark ? 'vec2 q = vUv * 2. - 1.; float a = max(0., 1. - dot(q, q)); gl_FragColor = vec4(vC.rgb * (1. + 5. * a), a * vC.a);'
-          : 'gl_FragColor = vec4(vC.rgb, texture2D(map, vUv).a * vC.a);'}
-          #include <tonemapping_fragment>
-          #include <colorspace_fragment>
-        }`,
-    });
-    this.mesh = new InstancedMesh(g, m, cap);
-    this.mesh.frustumCulled = false; this.mesh.renderOrder = spark ? 11 : 10;
-    this.p = new Float32Array(cap * 3); this.v = new Float32Array(cap * 3);
-    this.life = new Float32Array(cap); this.total = new Float32Array(cap).fill(1); this.grow = new Float32Array(cap);
-    this.rad = new Float32Array(cap); this.alpha = new Float32Array(cap);
-  }
-  add(x: Vector3, vx: number, vy: number, vz: number, size: number, grow: number, life: number, color: number, alpha: number, r: () => number): void {
-    const i = this.head; this.head = (i + 1) % this.cap;
-    this.p.set([x.x, x.y, x.z], i * 3); this.v.set([vx, vy, vz], i * 3);
-    this.life[i] = this.total[i] = life; this.grow[i] = grow; this.rad[i] = size; this.alpha[i] = alpha;
-    col.set(color); this.b.setXYZW(i, col.r, col.g, col.b, 0); this.c.setW(i, r() * 6.28);
-  }
-  clear(): void { this.life.fill(0); }
-  update(dt: number): void {
-    const f = Math.exp(-this.drag * dt);
-    for (let i = 0; i < this.cap; i++) {
-      if (this.life[i] <= 0) { this.a.array[i * 4 + 3] = 0; continue; }
-      this.life[i] -= dt;
-      const k = i * 3, p = this.p, v = this.v, u = Math.max(0, this.life[i] / this.total[i]);
-      v[k + 1] -= this.gravity * dt;
-      for (let a = 0; a < 3; a++) { v[k + a] *= f; p[k + a] += v[k + a] * dt; }
-      if (this.kind === 'spark' && p[k + 1] < 0.02) { p[k + 1] = 0.02; v[k + 1] *= -0.45; }
-      this.rad[i] += this.grow[i] * dt;
-      this.a.setXYZW(i, p[k], p[k + 1], p[k + 2], this.rad[i]);
-      this.b.setW(i, this.alpha[i] * (this.kind === 'smoke' ? Math.min(1, (1 - u) * 8) * u : Math.min(1, u * 2)));
-      this.c.array[i * 4] = v[k]; this.c.array[i * 4 + 1] = v[k + 1]; this.c.array[i * 4 + 2] = v[k + 2];
-    }
-    this.a.needsUpdate = this.b.needsUpdate = this.c.needsUpdate = true;
-  }
-}
-
-function puff(r: () => number): CanvasTexture {
-  const c = document.createElement('canvas'); c.width = c.height = 128;
-  const g = c.getContext('2d')!;
-  for (let i = 0; i < 46; i++) {
-    const a = r() * 6.28, d = r() * 34, x = 64 + Math.cos(a) * d, y = 64 + Math.sin(a) * d, s = 10 + r() * 22;
-    const f = g.createRadialGradient(x, y, 0, x, y, s);
-    f.addColorStop(0, `rgba(255,255,255,${0.1 + r() * 0.1})`); f.addColorStop(1, 'rgba(255,255,255,0)');
-    g.fillStyle = f; g.fillRect(0, 0, 128, 128);
-  }
-  return new CanvasTexture(c);
-}
-
-/** Watches events and skidding tyres and throws up smoke, sparks, glass and bits. */
+/** Watches events and sliding tyres and throws up smoke, sparks, glass, spills and marks. */
 export class Effects implements System {
-  private glass!: Chunks; private bits!: Chunks; private wet!: Chunks; private smoke!: Sprites; private sparks!: Sprites;
+  private glass!: Chunks; private bits!: Chunks; private wet!: Chunks; private shards!: Shards;
+  private smoke!: Smoke; private sparks!: Sparks; private marks!: Marks;
+  private surfaces = new Surfaces();
   private owed = 0;
+  private leaking = new Map<Vehicle, number>();
+  private jets: { item: { position: Vector3; velocity: Vector3 }; left: number; color: number }[] = [];
+
+  constructor(private items?: ItemSystem) {}
 
   init(ctx: GameContext): void {
-    const r = ctx.random, map = puff(r);
-    this.glass = new Chunks(1600, new MeshPhysicalMaterial({ color: 0xcfe6e0, roughness: 0.05, transparent: true, opacity: 0.75, clearcoat: 1 }), new Vector3(1, 0.6, 1), 0.3);
+    const r = ctx.random, on = ctx.events, rnd = (s: number) => (r() - 0.5) * 2 * s;
+    // Tempered glass breaks into dice a few millimetres across, green-white and very bright in the sun.
+    this.glass = new Chunks(5200, crumb(1, 0.85), new MeshPhysicalMaterial({ color: 0xd5ebe4, roughness: 0.04, transparent: true, opacity: 0.8, clearcoat: 1, envMapIntensity: 2.2, flatShading: true }), 0.28, 0.12);
     this.glass.mesh.castShadow = false;
-    this.bits = new Chunks(500, new MeshStandardMaterial({ roughness: 0.8, metalness: 0.1 }), new Vector3(1, 0.4, 0.7), 0.28);
-    this.wet = new Chunks(400, new MeshPhysicalMaterial({ roughness: 0.18, clearcoat: 1 }), new Vector3(1, 0.7, 0.85), 0.05);
-    this.smoke = new Sprites(700, 'smoke', map, -0.25, 1.4);
-    this.sparks = new Sprites(700, 'spark', map, 9.8, 0.6);
+    this.bits = new Chunks(1500, crumb(5, 0.55), new MeshStandardMaterial({ roughness: 0.85, metalness: 0.05, flatShading: true }), 0.25, 0.16);
+    this.wet = new Chunks(700, new SphereGeometry(0.5, 7, 5).scale(1, 1.25, 1), new MeshPhysicalMaterial({ roughness: 0.12, clearcoat: 1 }), 0, 1, true);
+    this.shards = new Shards(ctx.scene); this.smoke = new Smoke(900, r); this.sparks = new Sparks(1400); this.marks = new Marks(ctx.scene, r);
     ctx.scene.add(this.glass.mesh, this.bits.mesh, this.wet.mesh, this.smoke.mesh, this.sparks.mesh);
-    const rnd = (s: number) => (r() - 0.5) * 2 * s;
+    this.wet.onLand = (x, _y, z, size, color, car) => { if (!car && r() < 0.75) this.marks.wet.add(x, z, size * (5 + r() * 9), color); };
+    if (this.items) this.items.onShard = (s) => this.shards.add(s, r);
 
-    ctx.events.on('glassBroke', ({ vehicle: v, pane, point }) => {
-      const s = v.spec, w = s.width * 0.4, side = pane === 'left' ? 1 : pane === 'right' ? -1 : 0;
-      const [z0, z1] = pane === 'windshield' ? [s.roofFront, s.cowl] : pane === 'rear' ? [s.deck, s.roofRear] : [s.sideGlassEnd, s.cowl - 0.3];
-      for (let i = 0; i < 130; i++) {
-        const u = r(), x = side ? side * w : rnd(w * 0.85), z = z0 + (z1 - z0) * u;
-        const y = side ? s.beltY + r() * (s.height - s.beltY - 0.1) : s.beltY + (s.height - s.beltY) * (pane === 'windshield' ? 1 - u : u);
-        const p = v.toWorld(x, y, z);
-        const push = 1.5 / (0.3 + p.distanceTo(point));
-        this.glass.add(p, v.velocity.x + rnd(1.6) + side * v.matrix.elements[0] * 2 + (p.x - point.x) * push, v.velocity.y + 0.6 + r() * 2.2,
-          v.velocity.z + rnd(1.6) + (p.z - point.z) * push, 0.012 + r() * 0.02, 14 + r() * 12, 0xffffff, r);
-      }
+    on.on('glassBroke', ({ vehicle: v, pane, point }) => this.shatter(ctx, v, pane, point));
+    on.on('glassCracked', ({ vehicle: v, point }) => {
+      for (let i = 0; i < 40; i++) this.glass.add(point.x + rnd(0.1), point.y + 0.03, point.z + rnd(0.1), v.velocity.x + rnd(2), v.velocity.y + 1 + r() * 2.5, v.velocity.z + rnd(2), 0.003 + r() * 0.004, 20, 0xffffff, r);
     });
-    ctx.events.on('itemBroke', ({ item, velocity, point }) => {
-      const c = item.def.pieces;
-      if (!c) return;
-      const pool = c.wet ? this.wet : this.bits;
-      for (let i = 0; i < c.count; i++) pool.add(point, velocity.x * 0.35 + rnd(3), Math.abs(velocity.y) * 0.2 + r() * 3.2, velocity.z * 0.35 + rnd(3), c.size * (0.4 + r()), 25, c.color, r);
-      for (let i = 0; i < 7; i++) this.smoke.add(point, rnd(1.4), 0.6 + r(), rnd(1.4), 0.2, 1.3, 0.7 + r() * 0.5, c.color, c.wet ? 0.35 : 0.5, r);
-    });
-    ctx.events.on('vehicleHit', ({ vehicle: v, other, surface, impulse, speed, slide, point }) => {
-      const metal = !!other || surface === 'steel' || surface === 'concrete' || surface === 'asphalt';
-      const n = metal ? Math.min(14, slide > 3 ? 1 + impulse / 900 : 0) : 0;
-      for (let i = 0; i < n; i++) this.sparks.add(point, v.velocity.x * 0.7 + rnd(3), 0.8 + r() * 3, v.velocity.z * 0.7 + rnd(3), 0.012 + r() * 0.012, 0, 0.3 + r() * 0.6, 0xffa040, 1, r);
-      if (speed > 4 && impulse > 1500) {
-        const k = Math.min(10, impulse / 1800);
-        for (let i = 0; i < k; i++) {
-          this.bits.add(point, v.velocity.x * 0.8 + rnd(4), 1 + r() * 4, v.velocity.z * 0.8 + rnd(4), 0.03 + r() * 0.1, 40, r() < 0.5 ? 0x111112 : v.color.getHex(), r);
-          this.smoke.add(point, v.velocity.x * 0.4 + rnd(2), 0.5 + r(), v.velocity.z * 0.4 + rnd(2), 0.4, 1.6, 0.9 + r() * 0.8, 0x9a948b, 0.3, r);
+    on.on('itemBroke', ({ item, velocity, point }) => {
+      const { pieces: c, spill, bursts, size } = item.def, p = item.position;
+      if (c) {
+        const pool = c.wet ? this.wet : this.bits;
+        for (let i = 0; i < c.count; i++) {
+          const k = c.size * (0.25 + 1.1 * r() * r());
+          pool.add(p.x + rnd(size * 0.7), Math.max(0.03, p.y + rnd(size * 0.5)), p.z + rnd(size * 0.7), velocity.x * 0.5 + rnd(3.2), Math.abs(velocity.y) * 0.15 + r() * 3.4, velocity.z * 0.5 + rnd(3.2), k, 60, c.color, r);
         }
+        if (!c.wet) for (let i = 0; i < 9; i++) this.smoke.add({ x: point.x + rnd(0.15), y: point.y + 0.1, z: point.z + rnd(0.15), vx: velocity.x * 0.2 + rnd(1.5), vy: 0.3 + r(), vz: velocity.z * 0.2 + rnd(1.5), size: 0.12 + size * 0.5, grow: 1.1, life: 0.8 + r() * 1.2, color: dustOf(c.color), alpha: 0.18, rise: -0.1, drag: 2.4 }, r);
       }
-      if (surface === 'grass' && slide > 2) this.smoke.add(point, v.velocity.x * 0.3, 1 + r(), v.velocity.z * 0.3, 0.5, 1.8, 1.4, 0x6d5a40, 0.45, r);
+      if (spill) this.burst(spill, p, velocity, r);
+      if (spill?.kind === 'foam') this.jets.push({ item, left: 4.5, color: spill.color });
+      if (bursts) for (let i = 0; i < 30; i++) this.sparks.add(p.x, p.y, p.z, rnd(6), r() * 6, rnd(6), 0.15 + r() * 0.3);
     });
-    ctx.events.on('itemHitVehicle', ({ impulse, speed, point, vehicle: v }) => {
-      if (speed < 6 || impulse < 60) return;
-      for (let i = 0; i < 9; i++) this.sparks.add(point, v.velocity.x * 0.6 + rnd(4), 1 + r() * 3, v.velocity.z * 0.6 + rnd(4), 0.012, 0, 0.25 + r() * 0.3, 0xffb060, 1, r);
+    on.on('vehicleHit', ({ vehicle: v, other, surface, impulse, speed, slide, point }) => {
+      const hard = !!other || surface !== 'grass', vx = v.velocity.x, vz = v.velocity.z;
+      const n = hard && slide > 3 ? Math.min(26, 1.5 + impulse / 450) : 0;
+      for (let i = 0; i < n; i++) this.sparks.add(point.x + rnd(0.1), Math.max(0.03, point.y), point.z + rnd(0.1), vx * (0.4 + r() * 0.6) + rnd(2.6), 0.4 + r() * r() * 6, vz * (0.4 + r() * 0.6) + rnd(2.6), 0.25 + r() * 0.9);
+      if (speed > 4 && impulse > 1500) {
+        const k = Math.min(14, impulse / 1500);
+        for (let i = 0; i < k * 2; i++) this.bits.add(point.x + rnd(0.2), point.y + rnd(0.15) + 0.05, point.z + rnd(0.2), vx * 0.8 + rnd(4.5), 0.6 + r() * 4, vz * 0.8 + rnd(4.5), 0.012 + r() * r() * 0.085, 70, [0x0d0d0e, 0x0d0d0e, 0x3b3d40, v.color.getHex()][Math.floor(r() * 4)], r);
+        // Dirt shaken loose, then a haze that hangs.
+        for (let i = 0; i < k; i++) this.smoke.add({ x: point.x + rnd(0.4), y: point.y + rnd(0.2), z: point.z + rnd(0.4), vx: vx * 0.45 + rnd(2.4), vy: 0.4 + r() * 1.4, vz: vz * 0.45 + rnd(2.4), size: 0.25 + r() * 0.3, grow: 1.5, life: 1 + r() * 2, color: r() < 0.6 ? 0x8d8376 : 0x6a655e, alpha: 0.32, rise: 0.05 }, r);
+        for (let i = 0; i < k * 3; i++) this.glass.add(point.x + rnd(0.2), point.y + 0.05, point.z + rnd(0.2), vx * 0.8 + rnd(4), 0.5 + r() * 3, vz * 0.8 + rnd(4), 0.004 + r() * 0.012, 60, r() < 0.25 ? 0xff9a3a : 0xffffff, r);
+      }
+      if (surface === 'grass' && slide > 2) {
+        this.smoke.add({ x: point.x, y: point.y + 0.15, z: point.z, vx: vx * 0.35 + rnd(1), vy: 0.8 + r() * 1.4, vz: vz * 0.35 + rnd(1), size: 0.35, grow: 1.7, life: 1.2 + r(), color: 0x5d4a32, alpha: 0.5, rise: -0.3 }, r);
+        for (let i = 0; i < 4; i++) this.bits.add(point.x + rnd(0.2), point.y + 0.08, point.z + rnd(0.2), vx * 0.6 + rnd(2), 1 + r() * 4, vz * 0.6 + rnd(2), 0.015 + r() * 0.06, 60, r() < 0.4 ? 0x35491d : 0x3a2a18, r);
+      }
+    });
+    on.on('itemHitVehicle', ({ item, impulse, speed, point, vehicle: v }) => {
+      if (speed < 5 || impulse < 40) return;
+      const metal = ['steel', 'tin', 'stone'].includes(item.def.sound ?? 'stone');
+      if (metal) for (let i = 0; i < Math.min(16, impulse / 14); i++) this.sparks.add(point.x, point.y, point.z, v.velocity.x * 0.6 + rnd(4), 0.6 + r() * 3.4, v.velocity.z * 0.6 + rnd(4), 0.12 + r() * 0.35);
+      // Flakes of paint and the dust every car carries.
+      for (let i = 0; i < Math.min(14, impulse / 18); i++) this.bits.add(point.x + rnd(0.1), point.y + 0.03, point.z + rnd(0.1), v.velocity.x * 0.8 + rnd(3), 0.8 + r() * 3, v.velocity.z * 0.8 + rnd(3), 0.004 + r() * 0.012, 40, v.color.getHex(), r);
+      for (let i = 0; i < 3; i++) this.smoke.add({ x: point.x + rnd(0.2), y: point.y + 0.08, z: point.z + rnd(0.2), vx: v.velocity.x * 0.7, vy: 0.5 + r(), vz: v.velocity.z * 0.7, size: 0.2, grow: 1.2, life: 0.6 + r() * 0.5, color: 0x9c9488, alpha: 0.2 }, r);
+    });
+    on.on('itemHitWorld', ({ item, impulse, speed, point, surface }) => {
+      if (speed < 4) return;
+      const k = Math.min(1, impulse / 500), dirt = surface === 'grass';
+      if (item.def.sound === 'steel' || item.def.sound === 'tin') for (let i = 0; i < 10 * k + 2; i++) this.sparks.add(point.x, 0.03 + point.y, point.z, item.velocity.x * 0.5 + rnd(3), r() * 3, item.velocity.z * 0.5 + rnd(3), 0.1 + r() * 0.3);
+      for (let i = 0; i < 3 + 8 * k; i++) this.smoke.add({ x: point.x + rnd(0.3), y: point.y + 0.08, z: point.z + rnd(0.3), vx: rnd(2.2), vy: 0.2 + r() * 0.8, vz: rnd(2.2), size: 0.12 + 0.2 * k, grow: 0.9 + k, life: 0.7 + r() * 1.1, color: dirt ? 0x5d4a32 : 0x8a857c, alpha: 0.16 + 0.22 * k, rise: 0, drag: 3 }, r);
+      if (!dirt) for (let i = 0; i < 10 * k; i++) this.bits.add(point.x + rnd(0.2), point.y + 0.03, point.z + rnd(0.2), rnd(3), 1 + r() * 2.5, rnd(3), 0.004 + r() * 0.014, 60, 0x4a4845, r);
+    });
+    on.on('engineDied', ({ vehicle }) => this.leaking.set(vehicle, 0));
+    on.on('airbagFired', ({ vehicle: v, position: p }) => {
+      for (let i = 0; i < 6; i++) this.smoke.add({ x: p.x + rnd(0.2), y: p.y + rnd(0.15), z: p.z + rnd(0.2), vx: v.velocity.x + rnd(0.8), vy: 0.2, vz: v.velocity.z + rnd(0.8), size: 0.15, grow: 0.5, life: 1.5 + r(), color: 0xe9e7e0, alpha: 0.3 }, r);
     });
   }
 
-  /** Sweeps up everything left over from the last round. */
-  clear(): void { for (const s of [this.glass, this.bits, this.wet, this.smoke, this.sparks]) s.clear(); }
+  private shatter(ctx: GameContext, v: Vehicle, pane: 'windshield' | 'rear' | 'left' | 'right', point: Vector3): void {
+    const r = ctx.random, rnd = (s: number) => (r() - 0.5) * 2 * s, s = v.spec, w = s.width * 0.4, side = pane === 'left' ? 1 : pane === 'right' ? -1 : 0;
+    const [z0, z1] = pane === 'windshield' ? [s.roofFront, s.cowl] : pane === 'rear' ? [s.deck, s.roofRear] : [s.sideGlassEnd, s.cowl - 0.3];
+    // Windscreens are laminated: a plastic layer holds most of it, and only slivers fly.
+    const count = pane === 'windshield' ? 260 : 620, e = v.matrix.elements;
+    for (let i = 0; i < count; i++) {
+      const u = r(), x = side ? side * w : rnd(w * 0.85), z = z0 + (z1 - z0) * u;
+      const y = side ? s.beltY + r() * (s.height - s.beltY - 0.1) : s.beltY + (s.height - s.beltY) * (pane === 'windshield' ? 1 - u : u);
+      const p = v.toWorld(x, y, z, v3), push = 1.7 / (0.3 + p.distanceTo(point)), out = side * (0.6 + r() * 2.4);
+      const size = pane === 'windshield' ? 0.002 + r() * r() * 0.012 : 0.0055 + r() * 0.007;
+      this.glass.add(p.x, p.y, p.z, v.velocity.x + rnd(1.3) + e[0] * out + (p.x - point.x) * push, v.velocity.y + 0.2 + r() * 2.2, v.velocity.z + rnd(1.3) + e[2] * out + (p.z - point.z) * push, size, 70 + r() * 30, 0xffffff, r);
+    }
+    v.toWorld(side * w, (s.beltY + s.height) / 2, (z0 + z1) / 2, v3);
+    for (let i = 0; i < 5; i++) this.smoke.add({ x: v3.x + rnd(0.3), y: v3.y + rnd(0.15), z: v3.z + rnd(0.3), vx: v.velocity.x * 0.85, vy: 0.4, vz: v.velocity.z * 0.85, size: 0.22, grow: 1.1, life: 0.5 + r() * 0.4, color: 0xdfe8e6, alpha: 0.16 }, r);
+  }
+
+  /** A container gives way. */
+  private burst(s: Spill, p: Vector3, v: Vector3, r: () => number): void {
+    const rnd = (k: number) => (r() - 0.5) * 2 * k, big = Math.cbrt(s.litres);
+    if (s.kind === 'powder' || s.kind === 'foam') {
+      for (let i = 0; i < 40; i++) this.smoke.add({
+        x: p.x + rnd(0.2), y: p.y + rnd(0.15), z: p.z + rnd(0.2), vx: v.x * 0.35 + rnd(4.2), vy: r() * 3, vz: v.z * 0.35 + rnd(4.2), size: 0.16 + r() * 0.2, grow: 1.5 + r() * 0.7, life: 1.4 + r() * r() * 5.5, color: s.color, alpha: 0.46, rise: -0.12, drag: 2.6,
+      }, r);
+      if (p.y < 1) for (let i = 0; i < 5; i++) this.marks.dry.add(p.x + rnd(0.7) + v.x * 0.03, p.z + rnd(0.7) + v.z * 0.03, 0.9 + r() * 1.5, s.color);
+      return;
+    }
+    const n = Math.min(240, 45 * s.litres);
+    for (let i = 0; i < n; i++) {
+      const a = r() * 6.28, h = r() * 5.5;
+      this.wet.add(p.x, Math.max(0.06, p.y), p.z, v.x * 0.55 + Math.cos(a) * h, 0.5 + r() * 3.6, v.z * 0.55 + Math.sin(a) * h, 0.006 + r() * r() * 0.034, 6, s.color, r);
+    }
+    for (let i = 0; i < 8; i++) this.smoke.add({ x: p.x, y: p.y + 0.1, z: p.z, vx: v.x * 0.4 + rnd(2), vy: 0.5 + r(), vz: v.z * 0.4 + rnd(2), size: 0.16, grow: 1.4, life: 0.4 + r() * 0.4, color: s.kind === 'water' ? 0xe4eaee : s.color, alpha: 0.22, rise: -2 }, r);
+    if (p.y < 1.2) this.marks.wet.add(p.x + v.x * 0.02, p.z + v.z * 0.02, 0.7 * big, s.color, 1.25 * big, 0.5);
+  }
+
+  /** Clean road for a new round. */
+  clear(): void {
+    for (const s of [this.glass, this.bits, this.wet, this.shards, this.smoke, this.sparks, this.marks]) s?.clear();
+    this.leaking.clear(); this.jets.length = 0;
+  }
 
   render(ctx: GameContext, dt: number): void {
-    if (!dt) return;
-    const r = ctx.random;
-    this.owed += dt * 45;
-    if (this.owed >= 1) {
-      this.owed %= 1;
-      for (const v of ctx.vehicles) {
-        for (const w of v.wheels) if (w.attached && w.slip > 4) {
-          v3.copy(w.pos).setY(0.12);
-          this.smoke.add(v3, v.velocity.x * 0.25 + (r() - 0.5), 0.4 + r() * 0.5, v.velocity.z * 0.25 + (r() - 0.5), 0.35, 1.5, 0.9 + r() * 0.9, 0xc9c9c9, Math.min(0.34, w.slip * 0.018), r);
-        }
-        if (!v.engineAlive && r() < 0.25) {
-          v.toWorld((r() - 0.5) * 0.8, v.spec.noseY, v.spec.frontAxle, v3);
-          this.smoke.add(v3, (r() - 0.5) * 0.4, 0.9 + r() * 0.8, (r() - 0.5) * 0.4, 0.3, 0.9, 2.2 + r() * 1.6, r() < 0.5 ? 0xdadada : 0x6e6e6e, 0.3, r);
-        }
-      }
+    if (dt) {
+      const r = ctx.random, rnd = (k: number) => (r() - 0.5) * 2 * k;
+      this.owed += dt * 40;
+      if (this.owed >= 1) { this.owed %= 1; this.trail(ctx, r, rnd); }
+      // Only cars near something moving are worth testing.
+      lo.set(Infinity, Infinity, Infinity); hi.set(-Infinity, -Infinity, -Infinity);
+      for (const c of [this.glass, this.bits, this.wet]) if (c.bounds()) { lo.min(c.lo); hi.max(c.hi); }
+      this.shards.bounds(lo, hi);
+      this.surfaces.use(ctx.vehicles, lo, hi);
+      for (const c of [this.glass, this.bits, this.wet, this.shards]) c.update(dt, this.surfaces);
+      this.sparks.update(dt); this.marks.update(dt, ctx.vehicles);
     }
-    for (const s of [this.glass, this.bits, this.wet, this.smoke, this.sparks]) s.update(dt);
+    this.smoke.update(dt, ctx.time, ctx.camera, ctx.scene);
+  }
+
+  /** Steady sources, 40 times a second: tyres, radiators, leaks, extinguishers. */
+  private trail(ctx: GameContext, r: () => number, rnd: (k: number) => number): void {
+    for (const v of ctx.vehicles) {
+      const vx = v.velocity.x, vz = v.velocity.z;
+      for (const w of v.wheels) if (w.attached && w.slip > 3.5 && w.pos.y < v.spec.wheelRadius + 0.15 && r() < Math.min(1, w.slip / 14))
+        this.smoke.add({ x: w.pos.x + rnd(0.1), y: 0.14, z: w.pos.z + rnd(0.1), vx: vx * 0.3 + rnd(0.7), vy: 0.35 + r() * 0.5, vz: vz * 0.3 + rnd(0.7), size: 0.18 + r() * 0.12, grow: 1.35, life: 1.1 + r() * 2.2, color: 0xd6d7d9, alpha: Math.min(0.34, 0.05 + w.slip * 0.014), rise: 0.35 }, r);
+      if (v.speed > 4 && r() < 0.5) for (const c of [this.glass, this.bits]) c.stir(v.position.x, v.position.z, v.spec.width * 0.5, vx, vz, r);
+      if (v.engineAlive) continue;
+      const age = (this.leaking.get(v) ?? 0) + 1 / 40;
+      this.leaking.set(v, age);
+      // Coolant boils off hard at first, then dribbles away.
+      const steam = Math.exp(-age / 25);
+      if (r() < 0.55 * steam) {
+        v.toWorld(rnd(0.5), v.spec.noseY + 0.05, v.spec.frontAxle + 0.2, v3);
+        this.smoke.add({ x: v3.x, y: v3.y, z: v3.z, vx: vx * 0.6 + rnd(0.4), vy: 0.9 + r() * 1.3 * steam, vz: vz * 0.6 + rnd(0.4), size: 0.13, grow: 0.95, life: 1.6 + r() * 2.6, color: 0xeef0f2, alpha: 0.3, rise: 0.75 }, r);
+      }
+      if (age > 1 && age < 1.03 + 1 / 40 && v.speed < 6) { v.toWorld(rnd(0.3), 0, v.spec.frontAxle + 0.3, v3); this.marks.wet.add(v3.x, v3.z, 0.2, r() < 0.5 ? 0x050505 : 0x16301a, 1.3 + r() * 1.1, 26); }
+      else if (age > 1 && v.speed >= 6) this.leaking.set(v, 0.98);
+    }
+    for (const v of this.leaking.keys()) if (v.slot < 0) this.leaking.delete(v);
+    for (const j of this.jets) {
+      j.left -= 1 / 40; const p = j.item.position, a = j.left * 9;
+      for (let i = 0; i < 2; i++) this.smoke.add({ x: p.x, y: p.y, z: p.z, vx: Math.cos(a) * 7 + rnd(1), vy: 1.4 + r() * 2, vz: Math.sin(a) * 7 + rnd(1), size: 0.09, grow: 1.9, life: 1.8 + r() * 3, color: j.color, alpha: 0.5 * Math.min(1, j.left), rise: -0.1, drag: 2.2 }, r);
+      if (r() < 0.1 && p.y < 1) this.marks.dry.add(p.x + rnd(1.6), p.z + rnd(1.6), 0.8 + r(), j.color);
+    }
+    this.jets = this.jets.filter((j) => j.left > 0);
   }
 }

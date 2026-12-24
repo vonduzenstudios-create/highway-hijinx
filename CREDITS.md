@@ -1,5 +1,7 @@
 # Credits
 
+Sound recordings are listed in [src/fx/sounds/CREDITS.md](src/fx/sounds/CREDITS.md).
+
 Pictures in `src/assets` are photographs, resized and repacked by `scripts/bake-assets.py`.
 
 | File | Source | Licence |
