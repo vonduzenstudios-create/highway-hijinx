@@ -3,7 +3,7 @@ import {
   Matrix4, Mesh, MeshDepthMaterial, MeshStandardMaterial, NearestFilter, Quaternion, RGBADepthPacking, RGBAFormat, Sphere, SRGBColorSpace, Texture, Vector2, Vector3,
   type IUniform, type PerspectiveCamera, type WebGLProgramParametersWithUniforms,
 } from 'three';
-import { BONES, FACE, Motion, Skeleton, type Clip, type Pose } from './rig';
+import { bone, BONES, FACE, HEAD, Motion, Skeleton, type Clip, type Pose } from './rig';
 
 const urls = import.meta.glob('./assets/*', { query: '?url', import: 'default', eager: true }) as Record<string, string>;
 
@@ -15,7 +15,7 @@ const FACE_AT = BONES * 3, TINT_AT = FACE_AT + 3, ROW = TINT_AT + 1;
 export interface PersonModel { id: string; sex: 'male' | 'female'; age: number; skeleton: Skeleton }
 interface Batch { model: PersonModel; meshes: Mesh[]; who: InstancedBufferAttribute[] }
 /** Someone to draw this frame. */
-export interface Figure { model: number; pose: Pose; /** Where the person's frame is in the world. */ matrix: Matrix4; tint: Color; hurt: number }
+export interface Figure { model: number; pose: Pose; /** Where the person's frame is in the world. */ matrix: Matrix4; tint: Color; /** 1 under a roof, where the sky does not reflect in eyes and teeth. */ indoors: number; /** Seen from inside: leave the head out. */ headless: boolean }
 
 async function unpack(url: string): Promise<{ head: any; data: ArrayBuffer }> {
   const r = await fetch(url);
@@ -82,16 +82,19 @@ float hhRough = .85;
 if (hhStuff == 2) { if (diffuseColor.a < .45) discard; hhRough = .55; }
 else {
   if (hhStuff == 1) diffuseColor.rgb *= diffuseColor.a < .82 ? vTint.rgb : vec3(.72);
-  if (hhStuff == 0) { hhRough = .5; diffuseColor.rgb = pow(diffuseColor.rgb, vec3(1.12)) * vec3(.74, .7, .68); }
-  if (hhStuff == 3) { hhRough = .12; diffuseColor.rgb *= .55; }
+  if (hhStuff == 0) { hhRough = .5; diffuseColor.rgb = mix(vec3(dot(diffuseColor.rgb, vec3(.3, .5, .2))), diffuseColor.rgb, .94) * .86; }
+  if (hhStuff == 3) { hhRough = .16; diffuseColor.rgb *= .8; }
   if (hhStuff == 4) hhRough = .55;
-  if (hhStuff == 5) { hhRough = .3; diffuseColor.rgb *= .6; }
+  if (hhStuff == 5) { hhRough = .45; diffuseColor.rgb *= vec3(.4, .37, .32); }
 }
 diffuseColor.a = 1.;
 `;
 /** Light that has been through skin comes out red where the surface turns away from the sun. */
 const fragmentSkin = /* glsl */ `
 #include <lights_fragment_end>
+// Under a roof the sky does not mirror in eyes, and seats and dash throw light back at the driver.
+reflectedLight.indirectSpecular *= mix(1., .1, vTint.a);
+reflectedLight.indirectDiffuse *= 1. + .8 * vTint.a;
 #if NUM_DIR_LIGHTS > 0
 if (hhStuff == 0) {
   float hhNL = dot(normal, directionalLights[0].direction);
@@ -179,6 +182,12 @@ export class Crowd {
       QA.setFromRotationMatrix(f.matrix);
       let o = row * ROW * 4;
       for (let b = 0; b < BONES; b++) {
+        if (f.headless && HEAD.includes(b)) {
+          // Everything on this bone shrinks to a point inside the neck.
+          P.copy(pose.pos[bone.neck]).applyMatrix4(f.matrix);
+          d.fill(0, o, o + 12); d[o + 3] = P.x; d[o + 7] = P.y; d[o + 11] = P.z; o += 12;
+          continue;
+        }
         Q.multiplyQuaternions(QA, pose.rot[b]);
         P.copy(pose.pos[b]).applyMatrix4(f.matrix).sub(R.copy(sk.rest[b]).applyQuaternion(Q));
         const { x, y, z, w } = Q, x2 = x + x, y2 = y + y, z2 = z + z;
@@ -187,7 +196,7 @@ export class Crowd {
         d[o++] = x * z2 - w * y2; d[o++] = y * z2 + w * x2; d[o++] = 1 - x * x2 - y * y2; d[o++] = P.z;
       }
       d.set(pose.face, o); o += 12;
-      d[o] = f.tint.r; d[o + 1] = f.tint.g; d[o + 2] = f.tint.b; d[o + 3] = f.hurt;
+      d[o] = f.tint.r; d[o + 1] = f.tint.g; d[o + 2] = f.tint.b; d[o + 3] = f.indoors;
       const dist = Math.hypot(e[12] - camera.position.x, e[13] - camera.position.y, e[14] - camera.position.z) * zoom;
       const lod = dist < 11 ? 0 : dist < 34 ? 1 : 2, c = counts[f.model];
       this.batches[f.model].who[lod].array[c[lod]++] = row;

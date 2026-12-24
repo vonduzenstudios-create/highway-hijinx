@@ -1,8 +1,8 @@
-import { Vector3 } from 'three';
+import { Vector3, type Quaternion } from 'three';
 import type { GameContext, System } from '../core/context';
 import type { Vehicle } from '../vehicles/vehicle';
 import { DriverBrain } from './brain';
-import { DriverFigures } from './figures';
+import { DriverFigures, type PeopleFrame } from './figures';
 import { CarBlock, CAST, Person, type Scene } from './person';
 
 /** Puts a person in every car and feeds them what they can see, hear and feel. */
@@ -79,7 +79,23 @@ export class DriverSystem implements System {
     for (const p of this.people.values()) p.step(ctx, S, dt);
   }
 
-  render(ctx: GameContext, dt: number): void { this.figures?.update(ctx, [...this.people.values()], dt); }
+  /** Two recorded moments to show instead of the live road, and how far between them. */
+  replay: { a: PeopleFrame; b: PeopleFrame; t: number } | null = null;
+
+  render(ctx: GameContext, dt: number): void {
+    const r = this.replay;
+    if (r) this.figures?.playback(r.a, r.b, r.t, ctx.camera); else this.figures?.update(ctx, [...this.people.values()], dt);
+  }
+
+  /** What everyone looks like right now, to put in `replay` later. Call after render. */
+  capture(): PeopleFrame | null { return this.figures?.capture() ?? null; }
+
+  /** The driver's eyes in world space, camera style, live or in a replay. False if nobody is there. */
+  eyes(car: Vehicle, position: Vector3, rotation: Quaternion): boolean { return this.figures?.eyes(car, !!this.replay, position, rotation) ?? false; }
+
+  /** Hides this driver's head, for a camera that sits in it. */
+  set pointOfView(car: Vehicle | null) { if (this.figures) this.figures.pointOfView = car; }
+  get pointOfView(): Vehicle | null { return this.figures?.pointOfView ?? null; }
 
   private pick(ctx: GameContext): number {
     let c = Math.floor(ctx.random() * CAST.length);

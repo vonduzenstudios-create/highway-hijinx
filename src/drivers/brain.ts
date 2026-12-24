@@ -97,7 +97,7 @@ export class DriverBrain {
   constructor(readonly car: Vehicle, ctx: GameContext) {
     const r = ctx.random;
     this.traits = {
-      reaction: 0.45 + 1.1 * r() * r() + 0.15, headway: 0.45 + 1.5 * Math.pow(r(), 1.3), nerve: r(), attention: 0.3 + 0.7 * r(),
+      reaction: 0.45 + 1.1 * r() * r() + 0.15, headway: 0.35 + 1.0 * Math.pow(r(), 1.3), nerve: r(), attention: 0.3 + 0.7 * r(),
       impatience: r(), topSpeed: 33 - car.lane * 2.8 + (r() - 0.5) * 4,
     };
     const f = r();
@@ -182,7 +182,7 @@ export class DriverBrain {
     const off = v.position.x - landX;
     let way = Math.abs(off) > 0.35 ? Math.sign(off) : r() < 0.5 ? 1 : -1;
     if (Math.abs(v.position.x + way * 2.5) > RAIL_X - 0.8 || Math.abs(v.position.x + way * 2.5) < 1.2) way = -way;
-    const act = t + 0.16 + 0.32 * T.reaction * r() + 0.12 * r();
+    const act = t + 0.26 + 0.34 * T.reaction * r() + 0.12 * r();
     const hold = act + 0.35 + 0.45 * r();
     this.fright = {
       at, hit: t + seconds, act, acted: false, side: T.nerve < 0.22 ? 0 : way * v.dir, amount: hard * (0.05 + 0.075 * r()), hold, back: hold + 0.3 + 0.5 * r(),
@@ -227,7 +227,8 @@ export class DriverBrain {
       if (t < f.hit + 0.15) (this.gaze ??= new Vector3()).copy(f.at);
       if (t >= f.act) { this.instinct(ctx, f, dt); return; }
     }
-    if (t > this.nextLapse) {
+    // Nobody looks at their phone while right behind someone, or not for long.
+    if (t > this.nextLapse && here.gap > v.speed * 1.2 && here.speed > v.speed - 2) {
       this.lapseUntil = t + 0.7 + 2.8 * ctx.random() * (1.3 - this.traits.attention);
       this.nextLapse = this.lapseUntil + 4 + ctx.random() * 16;
     }
@@ -235,7 +236,10 @@ export class DriverBrain {
     this.eyesOff = t < this.lapseUntil;
     if (this.eyesOff && this.plan === 'none') { this.steerTo(this.targetX + this.drift(t) * 2, 1.1, dt); return; }
 
-    const { gap, speed: leadSpeed } = this.probe(ctx, this.targetX, here);
+    const path = this.probe(ctx, this.targetX, here), gap = path.gap;
+    // A stopped car looks like any other until it starts to grow. Far off, people take it for moving traffic.
+    const looms = (14 + 34 * this.traits.attention) * (this.wary > 0 ? 1.35 : 1), far = clamp((gap - looms) / 30, 0, 1);
+    const leadSpeed = path.speed + Math.max(0, v.speed * 0.8 - path.speed) * far;
     const sight = 35 + 120 * this.traits.attention, seen = gap < sight;
     // People judge closing speed late and smoothly, which is what makes pile-ups.
     this.perceivedClosing += ((seen ? v.speed - leadSpeed : 0) - this.perceivedClosing) * Math.min(1, dt / (this.traits.reaction * 0.75));
@@ -348,7 +352,7 @@ export class DriverBrain {
       if (!o.crashed) continue;
       const d = (o.position.z - pz) * v.dir, side = Math.abs(o.position.x - px);
       if (d < -4 || d > 55) continue;
-      if (o.position.x * px > 0) { if (side < 7) top = Math.min(top, 8 + 12 * this.traits.nerve + Math.max(0, d - 12) * 0.35); }
+      if (o.position.x * px > 0) { if (side < 7) top = Math.min(top, 11 + 15 * this.traits.nerve + Math.max(0, d - 8) * 0.5); }
       else if (this.traits.attention < 0.75) {
         top = Math.min(top, this.traits.topSpeed * 0.72);
         if (this.plan === 'none' && d < 45) { if (!this.gaze) this.gaze = new Vector3(); this.gaze.copy(o.position); if (this.mood === 'calm') this.mood = 'alert'; }

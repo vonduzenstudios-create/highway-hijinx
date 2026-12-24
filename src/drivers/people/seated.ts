@@ -18,6 +18,8 @@ export interface SeatedWish {
   guard: number;
   /** Pressed back into the seat, arms locked against the wheel. */
   stiff: number;
+  /** Shrinking down and away behind the wheel, 0..1. */
+  duck: number;
   /** One hand leaves the wheel: 'lap' is a phone held low, 'head' a hand to a sore head. */
   spare: 'wheel' | 'lap' | 'head' | 'horn';
   /** 0..1 how full the airbag is. */
@@ -43,7 +45,7 @@ export class SeatedBody {
   private trunkF = new Swing(); private trunkS = new Swing();
   private headF = new Swing(); private headS = new Swing();
   private yaw = 0; private pitch = 0; private turn = 0;
-  private tone = 1; private guard = 0; private lost = 0; private spare = 0;
+  private tone = 1; private guard = 0; private duck = 0; private side = 1; private lost = 0; private spare = 0;
   private hands = [new Vector3(), new Vector3()]; private handV = [new Vector3(), new Vector3()];
   private fresh = true;
 
@@ -58,11 +60,15 @@ export class SeatedBody {
     up.set(v.matrix.elements[1], v.matrix.elements[5], v.matrix.elements[9]).multiplyScalar(9.81);
     this.tone += (wish.tone - this.tone) * Math.min(1, dt * 5);
     const s = 0.12 + 0.88 * this.tone, hard = 1 + wish.stiff * 1.6, limp = 1 - this.tone, bagRoom = 1.05 - 0.75 * wish.bag;
+    // They shrink away from the side it comes from.
+    if (wish.duck < 0.05 && wish.look) this.side = wish.look.x > seat.x ? -1 : 1;
+    this.duck += (wish.duck - this.duck) * Math.min(1, dt * 14);
+    const D = this.duck;
     for (let i = 0; i < n; i++) {
-      this.trunkF.step(-f.z * 1.7 - up.z * limp, limp * 0.34, 95 * s * hard, 13 * (0.5 + s), -0.1, Math.min(0.72, bagRoom), hs);
-      this.trunkS.step(-f.x * 1.5 - up.x * limp, limp * 0.22 * Math.sign(this.trunkS.a || 1), 90 * s * hard, 12 * (0.5 + s), -0.6, 0.6, hs);
-      this.headF.step(-f.z * 3 - up.z * 2 * limp, limp * 0.6, 170 * s * hard, 17 * (0.5 + s), -0.85, 0.95, hs);
-      this.headS.step(-f.x * 2.6 - up.x * 2 * limp, limp * 0.35 * Math.sign(this.headS.a || 1), 160 * s * hard, 16 * (0.5 + s), -0.8, 0.8, hs);
+      this.trunkF.step(-f.z * 1.7 - up.z * limp, limp * 0.34 + D * 0.12, 95 * s * hard, 13 * (0.5 + s), -0.1, Math.min(0.72, bagRoom), hs);
+      this.trunkS.step(-f.x * 1.5 - up.x * limp, limp * 0.22 * Math.sign(this.trunkS.a || 1) + D * 0.16 * this.side, 90 * s * hard, 12 * (0.5 + s), -0.6, 0.6, hs);
+      this.headF.step(-f.z * 3 - up.z * 2 * limp, limp * 0.6 + D * 0.3, 170 * s * hard, 17 * (0.5 + s), -0.85, 0.95, hs);
+      this.headS.step(-f.x * 2.6 - up.x * 2 * limp, limp * 0.35 * Math.sign(this.headS.a || 1) + D * 0.25 * this.side, 160 * s * hard, 16 * (0.5 + s), -0.8, 0.8, hs);
     }
     if (len > 70) this.lost = Math.min(1, this.lost + dt * 25); else this.lost = Math.max(0, this.lost - dt * 1.4);
 
@@ -73,7 +79,8 @@ export class SeatedBody {
       wy = clamp(Math.atan2(d.x, d.z), -1.9, 1.9); wp = clamp(Math.atan2(d.y, Math.hypot(d.x, d.z)), -1.1, 1);
     }
     if (wish.spare === 'lap') { wy = -0.35; wp = -0.62; }
-    const k = Math.min(1, dt * 7);
+    // A fright snaps the head round; otherwise it drifts there.
+    const k = Math.min(1, dt * (wish.stiff || wish.duck > 0.05 ? 13 : 7));
     this.yaw += (clamp(wy, -1.25, 1.25) * 0.85 - this.yaw) * k; this.pitch += (clamp(wp, -0.75, 0.6) * 0.8 - this.pitch) * k;
     this.turn += ((Math.abs(wy) > 0.9 ? Math.sign(wy) * 0.35 : 0) - this.turn) * k * 0.5;
 
@@ -110,10 +117,10 @@ export class SeatedBody {
     // Hands.
     this.guard += (wish.guard - this.guard) * Math.min(1, dt * 13);
     this.spare += ((wish.spare === 'wheel' ? 0 : 1) - this.spare) * Math.min(1, dt * 5);
-    const grip = clamp(this.tone * 1.4 - 0.4, 0, 1) * (1 - this.lost), steer = c.steer * 3.2;
+    const grip = clamp(this.tone * 1.4 - 0.4, 0, 1) * (1 - this.lost), steer = clamp(handTurn(c.steer), -1.5, 1.5);
     const head = pose.pos[bone.head];
     for (const [i, s1] of [[0, 1], [1, -1]] as const) {
-      const side = i ? 'R' : 'L', a = s1 * 1.12 - clamp(steer, -1.1, 1.1);
+      const side = i ? 'R' : 'L', a = s1 * 1.12 + steer;
       // The rim runs through the fist: thumb along it, fingers over the far side.
       const thumb = up.set(-Math.cos(a) * s1, Math.abs(Math.sin(a)) * Math.cos(WHEEL.tilt), Math.sin(WHEEL.tilt));
       f.set(-s1 * 0.22, -0.3, 0.93).addScaledVector(thumb, -f.dot(thumb)).normalize();
@@ -157,6 +164,9 @@ export class SeatedBody {
     return (v.accel.x * e[c] + v.accel.y * e[c + 1] + v.accel.z * e[c + 2]) * k * 0.6;
   }
 }
+
+/** How far the steering wheel is turned for an angle at the road, radians. Quicker near the middle than a real rack, so it reads. */
+export const handTurn = (steer: number) => 2.6 * Math.tanh(steer * 6);
 
 /** A point on the steering wheel's rim. Angle 0 is the top, positive goes to the driver's left. */
 export function wheelPoint(seat: Vector3, a: number, out: Vector3, r = WHEEL.radius): Vector3 {
