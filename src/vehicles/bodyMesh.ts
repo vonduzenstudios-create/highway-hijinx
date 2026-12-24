@@ -13,7 +13,7 @@ import type { VehicleSpec } from './spec';
 /** `covered` is how many indices of the shell to draw while nothing is open: the engine bay comes after them. */
 export interface BodyGeometry { shell: BufferGeometry; glass: BufferGeometry; covered: number }
 
-class Builder {
+export class Builder {
   pos: number[] = []; nor: number[] = []; info: number[] = []; idx: number[] = [];
   private known = new Map<Pt, Map<number, number>>();
   add(t: Tris, part: number, mat: number, edge: (q: Pt) => number = far, aux: (q: Pt) => number = zero): void {
@@ -43,15 +43,15 @@ class Builder {
 const far = () => 1, zero = () => 0;
 
 /** Rounded box as a smooth function. */
-const rbox = (cx: number, cy: number, cz: number, w: number, h: number, l: number, r: number, tilt = 0) => (x: number, y: number, z: number) => {
+export const rbox = (cx: number, cy: number, cz: number, w: number, h: number, l: number, r: number, tilt = 0) => (x: number, y: number, z: number) => {
   const Y = y - cy, Z = z - cz + Y * tilt;
   const a = Math.abs(x - cx) - w / 2 + r, b = Math.abs(Y) - h / 2 + r, c = Math.abs(Z) - l / 2 + r;
   return Math.hypot(Math.max(a, 0), Math.max(b, 0), Math.max(c, 0)) + Math.min(Math.max(a, b, c), 0) - r;
 };
-const pt = (p: number[], n: number[]): Pt => ({ x: p[0], y: p[1], z: p[2], nx: n[0], ny: n[1], nz: n[2], side: 0, top: 0, nose: 0, tail: 0, low: 0, gs: 0, roof: 0, ws: 0, bk: 0, cab: 0, u: 0, gen: 0, val: 0 });
+export const pt = (p: number[], n: number[]): Pt => ({ x: p[0], y: p[1], z: p[2], nx: n[0], ny: n[1], nz: n[2], side: 0, top: 0, nose: 0, tail: 0, low: 0, gs: 0, roof: 0, ws: 0, bk: 0, cab: 0, u: 0, gen: 0, val: 0 });
 
 /** Tube through points. */
-function tube(path: number[][], r: number, seg = 8): Tris {
+export function tube(path: number[][], r: number, seg = 8): Tris {
   const rings = path.map((p, i) => {
     const a = path[Math.max(0, i - 1)], b = path[Math.min(path.length - 1, i + 1)], t = [b[0] - a[0], b[1] - a[1], b[2] - a[2]];
     const l = Math.hypot(t[0], t[1], t[2]); t.forEach((_, k) => (t[k] /= l));
@@ -215,7 +215,7 @@ export function buildBody(s: VehicleSpec, lod: Detail): BodyGeometry {
 }
 
 /** Finds the skin along a ray in z from outside. dir +1 looks for the nose, -1 the tail. */
-function faceZ(sh: Shape, x: number, y: number, dir: number): number {
+export function faceZ(sh: Shape, x: number, y: number, dir: number): number {
   let a = 0, b = sh.s.length / 2 + 0.1;
   for (let i = 0; i < 22; i++) { const m = (a + b) / 2; if (sh.at(x, y, m * dir) < 0) a = m; else b = m; }
   return a * dir;

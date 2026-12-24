@@ -10,8 +10,8 @@ import { CATALOG } from './throwing/catalog';
 import { ItemSystem } from './throwing/items';
 import { Player } from './throwing/player';
 import { DamageSystem } from './vehicles/damage';
+import { POLICE } from './vehicles/spec';
 import { Traffic } from './vehicles/traffic';
-import * as bend from './world/bend';
 import { Environment } from './world/environment';
 
 /** Most substeps in one frame. Past this the game slows down instead of stuttering. */
@@ -34,7 +34,7 @@ export class Game {
   readonly effects = new Effects(this.items);
   readonly audio = new GameAudio();
   readonly catalog = CATALOG;
-  readonly bend = bend;
+  readonly police = POLICE;
   /** Run order matters: drivers decide, traffic moves, then damage reads the contacts. */
   private systems: System[];
   /** What effects and sound listen to: live events, and recorded ones during the instant replay. */

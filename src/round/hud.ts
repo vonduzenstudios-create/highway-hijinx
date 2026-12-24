@@ -19,7 +19,7 @@ export class RoundHud {
     for (let i = 0; i < THROWS; i++) this.pips.append(document.createElement('i'));
     this.top.append(this.name, this.pips);
     this.pips.setAttribute('role', 'img');
-    this.skip.textContent = 'Space to skip';
+    this.keys(false);
     document.body.append(this.top, this.hint, this.tally, this.skip, this.veil, this.tag);
   }
 
@@ -50,12 +50,15 @@ export class RoundHud {
 
   cinematic(on: boolean): void { document.body.classList.toggle('cinematic', on); }
 
-  /** Names the replay angle on screen. Empty when there is no replay. */
-  angle(name: string): void {
+  private keys(replay: boolean): void { this.skip.textContent = replay ? 'Space: next shot, Enter: skip replay' : 'Space to skip'; }
+
+  /** Names the replay angle on screen, and which one of how many it is. Empty when there is no replay. */
+  angle(name: string, n = 1, of = 1): void {
     this.tag.classList.toggle('on', !!name);
+    this.keys(!!name);
     if (!name) return;
     const b = document.createElement('strong'); b.textContent = 'Replay';
-    this.tag.replaceChildren(b, name);
+    this.tag.replaceChildren(b, of > 1 ? `${name}, ${n} of ${of}` : name);
   }
 
   report(t: Tally | null): void {

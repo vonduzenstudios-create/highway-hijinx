@@ -110,7 +110,7 @@ describe('items', () => {
     }
   });
   it('land heavily whichever way they fall, and keep their speed sane', () => {
-    for (const id of ['washing-machine', 'cinder-block', 'anvil', 'microwave', 'pallet', 'bottle']) for (let k = 0; k < 6; k++) {
+    for (const id of ['washing-machine', 'cinder-block', 'anvil', 'safe', 'microwave', 'pallet', 'bottle']) for (let k = 0; k < 6; k++) {
       const d = CATALOG.find((c) => c.id === id)!, i = new Item(d), w = new PhysicsWorld(), p = new Vector3(), n = new Vector3();
       const q = new Quaternion().setFromAxisAngle(p.set(Math.sin(k), Math.cos(k * 2), Math.sin(k * 3 + 1)).normalize(), k * 1.3);
       i.launch(new Vector3(0, 7.8, 0), q, new Vector3(0, 1, -6), new Vector3(-3, (k % 3) - 1, 1));

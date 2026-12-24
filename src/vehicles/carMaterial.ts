@@ -6,6 +6,7 @@ import { canSimplify } from '../graphics/simple';
 import { latticeFor, NX, NY } from './lattice';
 import { Mat, PARTS } from './shape';
 import type { VehicleSpec } from './spec';
+import { letter, liveryGlsl, SHEET_ROWS } from './policeCar';
 import { MAX_DENTS, MAX_SPLATS, type Splat } from './vehicle';
 
 /**
@@ -250,6 +251,7 @@ flat in ivec2 vRow;
 uniform sampler2D uPlates;
 uniform vec4 uSize;    // half length, half width, wheel radius, clearance
 uniform vec3 uCab;     // height of the window sill, back and front end of the cabin
+uniform float uLivery; // 1 on police cars
 ${noise}
 float hhH(vec2 p) { return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }
 bool hhBit(float mask, float bit) { return mod(floor(mask / bit), 2.) > .5; }
@@ -286,6 +288,7 @@ vec4 hhSplatter(vec3 p, vec3 n, out float wet) {
   }
   return c;
 }
+${liveryGlsl}
 float hhLampBit() { return (vRest.x > 0. ? 1. : 2.) * (vRest.z > 0. ? 1. : 4.); }
 `;
 
@@ -294,12 +297,12 @@ const m = (k: keyof typeof Mat) => `${Mat[k]}`;
 const fragmentShell = /* glsl */ `
 {
   vec3 p = vRest; int kind = int(vKind.y + .5);
-  float ax = abs(p.x), blink = p.x > 0. ? vLamps.y : vLamps.z;
+  float ax = abs(p.x), flash = p.x > 0. ? vLamps.y : vLamps.z, blink = max(flash, 0.);
   bool back = !gl_FrontFacing, dead = hhBit(vState.z, hhLampBit());
   vec3 col = vec3(.02); hhRough = .8; hhMetal = 0.; hhCoat = 0.;
   bool skin = false;
   switch (kind) {
-    case ${m('paint')}: col = vPaint; hhMetal = .35; hhRough = .42; hhCoat = 1.; hhFlake = 1.; skin = true; break;
+    case ${m('paint')}: col = uLivery > .5 ? hhLivery(p, vRestN) : vPaint; hhMetal = .35; hhRough = .42; hhCoat = 1.; hhFlake = 1.; skin = true; break;
     case ${m('rubber')}: col = vec3(.012); hhRough = .42; break;
     case ${m('plastic')}: col = vec3(.022) * (.9 + .2 * mix(.5, hhH(floor(p.zy * 700.)), hhSeen(700.))); hhRough = .72; break;
     case ${m('cabin')}: col = vec3(.035, .034, .034); hhRough = .82; break;
@@ -332,7 +335,7 @@ const fragmentShell = /* glsl */ `
     case ${m('alloy')}: { col = mix(vec3(.3), vec3(.035), smoothstep(.05, .08, p.y - uSize.w - .36)); hhMetal = .75; hhRough = .5; col *= .6 + .5 * hhNoise(p * 26.); break; }
     case ${m('plate')}: {
       float row = floor(vState.w / 4.), cl = mod(vState.w, 4.);
-      vec2 uv = vec2((cl + clamp(vEdge.y, .01, .99)) / 4., 1. - (row + 1. - clamp(vEdge.x, .01, .99)) / 8.);
+      vec2 uv = vec2((cl + clamp(vEdge.y, .01, .99)) / 4., 1. - (row + 1. - clamp(vEdge.x, .01, .99)) / ${SHEET_ROWS}.);
       col = texture2D(uPlates, uv).rgb; hhRough = .45; skin = true; break;
     }
     case ${m('inner')}: { col = vPaint * .42 + .012; hhMetal = .2; hhRough = .6; float g = max(abs(fract(p.x * 3.1) - .5), abs(fract((p.z + p.y) * 2.7) - .5)); hhBump += vec3(0., smoothstep(.36, .4, g) - smoothstep(.4, .44, g), 0.) * .3; break; }
@@ -361,6 +364,13 @@ const fragmentShell = /* glsl */ `
         pic = mix(pic, vec3(.015), step(uv.y, .16)); float in_ = step(.03, min(min(uv.x, 1. - uv.x), min(uv.y, 1. - uv.y)));
         hhGlow = pic * in_ * on * .8 * step(.0, 1. - vHurt.y * 8.);
       #endif
+      break;
+    }
+    case ${m('beacon')}: {
+      // Red on the driver's side, blue on the other. Clear domes over rows of LEDs, bright only for a blink.
+      bool red = p.x > 0.; float leds = mix(.6, smoothstep(.5, .15, length(fract(vec2(ax * 34., p.y * 34.)) - .5)), hhSeen(34.));
+      col = red ? vec3(.3, .006, .008) : vec3(.006, .03, .32); hhRough = .08; hhCoat = 1.;
+      hhGlow = (red ? vec3(1., .02, .03) : vec3(.03, .16, 1.)) * max(-flash, 0.) * (5. + 22. * leds);
       break;
     }
     case ${m('hidden')}: col = vec3(.012); hhRough = .95; break;
@@ -498,7 +508,7 @@ let plates: CanvasTexture | null = null;
 
 const sizes = (s: VehicleSpec): Record<string, IUniform> => ({
   uSize: { value: new Vector4(s.length / 2, s.width / 2, s.wheelRadius, s.clearance) }, uPlates: { value: (plates ??= plateTexture()) },
-  uCab: { value: new Vector3(s.beltY, s.sideGlassEnd - 0.15, s.cowl + 0.25) },
+  uCab: { value: new Vector3(s.beltY, s.sideGlassEnd - 0.15, s.cowl + 0.25) }, uLivery: { value: s.look === 'police' ? 1 : 0 },
 });
 
 /** One set for cars that may be bent, burnt or splashed, one for cars nothing has happened to. */
@@ -549,9 +559,9 @@ export function makeLooseMaterial(s: VehicleSpec, paint: IUniform['value'], wear
   return mat;
 }
 
-/** 32 number plates on one sheet. */
+/** 32 number plates on one sheet, and the lettering of police cars under them. */
 function plateTexture(): CanvasTexture {
-  const c = document.createElement('canvas'); c.width = 1024; c.height = 1024;
+  const c = document.createElement('canvas'); c.width = 1024; c.height = 128 * SHEET_ROWS;
   const g = c.getContext('2d')!, L = 'ABCDEFGHJKLMNPRSTUVWXYZ';
   let seed = 11;
   const r = (n: number) => { seed = (seed * 16807) % 2147483647; return seed % n; };
@@ -565,6 +575,7 @@ function plateTexture(): CanvasTexture {
     const t = L[r(23)] + L[r(23)] + L[r(23)] + ' ' + (1000 + r(8999));
     g.font = '700 58px "Arial Narrow", "Liberation Sans Narrow", sans-serif'; g.fillStyle = '#18243f'; g.fillText(t, x + 128, y + 92, 226);
   }
+  letter(g, 128 * (SHEET_ROWS - 1), 1024, 128);
   const t = new CanvasTexture(c); t.colorSpace = SRGBColorSpace; t.anisotropy = 8;
   return t;
 }
