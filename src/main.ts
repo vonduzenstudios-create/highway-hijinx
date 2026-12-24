@@ -91,10 +91,23 @@ function run(game: Game, menu: Menu, tray: Tray, slow: () => boolean): void {
     // Browsers refuse this for a second after Esc. Then the next click on the game does it.
     try { void Promise.resolve(view.requestPointerLock?.()).catch(() => {}); } catch { /* drag to look still works */ }
   };
+  // A new level can need new shaders, which holds the page up for a moment. Say so first, and let that be painted.
+  let waiting = false;
+  const redraw = () => {
+    if (waiting) return;
+    waiting = true; menu.busy(true);
+    requestAnimationFrame(() => setTimeout(() => {
+      waiting = false;
+      gfx.level = menu.settings.level;
+      game.environment.render(ctx); // as many trees as the level has
+      gfx.draw(true);
+      menu.busy(false);
+    }));
+  };
   const apply = (settings: Settings) => {
     pace.fps = settings.fps; gfx.period = pace.period;
     meter.hidden = !settings.meter; meter.textContent = '';
-    if (gfx.level !== settings.level) { gfx.level = settings.level; gfx.draw(true); }
+    if (gfx.level !== settings.level) redraw();
   };
   menu.onChange = (s) => { save(s); apply(s); };
   apply(menu.settings);
