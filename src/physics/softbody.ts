@@ -90,6 +90,8 @@ export class SoftBody {
   friction: number;
   restitution: number;
   owner: unknown;
+  /** Passes through this one, such as the car it is being thrown out of. */
+  spares: SoftBody | null = null;
 
   mode: BodyMode = 'soft';
   removed = false;

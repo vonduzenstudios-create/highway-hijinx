@@ -89,6 +89,9 @@ Work is split across parallel threads. Stay in your folders. If you need a chang
 - `GameAudio` layers short recordings (`src/fx/sounds`, sources in its `CREDITS.md`) with sound built in `synth.ts`. To give an event a sound, add a recipe in `audio.ts`.
 - Drivers cry out through the `voice` event, in made-up words (`src/fx/voices`, performed by `scripts/bake-voices.py`; never use words or recordings from other games). `voices.ts` plays them in game time without dropping the pitch in slow motion, and lands the scream of a `panic` on the impact. `GameAudio.cut()` silences everything when the picture jumps.
 - `throwSpeed()` and `leanOut()` in `player.ts` set how a throw feels: half a wind-up gives 84% of the speed, and the camera leans past the railing when the player looks down beside it.
+- `WindowThrower` (`window.ts`, `game.window`) throws the things in `loot.ts` out of the getaway car. Whoever drives calls `enter(ctx, car)`, `view(ctx, realDt)` each frame right after placing the camera at the driver's eyes, and `leave(ctx)`. A thing just thrown passes through its own car (`body.spares`) for 0.7 s.
+- In a model that breaks into `parts`, `userData.whole` keeps a group together and `userData.kg` says what a part weighs.
+- Every car with `vehicle.police.siren` above 0 is heard wailing.
 - `tackle` lands `TACKLE_LANDS` (0.35 s) after the event, so animation must match. `fart` is synthesised on the spot to the length asked for.
 
 ## How drivers work

@@ -8,7 +8,9 @@ import { H, PhysicsWorld } from './physics/world';
 import { RoundSystem } from './round/round';
 import { CATALOG } from './throwing/catalog';
 import { ItemSystem } from './throwing/items';
+import { LOOT } from './throwing/loot';
 import { Player } from './throwing/player';
+import { WindowThrower } from './throwing/window';
 import { DamageSystem } from './vehicles/damage';
 import { POLICE } from './vehicles/spec';
 import { Traffic } from './vehicles/traffic';
@@ -29,12 +31,15 @@ export class Game {
   readonly damage = new DamageSystem();
   readonly items = new ItemSystem();
   readonly player = new Player(this.items);
+  /** Throwing out of the getaway car. Whoever drives calls enter(), view() and leave(). */
+  readonly window = new WindowThrower(this.items);
   /** After the player, so it can take over the camera; before effects and sound, which follow it. */
   readonly round: RoundSystem;
   readonly effects = new Effects(this.items);
   readonly audio = new GameAudio();
   readonly catalog = CATALOG;
   readonly police = POLICE;
+  readonly loot = LOOT;
   /** Run order matters: drivers decide, traffic moves, then damage reads the contacts. */
   private systems: System[];
   /** What effects and sound listen to: live events, and recorded ones during the instant replay. */
@@ -50,7 +55,7 @@ export class Game {
       traffic: this.traffic, fleet: this.traffic.fleet, items: this.items, drivers: this.drivers, wreckage: this.damage, stage: this.stage,
       wipe: () => { this.effects.clear(); this.audio.clear(); }, settle: (dt) => this.effects.render(this.ctx, dt),
     });
-    this.systems = [this.environment, this.drivers, this.traffic, this.damage, this.items, this.player, this.round, this.effects, this.audio];
+    this.systems = [this.environment, this.drivers, this.traffic, this.damage, this.items, this.player, this.window, this.round, this.effects, this.audio];
     this.ctx = {
       scene: this.gfx.scene, camera: this.gfx.camera, renderer: this.gfx.renderer, events: new EventBus(), physics: new PhysicsWorld(),
       vehicles: [], items: [], time: 0, timeScale: 1, random: mulberry(opts.seed ?? (Math.random() * 1e9) | 0),
@@ -90,6 +95,7 @@ export class Game {
 
   /** A fresh road: new traffic, nothing broken, nothing lying about. */
   reset(): void {
+    this.window.leave(this.ctx);
     this.items.clear(this.ctx);
     this.traffic.restart(this.ctx);
     this.damage.clear(this.ctx);
