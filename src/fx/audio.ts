@@ -13,6 +13,7 @@ const SOUND = 343, MAX_VOICES = 44;
 const RECIPES: Record<string, [number, (b: S.Bank, r: () => number) => Float32Array]> = {
   distance: [1, (_b, r) => S.distance(r)], roar: [2, (_b, r) => S.tyreRoar(r)], engine: [2, (_b, r) => S.engine(r)],
   hornA: [1, () => S.horn(420, 505)], hornB: [1, () => S.horn(349, 440)], hornC: [1, () => S.horn(466, 466 * 1.19)],
+  wail: [1, () => S.siren(4.4)], yelp: [1, () => S.siren(0.33)],
   whoosh: [2, (_b, r) => S.whoosh(r)],
   panel: [4, (b, r) => S.panelHit(b, r, 0.25)], panelBig: [3, (b, r) => S.panelHit(b, r, 1)],
   crash0: [4, (b, r) => S.crash(b, r, 0.12)], crash1: [4, (b, r) => S.crash(b, r, 0.5)], crash2: [3, (b, r) => S.crash(b, r, 1)],
@@ -22,7 +23,7 @@ const RECIPES: Record<string, [number, (b: S.Bank, r: () => number) => Float32Ar
   steel: [3, (b, r) => S.clang(b, r, 1)], tin: [3, S.rattle], wet: [3, S.splat], rubber: [2, (_b, r) => S.rubber(r)],
   wood: [2, (b, r) => S.woodHit(b, r, false)], woodBreak: [2, (b, r) => S.woodHit(b, r, true)],
   soft: [2, (_b, r) => S.soft(r, false)], softBreak: [2, (_b, r) => S.soft(r, true)], pop: [2, S.pop], tackle: [2, S.tackle],
-  faceSlap: [3, (_b, r) => S.faceSlap(r)], glassesFall: [2, (_b, r) => S.glassesFall(r)],
+  bodyFall: [3, (_b, r) => S.bodyFall(r)], faceSlap: [3, (_b, r) => S.faceSlap(r)], glassesFall: [2, (_b, r) => S.glassesFall(r)],
 };
 
 const keep = (x: Float32Array) => { const b = new AudioBuffer({ length: x.length, numberOfChannels: 1, sampleRate: S.RATE }); b.getChannelData(0).set(x); return b; };
@@ -80,7 +81,7 @@ export class GameAudio implements System {
   private shots = new Set<Shot>();
   private rnd = mulberry(99);
   private heat = new Map<object, { level: number; t: number }>();
-  private loops?: { roar: Loops; engine: Loops; skid: Loops; scrape: Loops; hiss: Loops; horn: Loops[] };
+  private loops?: { roar: Loops; engine: Loops; skid: Loops; scrape: Loops; hiss: Loops; horn: Loops[]; siren: Loops[] };
   private grind = new Map<Vehicle, { at: Vector3; force: number }>();
   private bed!: GainNode;
   private pace = 1;
@@ -108,7 +109,7 @@ export class GameAudio implements System {
     const ac = this.ac, k = this.takes;
     if (!ac || !this.ready || this.loops) return;
     const L = (name: string, n: number, tone?: number) => new Loops(ac, this.out, k[name], n, tone);
-    this.loops = { roar: L('roar', 10), engine: L('engine', 6, 1400), skid: L('squeal', 4), scrape: L('scrape', 3), hiss: L('hiss', 2), horn: ['hornA', 'hornB', 'hornC'].map((h) => L(h, 2)) };
+    this.loops = { roar: L('roar', 10), engine: L('engine', 6, 1400), skid: L('squeal', 4), scrape: L('scrape', 3), hiss: L('hiss', 2), horn: ['hornA', 'hornB', 'hornC'].map((h) => L(h, 2)), siren: ['wail', 'yelp'].map((h) => L(h, 3, 7000)) };
     const s = ac.createBufferSource(); this.bed = ac.createGain();
     s.buffer = k.distance[0]; s.loop = true; this.bed.gain.value = 0; s.connect(this.bed).connect(this.out); s.start();
   }
@@ -177,6 +178,7 @@ export class GameAudio implements System {
     e.on('airbagFired', ({ position }) => say('pop', position, 0.9, 1.15));
     e.on('airbagHitFace', ({ position, glasses }) => { say('faceSlap', position, 1.2); if (glasses) say('glassesFall', position, 0.45); });
     e.on('fireStarted', ({ point }) => say('softBreak', point, 1.2, 0.5));
+    e.on('bodyLanded', ({ position, speed }) => say('bodyFall', position, 0.45 + Math.min(1, speed / 12) * 0.9, 1.1 - Math.min(0.2, speed / 60)));
     e.on('tackle', ({ position }) => { if (this.ac && this.takes.tackle?.length) this.send(ctx, this.takes.tackle[Math.floor(Math.random() * this.takes.tackle.length)], position, 1.3, 1); });
     // Made on the spot, so it is exactly as long as asked and never the same twice.
     e.on('fart', ({ position, seconds }) => { if (this.ac) this.send(ctx, keep(S.fart(Math.random, seconds)), position, 1.1, 1); });
@@ -247,11 +249,12 @@ export class GameAudio implements System {
     if (Math.abs(pace - this.pace) > 0.004) { this.pace = pace; for (const s of this.shots) s.src.playbackRate.setTargetAtTime(s.rate * pace, t, 0.03); }
     this.voices.render(ctx, ac, dt);
     if (!L) return;
-    const roar: Want[] = [], engine: Want[] = [], skid: Want[] = [], hiss: Want[] = [], horn: Want[][] = [[], [], []];
+    const roar: Want[] = [], engine: Want[] = [], skid: Want[] = [], hiss: Want[] = [], horn: Want[][] = [[], [], []], siren: Want[][] = [[], []];
     for (const v of ctx.vehicles) {
       R.copy(v.position).sub(pos);
       const d = Math.max(1, R.length());
-      if (d > 170) continue;
+      const wail = v.police?.siren ?? 0;
+      if (d > (wail ? 400 : 170)) continue;
       const doppler = Math.max(0.7, Math.min(1.45, SOUND / (SOUND + R.dot(v.velocity) / d))) * pace, near = 1 / (1 + d / 60);
       const at = v.position;
       roar.push({ key: v, at, gain: Math.min(1, (v.speed / 30) ** 2) * 1.15 * near * 1.6, rate: doppler * (0.7 + v.speed / 100) });
@@ -260,6 +263,7 @@ export class GameAudio implements System {
       let slip = 0;
       for (const w of v.wheels) if (w.attached && w.slip > 2.5) slip = Math.max(slip, w.slip);
       if (slip) skid.push({ key: v, at, gain: Math.min(0.7, slip / 16) * near * 1.5, rate: doppler * (0.82 + Math.min(0.3, slip / 70)) });
+      if (wail) siren[wail - 1].push({ key: v, at, gain: 0.6 / (1 + d / 90) + 0.05, rate: doppler });
       if (v.controls.horn) horn[Math.floor(v.spec.mass + v.color.r * 97) % 3].push({ key: v, at, gain: 0.75 * near + 0.05, rate: doppler });
     }
     const scrape: Want[] = [];
@@ -269,7 +273,7 @@ export class GameAudio implements System {
       if (g.force < 40) this.grind.delete(v);
     }
     L.roar.update(roar); L.engine.update(engine); L.skid.update(skid); L.scrape.update(scrape); L.hiss.update(hiss);
-    L.horn.forEach((h, i) => h.update(horn[i]));
+    L.horn.forEach((h, i) => h.update(horn[i])); L.siren.forEach((h, i) => h.update(siren[i]));
     this.bed.gain.setTargetAtTime(0.09 * pace, t, 0.4);
   }
 }

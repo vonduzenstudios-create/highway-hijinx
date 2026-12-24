@@ -1,6 +1,6 @@
 import { Box3, DataUtils, HalfFloatType, PerspectiveCamera, Sphere, Vector3, WebGLRenderTarget, type DirectionalLight, type Light } from 'three';
 import type { GameContext } from '../core/context';
-import { CATALOG } from './catalog';
+import type { ItemDef } from './catalog';
 import { model } from './stock';
 
 const PX = 160;
@@ -15,8 +15,8 @@ export class Tray {
   private shot = 0;
   private at = -1;
 
-  constructor(private host: HTMLElement, pick: (i: number) => void) {
-    this.cells = CATALOG.map((d, i) => {
+  constructor(private host: HTMLElement, private defs: ItemDef[], pick: (i: number) => void) {
+    this.cells = this.defs.map((d, i) => {
       const b = document.createElement('button');
       b.type = 'button'; b.title = d.name; b.setAttribute('aria-label', d.name);
       b.addEventListener('click', () => pick(i));
@@ -28,10 +28,16 @@ export class Tray {
   }
 
   select(i: number): void {
-    const d = CATALOG[i];
+    const d = this.defs[i];
     this.at = i;
     this.name.textContent = `${d.name}, ${d.mass < 1 ? `${Math.round(d.mass * 1000)} g` : `${Math.round(d.mass)} kg`}`;
     this.cells.forEach((c, k) => { c.classList.toggle('on', k === i); c.setAttribute('aria-pressed', String(k === i)); });
+    this.centre();
+  }
+
+  /** How many there are of each. What has run out leaves the row. */
+  stock(left: number[]): void {
+    this.cells.forEach((c, i) => { c.hidden = !left[i]; c.dataset.n = left[i] > 1 ? String(left[i]) : ''; });
     this.centre();
   }
 
@@ -43,9 +49,9 @@ export class Tray {
   /** Photographs one more item. Call once a frame until it returns false. */
   paint(ctx: GameContext): boolean {
     const i = this.shot;
-    if (i >= CATALOG.length) return false;
+    if (i >= this.defs.length) return false;
     this.shot++;
-    const r = ctx.renderer, { scene } = ctx, o = model(CATALOG[i]), ball = new Box3().setFromObject(o).getBoundingSphere(new Sphere());
+    const r = ctx.renderer, { scene } = ctx, o = model(this.defs[i]), ball = new Box3().setFromObject(o).getBoundingSphere(new Sphere());
     const cam = new PerspectiveCamera(24, 1, 0.05, 50), target = new WebGLRenderTarget(PX, PX, { type: HalfFloatType, samples: 4 });
     // Taken in the real scene, high in the air and on a layer of its own. That also gets every shader ready, so the first throw does not stutter.
     o.traverse((q) => q.layers.set(LAYER)); cam.layers.set(LAYER);

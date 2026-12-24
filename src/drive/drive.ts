@@ -167,7 +167,9 @@ export class Drive implements DriveAct, System {
       const ahead = (o.position.z - v.position.z) * v.dir;
       if (o !== v && ahead > 0 && Math.abs(o.position.x - v.position.x) < 2.2) room = Math.min(room, ahead - 5 - Math.max(0, v.speed - o.speed) * 2);
     }
-    return { left: false, right: false, gas: !stop && room > 20 && v.speed < 36, brake: stop || room < 9, handbrake: false };
+    // The brake pedal of a standing car would be reverse.
+    const halt = stop || room < 9, rolling = v.velocity.dot(v.forward) > 1.2;
+    return { left: false, right: false, gas: !stop && room > 20 && v.speed < 36, brake: halt && rolling, handbrake: halt && !rolling };
   }
 
   private end(ctx: GameContext, how: 'away' | 'caught'): void {

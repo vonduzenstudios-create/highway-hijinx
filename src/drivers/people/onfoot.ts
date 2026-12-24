@@ -48,7 +48,13 @@ export class FootBody {
     }
     if (kind !== this.was) {
       this.from.copy(pose);
-      this.fadeTime = p.state === 'fallen' ? 0.1 : p.state === 'rise' ? 0.9 : this.was === 'rise' ? 0.6 : 0.28;
+      if (p.state === 'fallen' && !this.was) {
+        // Thrown from the seat: that pose was in the car's frame.
+        q2.setFromAxisAngle(Y, -p.yaw); q.setFromRotationMatrix(p.car.matrix).premultiply(q2);
+        for (const r of this.from.rot) r.premultiply(q);
+        this.from.hips.applyMatrix4(p.car.matrix).sub(p.position).applyQuaternion(q2);
+      }
+      this.fadeTime = p.state === 'fallen' ? (this.was ? 0.1 : 0.06) : p.state === 'rise' ? 0.9 : this.was === 'rise' ? 0.6 : 0.28;
       if (this.was === 'exit') {
         // Climbing out was posed in the car's frame.
         const c = p.car.spec; this.from.hips.x -= c.width / 2 + 0.62; this.from.hips.z -= c.seat[2] + 0.05; spin(this.from, -Math.PI / 2);

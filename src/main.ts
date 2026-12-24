@@ -33,9 +33,13 @@ async function boot(): Promise<void> {
   await game.init();
   Object.assign(window, { game });
 
-  const tray = new Tray($('items'), (i) => player.select(i));
+  const tray = new Tray($('items'), game.catalog, (i) => player.select(i)), loot = new Tray($('loot'), game.loot, (i) => game.window.select(i));
   player.onSelect = (i) => tray.select(i);
   player.onSelect(player.selected);
+  game.window.onChange = () => {
+    document.body.classList.toggle('driving', game.window.active);
+    loot.stock(game.window.left); loot.select(game.window.selected);
+  };
   let slow = false;
   player.onSlow = () => { slow = !slow; $('slow').hidden = !slow; };
   player.onReset = () => round.next(ctx);
@@ -45,12 +49,12 @@ async function boot(): Promise<void> {
   if (!menu) {
     addEventListener('resize', fit); fit();
     if (measuring) Object.assign(window, { measured: await (await import('./graphics/measure')).measure(game) });
-    else Object.assign(window, { tray });
+    else Object.assign(window, { tray, loot });
     return;
   }
 
   if (params.has('drive')) round.takeWheel(ctx); // straight into the getaway car, to try it out
-  run(game, menu, tray, () => slow);
+  run(game, menu, [tray, loot], () => slow);
   // One still picture of the road stands behind the menu.
   game.frame(0, false);
   addEventListener('resize', fit); fit();
@@ -58,7 +62,7 @@ async function boot(): Promise<void> {
 }
 
 /** Plays while the menu is closed, and draws nothing at all while it is open. */
-function run(game: Game, menu: Menu, tray: Tray, slow: () => boolean): void {
+function run(game: Game, menu: Menu, trays: Tray[], slow: () => boolean): void {
   const { ctx, gfx, player, round, drive, audio } = game, view = gfx.renderer.domElement, pace = new Pace(), meter = $('meter');
   let last = 0, drawn = 0, since = 0;
 
@@ -69,8 +73,9 @@ function run(game: Game, menu: Menu, tray: Tray, slow: () => boolean): void {
     if (round.cinematic && slow()) player.onSlow!();
     ctx.timeScale += ((slow() ? 0.14 : 1) - ctx.timeScale) * Math.min(1, dt * 9);
     game.frame(dt);
-    tray.paint(ctx);
-    $('charge').style.transform = `scaleX(${player.charge})`;
+    trays.some((t) => t.paint(ctx)); // one picture a frame
+    $('charge').style.transform = `scaleX(${player.charge || game.window.charge})`;
+    document.body.classList.toggle('leaning', game.window.leaning > 0.6);
     drawn++;
     if (now - since < 500) return;
     const fps = (drawn * 1000) / (now - since), work = gfx.work;
@@ -80,7 +85,7 @@ function run(game: Game, menu: Menu, tray: Tray, slow: () => boolean): void {
   const pause = () => {
     if (menu.open) return;
     gfx.renderer.setAnimationLoop(null);
-    player.letGo(); drive.letGo(); audio.pause();
+    player.letGo(); drive.letGo(); game.window.letGo(); audio.pause();
     menu.pause();
     if (document.pointerLockElement) document.exitPointerLock();
   };

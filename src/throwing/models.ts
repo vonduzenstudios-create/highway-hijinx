@@ -7,19 +7,19 @@ import { mulberry } from '../core/context';
 
 /** The look of everything you can throw. Shapes only; how they behave is in catalog.ts. */
 
-const mesh = (g: BufferGeometry, m: Material, x = 0, y = 0, z = 0, name = '') => {
+export const mesh = (g: BufferGeometry, m: Material, x = 0, y = 0, z = 0, name = '') => {
   const o = new Mesh(g, m);
   o.castShadow = o.receiveShadow = true; o.position.set(x, y, z); o.name = name;
   return o;
 };
 /** Marks a mesh as hollow, so it breaks into shards of this thickness. */
-const shell = (o: Mesh, thickness: number, inside?: Material) => { o.userData.shell = thickness; if (inside) o.userData.inside = inside; return o; };
-const group = (...o: Object3D[]) => { const g = new Group(); g.add(...o); return g; };
-const std = (color: number, roughness: number, metalness = 0, extra = {}) => new MeshStandardMaterial({ color, roughness, metalness, ...extra });
-const gloss = (color: number, roughness: number, clearcoat = 1, extra = {}) => new MeshPhysicalMaterial({ color, roughness, clearcoat, clearcoatRoughness: 0.1, ...extra });
+export const shell = (o: Mesh, thickness: number, inside?: Material) => { o.userData.shell = thickness; if (inside) o.userData.inside = inside; return o; };
+export const group = (...o: Object3D[]) => { const g = new Group(); g.add(...o); return g; };
+export const std = (color: number, roughness: number, metalness = 0, extra = {}) => new MeshStandardMaterial({ color, roughness, metalness, ...extra });
+export const gloss = (color: number, roughness: number, clearcoat = 1, extra = {}) => new MeshPhysicalMaterial({ color, roughness, clearcoat, clearcoatRoughness: 0.1, ...extra });
 /** Moves the whole model so its weight sits on the origin. */
 const shift = (g: Group, y: number, z = 0) => { for (const o of g.children) { o.position.y += y; o.position.z += z; } return g; };
-const once = <T>(f: () => T) => { let v: T | undefined; return () => (v ??= f()); };
+export const once = <T>(f: () => T) => { let v: T | undefined; return () => (v ??= f()); };
 
 /** Box with rounded edges and enough faces across it to bend. */
 export function box(w: number, h: number, d: number, r = 0.01, n = 1): BufferGeometry {
@@ -47,13 +47,13 @@ export function box(w: number, h: number, d: number, r = 0.01, n = 1): BufferGeo
   return g;
 }
 
-const lathe = (pts: [number, number][], n = 32) => new LatheGeometry(pts.map(([a, b]) => new Vector2(Math.max(a, 0.0001), b)), n);
-const tube = (pts: number[][], r: number, n = 24, closed = false) => new TubeGeometry(new CatmullRomCurve3(pts.map(([x, y, z]) => new Vector3(x, y, z)), closed, 'catmullrom', 0.2), n, r, 8, closed);
-const rod = (a: number[], b: number[], r: number) => new TubeGeometry(new CatmullRomCurve3([new Vector3(...a), new Vector3(...b)]), 1, r, 6);
-const weld = (g: BufferGeometry[]) => mergeGeometries(g.map((x) => (x.index ? x.toNonIndexed() : x)))!;
+export const lathe = (pts: [number, number][], n = 32) => new LatheGeometry(pts.map(([a, b]) => new Vector2(Math.max(a, 0.0001), b)), n);
+export const tube = (pts: number[][], r: number, n = 24, closed = false) => new TubeGeometry(new CatmullRomCurve3(pts.map(([x, y, z]) => new Vector3(x, y, z)), closed, 'catmullrom', 0.2), n, r, 8, closed);
+export const rod = (a: number[], b: number[], r: number) => new TubeGeometry(new CatmullRomCurve3([new Vector3(...a), new Vector3(...b)]), 1, r, 6);
+export const weld = (g: BufferGeometry[]) => mergeGeometries(g.map((x) => (x.index ? x.toNonIndexed() : x)))!;
 
 /** Draws a texture, or gives nothing when there is no page to draw on (tests). */
-function paint(w: number, h: number, draw: (g: CanvasRenderingContext2D, r: () => number) => void, color = true): Texture | null {
+export function paint(w: number, h: number, draw: (g: CanvasRenderingContext2D, r: () => number) => void, color = true): Texture | null {
   if (typeof document === 'undefined') return null;
   const c = document.createElement('canvas'); c.width = w; c.height = h;
   draw(c.getContext('2d')!, mulberry(w * 31 + h));
@@ -62,7 +62,7 @@ function paint(w: number, h: number, draw: (g: CanvasRenderingContext2D, r: () =
   return t;
 }
 /** Speckled, pitted surface: concrete, foam, cloth. */
-const speckle = (size: number, base: number, spread: number, pits: number) => paint(size, size, (g, r) => {
+export const speckle = (size: number, base: number, spread: number, pits: number) => paint(size, size, (g, r) => {
   const im = g.createImageData(size, size), rough = Float32Array.from({ length: size * size }, r);
   for (let i = 0; i < size * size; i++) {
     const v = base + (rough[i] * 0.5 + rough[(i + 1) % (size * size)] * 0.25 + rough[(i + size) % (size * size)] * 0.25 - 0.5) * spread;
@@ -71,11 +71,11 @@ const speckle = (size: number, base: number, spread: number, pits: number) => pa
   g.putImageData(im, 0, 0);
   for (let i = 0; i < pits; i++) { g.fillStyle = `rgba(0,0,0,${0.15 + r() * 0.4})`; g.beginPath(); g.ellipse(r() * size, r() * size, 0.5 + r() * 2.2, 0.5 + r() * 1.6, r() * 3, 0, 7); g.fill(); }
 }, false);
-const label = (w: number, h: number, bg: string, draw: (g: CanvasRenderingContext2D) => void) => paint(w, h, (g) => { g.fillStyle = bg; g.fillRect(0, 0, w, h); draw(g); });
+export const label = (w: number, h: number, bg: string, draw: (g: CanvasRenderingContext2D) => void) => paint(w, h, (g) => { g.fillStyle = bg; g.fillRect(0, 0, w, h); draw(g); });
 
-const steel = once(() => std(0xb9bdc2, 0.28, 0.95));
-const zinc = once(() => std(0x9a9ea2, 0.42, 0.9));
-const dark = once(() => std(0x16171a, 0.55));
+export const steel = once(() => std(0xb9bdc2, 0.28, 0.95));
+export const zinc = once(() => std(0x9a9ea2, 0.42, 0.9));
+export const dark = once(() => std(0x16171a, 0.55));
 const blackGlass = once(() => gloss(0x050608, 0.05));
 
 export const concrete = once(() => {

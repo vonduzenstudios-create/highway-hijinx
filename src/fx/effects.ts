@@ -89,6 +89,10 @@ export class Effects implements System {
       for (let i = 0; i < Math.min(14, impulse / 18); i++) this.bits.add(point.x + rnd(0.1), point.y + 0.03, point.z + rnd(0.1), v.velocity.x * 0.8 + rnd(3), 0.8 + r() * 3, v.velocity.z * 0.8 + rnd(3), 0.004 + r() * 0.012, 40, v.color.getHex(), r);
       for (let i = 0; i < 3; i++) this.smoke.add({ x: point.x + rnd(0.2), y: point.y + 0.08, z: point.z + rnd(0.2), vx: v.velocity.x * 0.7, vy: 0.5 + r(), vz: v.velocity.z * 0.7, size: 0.2, grow: 1.2, life: 0.6 + r() * 0.5, color: 0x9c9488, alpha: 0.2 }, r);
     });
+    on.on('bodyLanded', ({ position: p, speed }) => {
+      const k = Math.min(1, speed / 10);
+      for (let i = 0; i < 4 + 7 * k; i++) this.smoke.add({ x: p.x + rnd(0.35), y: Math.max(0.08, p.y - 0.35) + r() * 0.12, z: p.z + rnd(0.5), vx: rnd(1.6), vy: 0.2 + r() * 0.6, vz: rnd(2), size: 0.16 + r() * 0.16, grow: 1.1, life: 0.7 + r() * 1.1, color: 0x9c9488, alpha: 0.2 * (0.5 + 0.5 * k), rise: 0.03, drag: 2.2 }, r);
+    });
     on.on('itemHitWorld', ({ item, impulse, speed, point, surface }) => {
       if (speed < 4) return;
       const k = Math.min(1, impulse / 500), dirt = surface === 'grass';

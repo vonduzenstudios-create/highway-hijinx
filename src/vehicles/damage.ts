@@ -118,7 +118,7 @@ export class DamageSystem implements System {
     let h = this.glassHealth.get(v);
     if (!h) this.glassHealth.set(v, (h = { windshield: 260, rear: 90, left: 70, right: 70 }));
     const before = h[pane], bit = Glass[pane];
-    if (before <= 0) return;
+    if (before <= 0 || v.brokenGlass & bit) return;
     h[pane] -= force;
     const point = P.clone();
     if (h[pane] <= 0) {
