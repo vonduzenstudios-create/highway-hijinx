@@ -2,7 +2,8 @@ import { Color, MeshPhysicalMaterial, MeshStandardMaterial, SphereGeometry, Vect
 import type { GameContext, System } from '../core/context';
 import type { Spill } from '../throwing/catalog';
 import type { ItemSystem } from '../throwing/items';
-import type { Vehicle } from '../vehicles/vehicle';
+import { topline } from '../vehicles/shape';
+import { MAX_SPLATS, type Vehicle } from '../vehicles/vehicle';
 import { Chunks, crumb, Shards } from './debris';
 import { Marks } from './marks';
 import { Smoke, Sparks } from './smoke';
@@ -18,6 +19,8 @@ export class Effects implements System {
   private smoke!: Smoke; private sparks!: Sparks; private marks!: Marks;
   private surfaces = new Surfaces();
   private owed = 0;
+  /** The car each item last touched, and when. */
+  private struck = new WeakMap<object, { vehicle: Vehicle; time: number }>();
   private leaking = new Map<Vehicle, number>();
   private jets: { item: { position: Vector3; velocity: Vector3 }; left: number; color: number }[] = [];
 
@@ -39,6 +42,10 @@ export class Effects implements System {
     on.on('glassCracked', ({ vehicle: v, point }) => {
       for (let i = 0; i < 40; i++) this.glass.add(point.x + rnd(0.1), point.y + 0.03, point.z + rnd(0.1), v.velocity.x + rnd(2), v.velocity.y + 1 + r() * 2.5, v.velocity.z + rnd(2), 0.003 + r() * 0.004, 20, 0xffffff, r);
     });
+    on.on('lampBroke', ({ vehicle: v, point }) => {
+      for (let i = 0; i < 45; i++) this.glass.add(point.x + rnd(0.1), point.y + rnd(0.05), point.z + rnd(0.1), v.velocity.x * 0.8 + rnd(2.4), 0.5 + r() * 2.2, v.velocity.z * 0.8 + rnd(2.4), 0.004 + r() * r() * 0.02, 60, 0xffffff, r);
+    });
+    on.on('itemHitVehicle', ({ item, vehicle }) => { this.struck.set(item, { vehicle, time: ctx.time }); });
     on.on('itemBroke', ({ item, velocity, point }) => {
       const { pieces: c, spill, bursts, size } = item.def, p = item.position;
       if (c) {
@@ -50,6 +57,8 @@ export class Effects implements System {
         if (!c.wet) for (let i = 0; i < 9; i++) this.smoke.add({ x: point.x + rnd(0.15), y: point.y + 0.1, z: point.z + rnd(0.15), vx: velocity.x * 0.2 + rnd(1.5), vy: 0.3 + r(), vz: velocity.z * 0.2 + rnd(1.5), size: 0.12 + size * 0.5, grow: 1.1, life: 0.8 + r() * 1.2, color: dustOf(c.color), alpha: 0.18, rise: -0.1, drag: 2.4 }, r);
       }
       if (spill) this.burst(spill, p, velocity, r);
+      const hit = this.struck.get(item);
+      if (spill && hit && ctx.time - hit.time < 0.1) this.splat(hit.vehicle, p, spill);
       if (spill?.kind === 'foam') this.jets.push({ item, left: 4.5, color: spill.color });
       if (bursts) for (let i = 0; i < 30; i++) this.sparks.add(p.x, p.y, p.z, rnd(6), r() * 6, rnd(6), 0.15 + r() * 0.3);
     });
@@ -106,6 +115,17 @@ export class Effects implements System {
     for (let i = 0; i < 5; i++) this.smoke.add({ x: v3.x + rnd(0.3), y: v3.y + rnd(0.15), z: v3.z + rnd(0.3), vx: v.velocity.x * 0.85, vy: 0.4, vz: v.velocity.z * 0.85, size: 0.22, grow: 1.1, life: 0.5 + r() * 0.4, color: 0xdfe8e6, alpha: 0.16 }, r);
   }
 
+  /** What was inside now covers the car. */
+  private splat(v: Vehicle, p: Vector3, s: Spill): void {
+    if (s.kind === 'water' || s.kind === 'foam') return;
+    const l = v.toLocal(p, v3), half = v.spec.length / 2, z = Math.max(-half, Math.min(half, l.z)), y = Math.max(v.spec.clearance, Math.min(topline(v.spec, z), l.y));
+    const x = Math.max(-v.spec.width / 2, Math.min(v.spec.width / 2, l.x)), radius = (s.kind === 'powder' ? 0.38 : 0.44) * Math.cbrt(s.litres);
+    // A replay sends the same blow again.
+    if (v.splats.some((q) => q.color === s.color && Math.hypot(q.x - x, q.y - y, q.z - z) < 0.2)) return;
+    if (v.splats.length >= MAX_SPLATS) v.splats.shift();
+    v.splats.push({ x, y, z, radius, color: s.color, wet: s.kind === 'powder' ? 0 : s.kind === 'paint' ? 1 : 0.7 });
+  }
+
   /** A container gives way. */
   private burst(s: Spill, p: Vector3, v: Vector3, r: () => number): void {
     const rnd = (k: number) => (r() - 0.5) * 2 * k, big = Math.cbrt(s.litres);
@@ -142,7 +162,7 @@ export class Effects implements System {
       this.shards.bounds(lo, hi);
       this.surfaces.use(ctx.vehicles, lo, hi);
       for (const c of [this.glass, this.bits, this.wet, this.shards]) c.update(dt, this.surfaces);
-      this.sparks.update(dt); this.marks.update(dt, ctx.vehicles);
+      this.sparks.update(dt, ctx.camera.position); this.marks.update(dt, ctx.vehicles);
     }
     this.items?.rubble.sync();
     this.smoke.update(dt, ctx.time, ctx.camera, ctx.scene);
