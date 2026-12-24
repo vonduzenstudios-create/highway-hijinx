@@ -21,8 +21,10 @@ const RECIPES: Record<string, [number, (b: S.Bank, r: () => number) => Float32Ar
   glass: [2, S.bottle], glassBreak: [3, S.bottle], ceramic: [2, S.ceramic], ceramicBreak: [3, S.ceramic],
   steel: [3, (b, r) => S.clang(b, r, 1)], tin: [3, S.rattle], wet: [3, S.splat], rubber: [2, (_b, r) => S.rubber(r)],
   wood: [2, (b, r) => S.woodHit(b, r, false)], woodBreak: [2, (b, r) => S.woodHit(b, r, true)],
-  soft: [2, (_b, r) => S.soft(r, false)], softBreak: [2, (_b, r) => S.soft(r, true)], pop: [2, S.pop],
+  soft: [2, (_b, r) => S.soft(r, false)], softBreak: [2, (_b, r) => S.soft(r, true)], pop: [2, S.pop], tackle: [2, S.tackle],
 };
+
+const keep = (x: Float32Array) => { const b = new AudioBuffer({ length: x.length, numberOfChannels: 1, sampleRate: S.RATE }); b.getChannelData(0).set(x); return b; };
 
 interface Shot { src: AudioBufferSourceNode; rate: number; gain: number }
 interface Want { key: object; at: Vector3; gain: number; rate: number }
@@ -125,7 +127,6 @@ export class GameAudio implements System {
       ...Object.entries(FILES).map(async ([path, url]) => { bank[named(path)] = await load(url); }),
       ...Object.entries(CRIES).map(async ([path, url]) => { this.voices.add(named(path), await load(url)); }),
     ]);
-    const keep = (x: Float32Array) => { const b = new AudioBuffer({ length: x.length, numberOfChannels: 1, sampleRate: S.RATE }); b.getChannelData(0).set(x); return b; };
     for (const [name, [n, make]] of Object.entries(RECIPES)) {
       this.takes[name] = [];
       for (let i = 0; i < n; i++) {
@@ -171,6 +172,9 @@ export class GameAudio implements System {
     e.on('lampBroke', ({ point }) => say('glassBreak', point, 0.5, 1.3));
     e.on('airbagFired', ({ position }) => say('pop', position, 0.9, 1.15));
     e.on('fireStarted', ({ point }) => say('softBreak', point, 1.2, 0.5));
+    e.on('tackle', ({ position }) => { if (this.ac && this.takes.tackle?.length) this.send(ctx, this.takes.tackle[Math.floor(Math.random() * this.takes.tackle.length)], position, 1.3, 1); });
+    // Made on the spot, so it is exactly as long as asked and never the same twice.
+    e.on('fart', ({ position, seconds }) => { if (this.ac) this.send(ctx, keep(S.fart(Math.random, seconds)), position, 1.1, 1); });
     e.on('voice', (v) => { if (this.ac) this.voices.cry(ctx, this.ac, this.out, this.wet, v); });
   }
 
