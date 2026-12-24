@@ -31,7 +31,7 @@ const middle = (v: Vehicle, out: Vector3) => v.toWorld(0, v.spec.height * 0.5, 0
 const follow = (dt: number, rate: number) => (dt <= 0 ? 1 : Math.min(1, dt * rate));
 
 /** What the drivers module offers for looking out of someone's eyes, once it does. */
-export interface Eyes { hasGlasses?(v: Vehicle): boolean; eyes?(v: Vehicle, position: Vector3, rotation: Quaternion): boolean; pointOfView?: Vehicle | null }
+export interface Eyes { eyes?(v: Vehicle, position: Vector3, rotation: Quaternion): boolean; pointOfView?: Vehicle | null }
 
 /** Riding down with the thing that was thrown. */
 function falling(s: Strike, tape: Tape): Angle {
@@ -128,9 +128,9 @@ function impact(m: Smash, tape: Tape, high: boolean, sun: Vector3): Angle {
 function airbag(b: Bang, tape: Tape, people: Eyes): Angle {
   const v = b.car, [x, y, z] = v.spec.seat, head = new Vector3(), face = new Quaternion(), aim = new Vector3(), side = new Vector3();
   return {
-    name: 'Airbag', rides: true, from: Math.max(tape.start, b.t - 0.25), to: Math.min(tape.end, b.t + 0.85),
-    // Slowest while the bag fills and the face meets it.
-    pace: (t) => 0.3 - 0.255 * smooth((t - b.t + 0.1) / 0.09) * (1 - smooth((t - b.t - 0.16) / 0.3)),
+    name: 'Airbag', rides: true, from: Math.max(tape.start, b.t - 0.25), to: Math.min(tape.end, b.t + 0.75),
+    // Slowest while the face is in the bag, still slow while the glasses tumble away.
+    pace: (t) => 0.3 - 0.255 * smooth((t - b.t + 0.1) / 0.09) + 0.035 * smooth((t - b.t - 0.07) / 0.05) + 0.22 * smooth((t - b.t - 0.24) / 0.25),
     look(t, dt, out) {
       if (!people.eyes?.(v, head, face)) v.deform(x, y + 0.72, z + 0.08, head);
       // Between the face and the bag, in the frame of the car. Follows a thrown head only a little.
@@ -138,8 +138,8 @@ function airbag(b: Bang, tape: Tape, people: Eyes): Angle {
       A.x += (x - A.x) * 0.5; A.y += (y + 0.7 - A.y) * 0.5; A.z += (z + 0.1 - A.z) * 0.5;
       aim.lerp(A, follow(dt, 5));
       const push = 0.1 * smooth((t - b.t) / 0.4), s = Math.sign(x) || 1;
-      v.deform(aim.x - s * (0.86 - push), aim.y + 0.05, aim.z + 0.1, out.pos);
-      v.toWorld(aim.x, aim.y - 0.03, aim.z + 0.1, out.look);
+      v.deform(aim.x - s * (0.86 - push), aim.y - 0.07, aim.z + 0.04, out.pos); // from a little below, so a bent roof lifts the mirror out of view
+      v.toWorld(aim.x, aim.y - 0.02, aim.z + 0.09, out.look);
       out.up = side.copy(v.up);
       out.fov = 32; out.focus = out.pos.distanceTo(head);
     },
@@ -152,7 +152,7 @@ export function planReplay(i: Incident, tape: Tape, people: Eyes, sun: Vector3):
   if (s.item && tape.spot(s.item, s.t - 0.1)) out.push(falling(s, tape));
   out.push(driver(s, tape, people), verge(s, tape));
   // One airbag is enough: the car that was hit if its bag fired, and rather someone with glasses to lose.
-  const worth = (b: Bang) => (b.car === s.car ? 1.5 : 0) + (people.hasGlasses?.(b.car) ? 2 : 0) + (smashes.some((m) => m.car === b.car || m.other === b.car) ? 1 : 0) - (b.t - s.t) * 0.05;
+  const worth = (b: Bang) => (b.car === s.car ? 1.5 : 0) + (b.glasses ? 2 : 0) + (smashes.some((m) => m.car === b.car || m.other === b.car) ? 1 : 0) - (b.t - s.t) * 0.05;
   const bang = i.bangs.filter((b) => b.t < tape.end - 0.4).sort((a, b) => worth(b) - worth(a))[0];
   // It follows the smash that set it off, and takes the place of a second smash that had nothing to do with it.
   let due = !!bang;
