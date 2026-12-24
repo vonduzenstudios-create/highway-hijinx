@@ -109,6 +109,10 @@ export const CATALOG: ItemDef[] = [
     id: 'anvil', name: 'Anvil', mass: 75, size: 0.14, spheres: corners(0.09, 0.145, 0.2, 0.05).concat([[0, 0, 0, 0.07]]), sharpness: 2.2, friction: 0.5, restitution: 0.06, sound: 'steel', build: M.anvil,
   },
   {
+    id: 'safe', name: 'Safe', mass: 95, size: 0.3, spheres: corners(0.25, 0.29, 0.24, 0.06).concat([[0, 0, 0, 0.2]]), crush: 160000, sharpness: 1.8, friction: 0.5, restitution: 0.04, sound: 'steel',
+    sheds: [{ part: 'door', mass: 16 }], build: M.safe,
+  },
+  {
     id: 'microwave', name: 'Microwave', mass: 14, size: 0.2, spheres: corners(0.25, 0.145, 0.19, 0.045).concat([[0, 0, 0, 0.109]]), crush: 11000, sharpness: 1.3, friction: 0.55, restitution: 0.03, sound: 'tin',
     sheds: [{ part: 'door', mass: 2.2 }, { part: 'keys', mass: 0.5 }], build: M.microwave,
   },
