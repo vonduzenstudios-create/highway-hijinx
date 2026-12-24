@@ -3,4 +3,7 @@
 .dr-help { position: fixed; left: 28px; top: 24px; display: flex; flex-direction: column; gap: 6px; text-shadow: 0 1px 5px #000c; opacity: 0; transition: opacity .6s; pointer-events: none; }
 .dr-help span { display: flex; gap: 10px; }
 .dr-help kbd { font: inherit; font-weight: 700; min-width: 72px; }
-.dr-speed.on, .dr-help.on { opacity: 1; }
+.dr-speed.on, .dr-help.on, .dr-chase.on { opacity: 1; }
+.dr-chase { position: fixed; left: 50%; top: 26px; width: 180px; margin-left: -90px; text-align: center; font-size: 19px; font-weight: 700; text-shadow: 0 1px 6px #000c; opacity: 0; transition: opacity .3s; pointer-events: none; }
+.dr-chase i { display: block; height: 4px; margin-top: 5px; background: #fff; transform-origin: left; box-shadow: 0 0 4px #0009; }
+.dr-chase.bad i { background: #ff4a36; }

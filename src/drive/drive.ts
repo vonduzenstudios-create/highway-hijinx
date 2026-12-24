@@ -12,6 +12,9 @@ import { GRIPPY, Handling, type Wish } from './handling';
 /** The police, once they are after him. Moved, drawn and removed here; who drives them is their own business. */
 export interface Chase {
   readonly state: 'idle' | 'chase' | 'escaped' | 'caught';
+  /** 0..1: how near they are to arresting him, and to losing him. */
+  readonly hold: number;
+  readonly lost: number;
   start(ctx: GameContext, car: Vehicle): void;
   preStep(ctx: GameContext, dt: number): void;
   /** Off the road, all of them. */
@@ -36,8 +39,8 @@ export interface DriveHost {
 
 /** Metres to go when nobody comes after him, and the most seconds that may take. */
 const FAR_ENOUGH = 1700, LONG_ENOUGH = 100;
-/** Metres driven before the police turn up. */
-const HEAD_START = 260;
+/** Metres driven before the police turn up, or the most seconds. */
+const HEAD_START = 260, HESITATION = 22;
 /** Seconds of the last look at him driving off, or at the wreck. */
 const LAST_LOOK = 6;
 /** How much of a bend the player has to steer against. The rest comes for free. */
@@ -115,7 +118,7 @@ export class Drive implements DriveAct, System {
     this.look.yaw = this.look.pitch = 0; this.lean.set(0, 0, 0);
     this.letGo(); this.handling.reset();
     from.car.tune = 1.9; from.car.grip = GRIPPY; from.car.controls.hazards = false;
-    from.figure.headless = true;
+    from.figure.headless = true; this.shade(false);
     this.host.environment.endless = true; bending.amount = 1;
     this.host.traffic.follow(ctx, from.car);
     this.window?.enter(ctx, from.car);
@@ -136,10 +139,10 @@ export class Drive implements DriveAct, System {
     const v = this.car;
     if (!v || this.ending >= 0) return;
     this.time += dt; this.gone += Math.max(0, (v.position.z - this.at) * v.dir); this.at = v.position.z;
-    if (this.from!.pursued && this.chase && !this.chased && this.gone > HEAD_START) { this.chased = true; this.chase.start(ctx, v); }
     // A dead engine, or a car on its roof. Rolling on is still driving.
     const finished = !v.engineAlive || v.up.y < 0.35 || v.wheels.filter((w) => w.attached).length < 3;
     this.stuck = finished && v.speed < (v.engineAlive ? 2 : 9) ? this.stuck + dt : 0;
+    if (this.from!.pursued && this.chase && !this.chased && (this.gone > HEAD_START || this.time > HESITATION || this.stuck > 0)) { this.chased = true; this.chase.start(ctx, v); }
     if (this.chased) {
       const s = this.chase!.state;
       if (s === 'escaped' || s === 'caught') this.end(ctx, s === 'caught' ? 'caught' : 'away');
@@ -191,6 +194,7 @@ export class Drive implements DriveAct, System {
     from.runner.update(dt); from.figure.follow(from.runner); from.figure.group.visible = true;
     if (outside) this.lastLook(v, view); else this.eyes(ctx, v, dt, view);
     this.hud?.speed(v.velocity.dot(v.forward));
+    this.hud?.police(this.chased && this.ending < 0 ? this.chase!.hold : 0, this.chased && this.ending < 0 ? this.chase!.lost : 0);
     if (this.ending < 0) { this.dark = Math.max(0, this.dark - dt / FADE); return; }
     if (this.outcome === 'caught') {
       this.told = true;
@@ -240,10 +244,13 @@ export class Drive implements DriveAct, System {
   clear(): void {
     this.letGo();
     this.hud?.show(false);
-    if (this.from) this.from.figure.headless = false;
+    if (this.from) { this.from.figure.headless = false; this.shade(true); }
     if (this.car) { this.car.controls.throttle = 0; this.car.controls.brake = 1; this.car.controls.steer = 0; this.car.controls.handbrake = false; }
     this.car = this.from = null;
   }
+
+  /** Inside the car his shadow is lost in that of the roof, and costs a quarter million triangles. */
+  private shade(on: boolean): void { this.from!.figure.group?.traverse((o) => { o.castShadow = on; }); }
 
   /** Back to the road at the bridge, for a fresh round. */
   reset(ctx: GameContext): void {
