@@ -1,12 +1,14 @@
 import {
-  BoxGeometry, BufferGeometry, Color, CylinderGeometry, DynamicDrawUsage, Group, InstancedMesh, Matrix4, MeshStandardMaterial, Quaternion, SphereGeometry,
+  BoxGeometry, type BufferGeometry, Color, CylinderGeometry, DynamicDrawUsage, Group, InstancedMesh, Matrix4, MeshStandardMaterial, Quaternion, SphereGeometry,
   TorusGeometry, Vector3, type PerspectiveCamera,
 } from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import type { GameContext } from '../core/context';
 import type { Vehicle } from '../vehicles/vehicle';
+import { bagAt, bagFront, Bags, headBall, type BagShape } from './people/airbag';
 import { Crowd, MAX_PEOPLE, type Figure } from './people/crowd';
-import { Face } from './people/face';
+import { Face, Flesh } from './people/face';
+import { fit, Flight, Opticians, pair, type Pair } from './people/glasses';
 import { FootBody } from './people/onfoot';
 import { bone, BONES, FACE, Pose } from './people/rig';
 import { handTurn, SeatedBody, WHEEL, type SeatedWish } from './people/seated';
@@ -15,22 +17,37 @@ import type { Person } from './person';
 /** Shirt dyes: mostly washed-out blues, greys and whites, like a real queue of traffic. */
 const SHIRT = [0x3b4a63, 0x8c3432, 0xd9d6cf, 0x2a2c31, 0x55705a, 0xb8a064, 0x6d8aa6, 0x9b9a95, 0x5e4a63, 0xc9b8a0, 0x274a4a, 0xb5653f];
 
-const Q = new Quaternion(), P = new Vector3(), S = new Vector3(), M = new Matrix4(), B = new Matrix4(), L = new Vector3(), ONE = new Vector3(1, 1, 1), X = new Vector3(1, 0, 0), Z = new Vector3(0, 0, 1);
+const Q = new Quaternion(), P = new Vector3(), S = new Vector3(), M = new Matrix4(), B = new Matrix4(), L = new Vector3(), ONE = new Vector3(1, 1, 1), X = new Vector3(1, 0, 0), UP = new Vector3(0, 1, 0), Z = new Vector3(0, 0, 1);
+const E = new Vector3(), C = new Vector3(), HEAD_BALL = new Matrix4(), INV = new Matrix4(), BAG: BagShape = { depth: 0, radius: 0, pressure: 0, slack: 0, sag: 0 };
 
 /** What is drawn for one person: the figure and the things round them. Everything a recording keeps. */
 interface Shown {
   car: Vehicle; figure: Figure;
   /** The car's frame, where the seat has ended up in it, and the front wheels' angle. */
   frame: Matrix4; seat: Vector3; steer: number;
-  /** How full the airbag is and whether it has sagged. */
-  bag: number; sag: number;
+  /** Game time the airbag fired, or -1. Its shape follows from that alone. */
+  fired: number;
   phone: boolean;
+  glasses: Pair;
 }
-/** Everyone at one moment. Numbers are packed: a recording holds hundreds of these. */
-export interface PeopleFrame { cars: Vehicle[]; models: Uint8Array; tints: Float32Array; rot: Int16Array; num: Float32Array }
-const NUM = 16 + 3 + FACE.length + 16 + 3 + 5;
+/**
+ * Everyone at one moment. Numbers are packed: a recording holds hundreds of these. A face in an
+ * airbag moves too fast for one moment a frame, so `fine` holds the steps since the last one.
+ */
+export interface PeopleFrame { t: number; cars: Vehicle[]; models: Uint8Array; tints: Float32Array; rot: Int16Array; num: Float32Array; fine: Map<Vehicle, Row[]> | null }
+/** One person at one instant. */
+interface Row { t: number; rot: Int16Array; num: Float32Array }
+/** Where things are in `num`: two matrices, then the body, then what is round it. */
+const BODY = 32, FLESH = 7, NUM = BODY + 3 + FACE.length + FLESH + 3 + 4 + 7 + 5;
+/** Seconds after firing that are recorded finely, and the length of a step. */
+const FINE = 0.9, STEP = 0.0026;
 
-interface Actor { shown: Shown; seat: SeatedBody; foot: FootBody; face: Face; wish: SeatedWish; look: Vector3; bent: number }
+interface Actor {
+  shown: Shown; seat: SeatedBody; foot: FootBody; face: Face; flesh: Flesh; flight: Flight; wish: SeatedWish; look: Vector3; bent: number;
+  /** The bag has met the face. */
+  met: boolean;
+  rows: Row[];
+}
 
 const plastic = (color: number, roughness: number) => new MeshStandardMaterial({ color, roughness });
 
@@ -39,18 +56,6 @@ function wheelGeometry(): BufferGeometry {
   const hub = new SphereGeometry(0.068, 14, 8).scale(1, 0.92, 0.42).translate(0, 0, 0.008);
   const column = new CylinderGeometry(0.036, 0.045, 0.2, 14).rotateX(Math.PI / 2).translate(0, 0, 0.11);
   return mergeGeometries([new TorusGeometry(r, 0.0155, 8, 32), spoke(-0.12), spoke(Math.PI + 0.12), spoke(-Math.PI / 2), hub, column])!;
-}
-
-/** A cushion with sewn edges and a few folds. */
-function bagGeometry(): BufferGeometry {
-  const g = new SphereGeometry(1, 28, 20), p = g.getAttribute('position');
-  for (let i = 0; i < p.count; i++) {
-    const x = p.getX(i), y = p.getY(i), z = p.getZ(i), a = Math.atan2(y, x), rim = Math.hypot(x, y);
-    const fold = 1 + 0.035 * Math.sin(a * 11) * rim ** 4 + 0.02 * Math.sin(a * 5 + z * 4) * rim;
-    p.setXYZ(i, x * fold, y * fold, Math.sign(z) * Math.abs(z) ** 0.8 + 0.03 * Math.sin(x * 9 + y * 5) * (1 - rim));
-  }
-  g.computeVertexNormals();
-  return g;
 }
 
 /** Draws everyone: in the seat with a wheel and airbag in front of them, or out on the road. */
@@ -63,16 +68,15 @@ export class DriverFigures {
   private replayed: Shown[] = [];
   /** Whose head to leave out, because the camera is inside it. */
   pointOfView: Vehicle | null = null;
-  private wheels: InstancedMesh; private bags: InstancedMesh; private phones: InstancedMesh;
+  private wheels: InstancedMesh; private phones: InstancedMesh; private bags: Bags; private glasses: Opticians;
 
   constructor() {
     const mesh = (g: BufferGeometry, m: MeshStandardMaterial) => {
       const o = new InstancedMesh(g, m, MAX_PEOPLE); o.count = 0; o.frustumCulled = false; o.instanceMatrix.setUsage(DynamicDrawUsage); this.group.add(o); return o;
     };
     this.wheels = mesh(wheelGeometry(), plastic(0x0c0c0e, 0.55));
-    this.bags = mesh(bagGeometry(), plastic(0xcfccc4, 0.9));
     this.phones = mesh(new BoxGeometry(0.072, 0.15, 0.009), plastic(0x08080a, 0.25));
-    this.bags.castShadow = true;
+    this.bags = new Bags(this.group, 40); this.glasses = new Opticians(this.group, MAX_PEOPLE);
     this.group.add(this.crowd.group);
   }
 
@@ -90,15 +94,17 @@ export class DriverFigures {
       this.pose(ctx, p, a, dt);
       this.list.push(a.shown);
     }
-    this.draw(this.list, ctx.camera);
+    this.draw(this.list, ctx.camera, ctx.time);
   }
 
   private hire(p: Person): Actor {
     const figure = blank(p.cast); figure.tint.set(SHIRT[Math.floor(p.quirk * 997) % SHIRT.length]);
+    const glasses = pair();
+    if (p.glasses) { glasses.state = 1; glasses.style = p.glasses; glasses.color = p.tint; fit(glasses, this.crowd.models[p.cast].glasses); }
     return {
-      shown: { car: p.car, figure, frame: p.car.matrix, seat: new Vector3(), steer: 0, bag: 0, sag: 0, phone: false },
-      seat: new SeatedBody(), foot: new FootBody(p.quirk), face: new Face(1 + Math.floor(p.quirk * 1e6)),
-      wish: { look: null, tone: 1, guard: 0, stiff: 0, duck: 0, spare: 'wheel', bag: 0 }, look: new Vector3(), bent: -1,
+      shown: { car: p.car, figure, frame: p.car.matrix, seat: new Vector3(), steer: 0, fired: -1, phone: false, glasses },
+      seat: new SeatedBody(), foot: new FootBody(p.quirk), face: new Face(1 + Math.floor(p.quirk * 1e6)), flesh: new Flesh(), flight: new Flight(),
+      wish: { look: null, tone: 1, guard: 0, stiff: 0, duck: 0, spare: 'wheel', bag: null, fired: 0 }, look: new Vector3(), bent: -1, met: false, rows: [],
     };
   }
 
@@ -106,10 +112,7 @@ export class DriverFigures {
   private pose(ctx: GameContext, p: Person, a: Actor, dt: number): void {
     const { shown, face, wish } = a, { figure } = shown, pose = figure.pose, v = p.car, b = p.brain, sk = this.crowd.models[p.cast].skeleton;
     if (a.bent !== v.body.deformVersion) { a.bent = v.body.deformVersion; seatIn(v, shown.seat); }
-    const since = b.airbagAt < 0 ? -1 : ctx.time - b.airbagAt;
-    // Full in 40 milliseconds, soft again before the car has stopped, then a limp sack.
-    shown.bag = since < 0 ? 0 : since < 0.04 ? since / 0.04 : 0.24 + 0.76 * Math.exp(-Math.max(0, since - 0.12) * 2.6);
-    shown.sag = since > 0.1 ? 1 - shown.bag : 0;
+    shown.fired = b.airbagAt;
     shown.steer = v.controls.steer;
     if (p.state === 'seat') {
       const dazed = b.dazed(ctx), out = !p.conscious, dread = b.dread(ctx), scream = ctx.time < p.screamUntil;
@@ -119,27 +122,82 @@ export class DriverFigures {
       wish.stiff = b.steering !== 'none' ? 1 : 0;
       wish.duck = dazed ? 0 : dread;
       wish.spare = b.distracted ? 'lap' : v.crashed && !dazed && b.injury > 0.12 ? 'head' : v.controls.horn && b.steering === 'none' ? 'horn' : 'wheel';
-      wish.bag = shown.bag > 0.24 ? shown.bag : 0;
       const g = p.gaze ?? b.gaze;
       wish.look = g && !dazed ? v.toLocal(g, a.look) : null;
       face.look = out ? 'out' : dazed ? 'dazed' : dread > 0.85 || (b.mood === 'brace' && !scream) ? 'brace' : scream || b.steering !== 'none' ? 'fear' : v.crashed ? (b.injury > 0.3 ? 'pain' : 'worried')
         : b.mood === 'alert' ? 'alert' : b.mood === 'panic' ? 'fear' : v.controls.horn ? 'angry' : b.waiting > 6 ? (p.quirk > 0.5 ? 'worried' : 'angry') : 'calm';
       face.voice = out ? 0 : scream ? 1 : v.controls.horn && b.waiting > 2 ? 0.8 : 0;
-      a.seat.update(v, sk, shown.seat, wish, dt, pose);
       figure.matrix.copy(v.matrix);
+      const since = b.airbagAt < 0 ? -1 : ctx.time - b.airbagAt, calm = face.look;
+      const n = since >= 0 && since < FINE && dt > 0 ? Math.ceil(dt / STEP) : 1, h = dt / n;
+      for (let i = 1; i <= n; i++) {
+        const t = ctx.time - dt + i * h, s = t - b.airbagAt;
+        wish.fired = b.airbagAt < 0 ? 0 : s; wish.bag = b.airbagAt < 0 || s <= 0 ? null : bagAt(s, BAG);
+        // Eyes shut before anyone knows why.
+        face.look = wish.bag && s < 0.34 && s > 0.018 ? 'struck' : calm;
+        a.seat.update(v, sk, shown.seat, wish, h, pose);
+        face.update(h, pose.face);
+        // The skull is flung about inside a car that is itself stopping.
+        a.flesh.step(h, L.copy(v.accel).clampLength(0, 400).applyQuaternion(Q.setFromRotationMatrix(v.matrix).invert()).add(a.seat.jolt), pose.rot[bone.head], a.seat.press, pose.flesh);
+        this.wear(ctx, p, a, h);
+        if (n > 1 && (i % 2 === 0 || i === n) && a.rows.length < 90) { const row = { t, rot: new Int16Array(BONES * 4), num: new Float32Array(NUM) }; pack(shown, row.rot, 0, row.num, 0); a.rows.push(row); }
+      }
     } else {
       face.look = p.look; face.voice = p.voice;
       a.foot.update(p, sk, this.crowd.motion, dt, pose);
       figure.matrix.copy(a.foot.matrix);
+      face.update(dt, pose.face);
+      a.flesh.step(dt, L.set(0, 0, 0), pose.rot[bone.head], 0, pose.flesh);
+      this.wear(ctx, p, a, dt);
     }
-    face.update(dt, pose.face);
     figure.indoors = p.state === 'seat' ? 1 : p.state === 'exit' ? 1 - Math.min(1, p.time / p.exitTime) : 0;
     shown.phone = p.state === 'seat' ? wish.spare === 'lap' : a.foot.phone;
   }
 
-  private draw(list: readonly Shown[], camera: PerspectiveCamera): void {
-    let bags = 0, phones = 0, wheels = 0;
-    list.forEach(({ car, figure, frame, seat, steer, bag, sag, phone }) => {
+  /** Glasses sit on the nose until a blow takes them off, then fly by themselves. Also tells when the bag lands. */
+  private wear(ctx: GameContext, p: Person, a: Actor, dt: number): void {
+    const { shown, flight } = a, g = shown.glasses, { pose } = shown.figure, v = p.car, model = this.crowd.models[p.cast], seated = p.state === 'seat';
+    const head = pose.pos[bone.head], turn = pose.rot[bone.head];
+    const lost = seated && !a.met && a.seat.press > 0.15;
+    if (lost) {
+      a.met = true;
+      ctx.events.emit('airbagHitFace', { vehicle: v, position: P.copy(head).applyMatrix4(v.matrix).clone(), glasses: g.state === 1 });
+    }
+    if (!g.state) return;
+    const spin = (p.quirk * 31) % 1 - 0.5, middle = -Math.sign(shown.seat.x) || 1;
+    if (g.state === 1) {
+      g.at.copy(model.glasses.bridge).sub(model.skeleton.rest[bone.head]).applyQuaternion(turn).add(head);
+      g.turn.copy(turn);
+      if (lost) {
+        // The bag rides up the face and takes them along: up, back over the brow and toward the middle of the car.
+        g.state = 2;
+        flight.v.set(middle * (1.5 + spin), 2.3 + spin * 0.6, -0.4);
+        flight.spin.set(-20 + spin * 10, middle * 13, middle * -(11 + spin * 12));
+      } else if (seated && v.accel.length() > 170 && p.quirk * 13 % 1 < 0.6 && (a.met || v.accel.dot(v.forward) > -90 || (v as { airbags?: boolean }).airbags === false)) {
+        g.state = 2; flight.v.copy(v.accel).applyQuaternion(Q.setFromRotationMatrix(v.matrix).invert()).multiplyScalar(-0.012).clampLength(0, 3).add(S.set(0, 0.8, 0));
+        flight.spin.set(7, spin * 12, spin * 14);
+      } else if (p.state === 'fallen') {
+        g.at.applyMatrix4(shown.figure.matrix); g.turn.premultiply(Q.setFromRotationMatrix(shown.figure.matrix));
+        g.state = 3; flight.v.set(spin * 2, 1.6, spin).addScaledVector(v.velocity, 0.2); flight.spin.set(6, spin * 10, 5);
+      }
+      return;
+    }
+    if (dt <= 0) return;
+    if (g.state === 3) { flight.step(g, dt, S.set(0, 0, 0), UP, null, null); return; }
+    Q.setFromRotationMatrix(v.matrix).invert();
+    flight.step(g, dt, E.copy(v.accel).clampLength(0, 260).applyQuaternion(Q), C.set(0, 1, 0).applyQuaternion(Q), v, seated ? S.set(0, 0.03, 0.01).applyQuaternion(turn).add(head) : null);
+    const s = ctx.time - shown.fired;
+    if (shown.fired < 0 || s > 0.5) return;
+    // The bag throws them back out.
+    const cs = Math.cos(WHEEL.tilt), sn = Math.sin(WHEEL.tilt), y = g.at.y - shown.seat.y - WHEEL.y, z = g.at.z - shown.seat.z - WHEEL.z;
+    const deep = z * cs - y * sn + bagFront(BAG, g.at.x - shown.seat.x, y * cs + z * sn) + 0.02;
+    if (deep > 0.02 && z < 0) { E.set(0, sn, -cs); g.at.addScaledVector(E, deep * 0.5); flight.v.addScaledVector(E, Math.max(0, 1.4 * BAG.pressure - flight.v.dot(E))); }
+  }
+
+  private draw(list: readonly Shown[], camera: PerspectiveCamera, time: number): void {
+    let phones = 0, wheels = 0;
+    this.bags.begin(); this.glasses.begin();
+    list.forEach(({ car, figure, frame, seat, steer, fired, phone, glasses }) => {
       const { pose } = figure;
       figure.headless = car === this.pointOfView;
       if (phone) {
@@ -150,56 +208,61 @@ export class DriverFigures {
         M.premultiply(B.compose(pose.pos[h], pose.rot[h], ONE)).premultiply(figure.matrix);
         this.phones.setMatrixAt(phones++, M);
       }
-      const e = frame.elements, near = Math.hypot(e[12] - camera.position.x, e[14] - camera.position.z);
+      const e = frame.elements, near = Math.hypot(e[12] - camera.position.x, e[14] - camera.position.z), bag = fired >= 0 && time > fired;
+      if (glasses.state && near < 45 && !(figure.headless && glasses.state === 1)) this.glasses.add(glasses, glasses.state === 1 ? figure.matrix : glasses.state === 2 ? frame : null);
       if (near > 60 && !bag) return;
-      M.compose(P.set(seat.x, seat.y + WHEEL.y, seat.z + WHEEL.z), Q.setFromAxisAngle(X, WHEEL.tilt), ONE).premultiply(frame);
-      if (bag > 0) {
-        const w = 0.3 * Math.sqrt(bag), deep = Math.max(0.035, 0.16 * bag);
-        B.makeScale(w, w * (1.15 - 0.15 * bag), deep).setPosition(0, -0.09 * sag, -0.03 - deep);
-        this.bags.setMatrixAt(bags++, B.premultiply(M));
-      }
+      // The wheel in the car's frame, then in the world.
+      M.compose(P.set(seat.x, seat.y + WHEEL.y, seat.z + WHEEL.z), Q.setFromAxisAngle(X, WHEEL.tilt), ONE);
+      if (bag) {
+        const inside = figure.indoors > 0.99, b = bagAt(time - fired, BAG), h = pose.rot[bone.head];
+        INV.copy(M).invert();
+        M.premultiply(frame);
+        if (inside) {
+          // Seen from inside the head, the cloth stops a little way in front of the eyes.
+          E.addVectors(pose.pos[bone.eyeL], pose.pos[bone.eyeR]).multiplyScalar(0.5).add(P.set(0, 0, figure.headless ? 0.07 : 0).applyQuaternion(h));
+          headBall(E, h, INV, HEAD_BALL);
+          C.set(0, 0.06, 0).applyQuaternion(pose.rot[bone.chest]).add(pose.pos[bone.chest]).applyMatrix4(INV);
+        }
+        this.bags.add(M, b, inside ? HEAD_BALL : null, inside ? C : null, near < 7);
+      } else M.premultiply(frame);
       this.wheels.setMatrixAt(wheels++, M.multiply(B.makeRotationAxis(Z, -handTurn(steer))));
     });
     this.crowd.draw(list.map((s) => s.figure), camera);
-    for (const [m, n] of [[this.wheels, wheels], [this.bags, bags], [this.phones, phones]] as const) { m.count = n; m.visible = n > 0; m.instanceMatrix.needsUpdate = true; }
+    this.bags.end(); this.glasses.end();
+    for (const [m, n] of [[this.wheels, wheels], [this.phones, phones]] as const) { m.count = n; m.visible = n > 0; m.instanceMatrix.needsUpdate = true; }
   }
 
   /** Copies what is on screen now, for showing it again later. */
-  capture(): PeopleFrame {
-    const n = this.list.length, f: PeopleFrame = { cars: [], models: new Uint8Array(n), tints: new Float32Array(n * 3), rot: new Int16Array(n * BONES * 4), num: new Float32Array(n * NUM) };
-    this.list.forEach((s, i) => {
-      const { pose, matrix, tint, model, indoors } = s.figure;
-      f.cars.push(s.car); f.models[i] = model; tint.toArray(f.tints, i * 3);
-      pose.rot.forEach((q, b) => { const o = (i * BONES + b) * 4; f.rot[o] = q.x * 32767; f.rot[o + 1] = q.y * 32767; f.rot[o + 2] = q.z * 32767; f.rot[o + 3] = q.w * 32767; });
-      f.num.set([...matrix.elements, ...pose.hips.toArray(), ...pose.face, ...s.frame.elements, ...s.seat.toArray(), s.steer, s.bag, s.sag, s.phone ? 1 : 0, indoors], i * NUM);
-    });
+  capture(time: number): PeopleFrame {
+    const n = this.list.length, f: PeopleFrame = {
+      t: time, cars: [], models: new Uint8Array(n), tints: new Float32Array(n * 3), rot: new Int16Array(n * BONES * 4), num: new Float32Array(n * NUM), fine: null,
+    };
+    this.list.forEach((s, i) => { f.cars.push(s.car); f.models[i] = s.figure.model; s.figure.tint.toArray(f.tints, i * 3); pack(s, f.rot, i * BONES * 4, f.num, i * NUM); });
+    for (const a of this.actors.values()) if (a.rows.length) { (f.fine ??= new Map()).set(a.shown.car, a.rows); a.rows = []; }
     return f;
   }
 
-  /** Draws people part way between two captured moments. */
-  playback(a: PeopleFrame, b: PeopleFrame, t: number, camera: PerspectiveCamera): void {
+  /** Draws people part way between two captured moments. `time` is the game time of the picture. */
+  playback(a: PeopleFrame, b: PeopleFrame, t: number, time: number, camera: PerspectiveCamera): void {
     if (!this.ready) return;
     this.replayed.length = 0;
     a.cars.forEach((car, i) => {
-      const s = (this.pool[i] ??= { car, figure: blank(0), frame: new Matrix4(), seat: new Vector3(), steer: 0, bag: 0, sag: 0, phone: false });
-      const j = b.cars[i] === car ? i : b.cars.indexOf(car), k = j < 0 ? 0 : t, J = Math.max(0, j), { figure } = s, { pose } = figure;
-      const x = (n: number) => a.num[i * NUM + n] * (1 - k) + (j < 0 ? 0 : b.num[J * NUM + n] * k);
+      const s = (this.pool[i] ??= { car, figure: blank(0), frame: new Matrix4(), seat: new Vector3(), steer: 0, fired: -1, phone: false, glasses: pair() });
+      const j = b.cars[i] === car ? i : b.cars.indexOf(car), { figure } = s;
       s.car = car; figure.model = a.models[i]; figure.tint.fromArray(a.tints, i * 3);
-      for (let q = 0; q < BONES; q++) {
-        const o = (i * BONES + q) * 4, r = pose.rot[q].set(a.rot[o], a.rot[o + 1], a.rot[o + 2], a.rot[o + 3]).normalize();
-        if (k > 0) { const e = (J * BONES + q) * 4; r.slerp(Q.set(b.rot[e], b.rot[e + 1], b.rot[e + 2], b.rot[e + 3]).normalize(), k); }
+      const from: Row = { t: a.t, rot: a.rot.subarray(i * BONES * 4), num: a.num.subarray(i * NUM) }, to: Row = j < 0 ? from : { t: b.t, rot: b.rot.subarray(j * BONES * 4), num: b.num.subarray(j * NUM) };
+      unpack(s, from.num, to.num, j < 0 ? 0 : t);
+      let p = from, q = to, k = j < 0 ? 0 : t;
+      const fine = a === b ? undefined : b.fine?.get(car);
+      if (fine) {
+        for (const r of fine) { if (r.t > time) { q = r; break; } p = r; }
+        k = q.t > p.t ? Math.max(0, Math.min(1, (time - p.t) / (q.t - p.t))) : 0;
       }
-      let n = 0;
-      for (let q = 0; q < 16; q++) figure.matrix.elements[q] = x(n++);
-      pose.hips.set(x(n++), x(n++), x(n++));
-      for (let q = 0; q < FACE.length; q++) pose.face[q] = x(n++);
-      for (let q = 0; q < 16; q++) s.frame.elements[q] = x(n++);
-      s.seat.set(x(n++), x(n++), x(n++));
-      s.steer = x(n++); s.bag = x(n++); s.sag = x(n++); s.phone = x(n++) > 0.5; figure.indoors = x(n++);
-      pose.solve(this.crowd.models[figure.model].skeleton);
+      unpackBody(s, p, q, k);
+      figure.pose.solve(this.crowd.models[figure.model].skeleton);
       this.replayed.push(s);
     });
-    this.draw(this.replayed, camera);
+    this.draw(this.replayed, camera, time);
   }
   private pool: Shown[] = [];
 
@@ -212,6 +275,43 @@ export class DriverFigures {
     rotation.setFromRotationMatrix(matrix).multiply(h).multiply(Q.set(0, 1, 0, 0));
     return true;
   }
+}
+
+function pack(s: Shown, rot: Int16Array, ro: number, num: Float32Array, no: number): void {
+  const { pose, matrix, indoors } = s.figure, g = s.glasses;
+  for (const q of pose.rot) { rot[ro++] = q.x * 32767; rot[ro++] = q.y * 32767; rot[ro++] = q.z * 32767; rot[ro++] = q.w * 32767; }
+  num.set(matrix.elements, no); num.set(s.frame.elements, no + 16); no += BODY;
+  pose.hips.toArray(num, no); num.set(pose.face, no + 3); no += 3 + FACE.length;
+  for (let i = 0; i < FLESH; i++) num[no++] = pose.flesh[i];
+  s.seat.toArray(num, no); no += 3;
+  num[no++] = s.steer; num[no++] = s.fired; num[no++] = s.phone ? 1 : 0; num[no++] = indoors;
+  g.at.toArray(num, no); g.turn.toArray(num, no + 3); no += 7;
+  num[no++] = g.state; num[no++] = g.style; num[no++] = g.color; num[no++] = g.wide; num[no] = g.long;
+}
+/** Where the car and the person's frame are. */
+function unpack(s: Shown, a: Float32Array, b: Float32Array, k: number): void {
+  for (let i = 0; i < 16; i++) { s.figure.matrix.elements[i] = a[i] + (b[i] - a[i]) * k; s.frame.elements[i] = a[i + 16] + (b[i + 16] - a[i + 16]) * k; }
+}
+/** Everything measured inside those frames. */
+function unpackBody(s: Shown, { rot: r, num: a }: Row, { rot: e, num: b }: Row, k: number): void {
+  const { pose } = s.figure, g = s.glasses;
+  for (let i = 0; i < BONES; i++) {
+    const o = i * 4, q = pose.rot[i].set(r[o], r[o + 1], r[o + 2], r[o + 3]).normalize();
+    if (k > 0) q.slerp(Q.set(e[o], e[o + 1], e[o + 2], e[o + 3]).normalize(), k);
+  }
+  let n = BODY;
+  const x = () => { const v = a[n] + (b[n] - a[n]) * k; n++; return v; };
+  pose.hips.set(x(), x(), x());
+  for (let i = 0; i < FACE.length; i++) pose.face[i] = x();
+  for (let i = 0; i < FLESH; i++) pose.flesh[i] = x();
+  s.seat.set(x(), x(), x());
+  s.steer = x(); s.fired = Math.max(a[n], b[n]); n++; s.phone = a[n++] > 0.5; s.figure.indoors = x();
+  // Worn and loose glasses are measured in different frames, so there is no way between them.
+  const same = a[n + 7] === b[n + 7];
+  g.at.fromArray(a, n); g.turn.fromArray(a, n + 3).normalize();
+  if (same && k > 0) { g.at.lerp(P.fromArray(b, n), k); g.turn.slerp(Q.fromArray(b, n + 3).normalize(), k); }
+  n += 7;
+  g.state = a[n] as Pair['state']; g.style = a[n + 1]; g.color = a[n + 2]; g.wide = a[n + 3]; g.long = a[n + 4];
 }
 
 const blank = (model: number): Figure => ({ model, pose: new Pose(), matrix: new Matrix4(), tint: new Color(), indoors: 0, headless: false });
