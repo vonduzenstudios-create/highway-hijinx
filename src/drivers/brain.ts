@@ -119,7 +119,7 @@ export class DriverBrain {
       ctx.events.emit('airbagFired', { vehicle: this.car, position: this.car.toWorld(this.car.spec.seat[0], 1, this.car.spec.seat[2] + 0.4) });
     }
     // The belt and bag take the edge off; past that, people get hurt.
-    const hurt = Math.min(1, Math.max(0, dv - 5.5) / 19);
+    const hurt = Math.min(1, Math.max(0, dv - 3.5) / 16);
     if (hurt > this.injury) this.injury = hurt;
     this.stunUntil = Math.max(this.stunUntil, ctx.time + Math.min(5, dv * 0.22));
   }
