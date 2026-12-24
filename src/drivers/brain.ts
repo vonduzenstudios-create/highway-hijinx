@@ -87,7 +87,7 @@ export class DriverBrain {
   private fright: Fright | null = null;
   private lastHit = -9;
   /** Cries out. The person in the seat gives it a voice. */
-  cry: ((kind: 'gasp' | 'scream' | 'groan', seconds: number) => void) | null = null;
+  cry: ((kind: 'gasp' | 'scream' | 'groan' | 'panic', seconds: number) => void) | null = null;
   /** Seconds of driving carefully left after something scary. */
   private wary = 0;
   private wobble: number;
@@ -192,7 +192,7 @@ export class DriverBrain {
     this.gaze.copy(at);
     if (this.mood === 'calm') this.mood = 'alert';
     ctx.events.emit('driverReacted', { vehicle: v, kind: 'notice', source: at });
-    this.cry?.('gasp', 0.3);
+    this.cry?.('panic', Math.max(0.3, seconds));
   }
 
   private instinct(ctx: GameContext, f: Fright, dt: number): void {
@@ -201,7 +201,6 @@ export class DriverBrain {
       f.acted = true; this.mood = 'panic'; this.plan = f.side ? 'swerve' : 'brake';
       ctx.events.emit('driverReacted', { vehicle: v, kind: 'panic', source: f.at });
       ctx.events.emit('driverReacted', { vehicle: v, kind: this.plan });
-      this.cry?.('scream', clamp(f.hit - t + 0.5, 0.6, 1.8));
       this.hornUntil = this.traits.impatience > 0.6 ? t + 1.2 : 0;
     }
     // Those who swerve ease off the brake a little without knowing it; the rest stand on it.
@@ -306,6 +305,8 @@ export class DriverBrain {
     this.mood = 'panic';
     if (this.traits.nerve > 0.35 && needed > 2) { this.hornUntil = t + 0.5 + ctx.random() * 1.4; ctx.events.emit('driverReacted', { vehicle: this.car, kind: 'horn' }); }
     ctx.events.emit('driverReacted', { vehicle: v, kind: this.plan });
+    // They can see they will not stop in time.
+    if (needed > 7) this.cry?.('panic', clamp((2 * here.gap) / Math.max(4, v.speed - here.speed), 0.3, 2));
   }
 
   private take(line: number): void {

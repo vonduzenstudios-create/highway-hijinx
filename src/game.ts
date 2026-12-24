@@ -16,7 +16,7 @@ import { Environment } from './world/environment';
 /** Most substeps in one frame. Past this the game slows down instead of stuttering. */
 const MAX_SUBSTEPS = 40;
 
-export interface GameOptions { seed?: number; pixelRatio?: number; shadowSize?: number }
+export interface GameOptions { seed?: number; pixelRatio?: number; shadowSize?: number; adaptive?: boolean }
 
 /** Wires the modules together and runs the clock. */
 export class Game {
@@ -30,7 +30,7 @@ export class Game {
   readonly player = new Player(this.items);
   /** After the player, so it can take over the camera; before effects and sound, which follow it. */
   readonly round: RoundSystem;
-  readonly effects = new Effects();
+  readonly effects = new Effects(this.items);
   readonly audio = new GameAudio();
   readonly catalog = CATALOG;
   /** Run order matters: drivers decide, traffic moves, then damage reads the contacts. */
@@ -50,6 +50,7 @@ export class Game {
   }
 
   async init(): Promise<void> {
+    await this.gfx.init();
     for (const s of this.systems) await s.init?.(this.ctx);
   }
 
@@ -81,5 +82,6 @@ export class Game {
     this.items.clear(this.ctx);
     this.traffic.restart(this.ctx);
     this.effects.clear();
+    this.audio.clear();
   }
 }

@@ -1,0 +1,28 @@
+import { LinearSRGBColorSpace, RepeatWrapping, SRGBColorSpace, Texture, TextureLoader, type ColorSpace } from 'three';
+
+const urls = import.meta.glob<string>('../assets/*.{jpg,webp}', { eager: true, query: '?url', import: 'default' });
+
+/** Colour in `c`; in `n`, normal x and y are red and green and roughness is blue. See scripts/bake-assets.py. */
+export interface Surface { c: Texture; n: Texture }
+
+/** Loads one picture from src/assets. A picture that fails to load comes back plain grey, so the game still runs. */
+export async function loadTexture(file: string, colorSpace: ColorSpace = SRGBColorSpace): Promise<Texture> {
+  let t: Texture;
+  try {
+    t = await new TextureLoader().loadAsync(urls[`../assets/${file}`]);
+  } catch {
+    console.warn(`could not load ${file}`);
+    const c = document.createElement('canvas'); c.width = c.height = 2;
+    const g = c.getContext('2d')!; g.fillStyle = '#8080c0'; g.fillRect(0, 0, 2, 2);
+    t = new Texture(c); t.needsUpdate = true;
+  }
+  t.colorSpace = colorSpace;
+  t.wrapS = t.wrapT = RepeatWrapping;
+  t.anisotropy = 8;
+  return t;
+}
+
+export async function loadSurface(name: string): Promise<Surface> {
+  const [c, n] = await Promise.all([loadTexture(`${name}_c.jpg`), loadTexture(`${name}_n.jpg`, LinearSRGBColorSpace)]);
+  return { c, n };
+}

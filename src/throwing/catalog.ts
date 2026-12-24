@@ -1,8 +1,11 @@
-import {
-  BoxGeometry, CylinderGeometry, Group, LatheGeometry, Mesh, MeshPhysicalMaterial, MeshStandardMaterial, SphereGeometry, Vector2,
-  type Object3D,
-} from 'three';
+import { Group, Mesh, MeshStandardMaterial, type Material, type Object3D } from 'three';
 import { rimGeometry, tyreGeometry } from '../vehicles/fleet';
+import * as M from './models';
+
+type Sphere = [number, number, number, number];
+
+/** What leaks out when it bursts. Paint and juice stick to whatever they land on. */
+export interface Spill { kind: 'paint' | 'juice' | 'powder' | 'foam' | 'water'; color: number; litres: number }
 
 /** Something the player can throw. Add an entry here and it shows up in the game. */
 export interface ItemDef {
@@ -11,15 +14,26 @@ export interface ItemDef {
   /** kg */ mass: number;
   /** Bounding radius-ish, metres. Sets dent width. */ size: number;
   /** Collision spheres: [x, y, z, radius]. At least four, not all in one plane. */
-  spheres: [number, number, number, number][];
+  spheres: Sphere[];
   /** 1 is blunt. Higher cuts glass and dents deeper. */
   sharpness: number;
   friction: number;
   restitution: number;
+  /** What it is made of, for the ear. Default stone. */
+  sound?: 'stone' | 'steel' | 'tin' | 'ceramic' | 'glass' | 'wet' | 'rubber' | 'wood' | 'soft';
+  /** Crumples: the force it takes to push it in, newtons. Omit for things that only break or bounce. */
+  crush?: number;
+  /** Named parts of the model that come off when it is hit hard, in order, with their mass. */
+  sheds?: { part: string; mass: number }[];
   /** Impulse (N·s) in one step that breaks it apart. Omit for unbreakable. */
   breakAt?: number;
-  /** What it turns into. */
+  /** Real pieces: cut the model into `count` shards, or let its `parts` fly. */
+  breaks?: { how: 'shatter' | 'parts'; count: number; inside: () => Material };
+  /** Crumbs that go with the break. */
   pieces?: { color: number; count: number; size: number; wet?: boolean };
+  spill?: Spill;
+  /** Under pressure: goes off with a bang. */
+  bursts?: boolean;
   build(): Object3D;
 }
 
@@ -29,73 +43,91 @@ const mesh = (g: ConstructorParameters<typeof Mesh>[0], m: ConstructorParameters
   return o;
 };
 
-const corners = (x: number, y: number, z: number, r: number): [number, number, number, number][] =>
-  [-1, 1].flatMap((a) => [-1, 1].flatMap((b) => [-1, 1].map((c) => [a * (x - r), b * (y - r), c * (z - r), r] as [number, number, number, number])));
+/** Eight spheres in the corners of a box of these half sizes. */
+export const corners = (x: number, y: number, z: number, r: number): Sphere[] =>
+  [-1, 1].flatMap((a) => [-1, 1].flatMap((b) => [-1, 1].map((c) => [a * (x - r), b * (y - r), c * (z - r), r] as Sphere)));
 
 /** Overlapping spheres that read as one ball. */
 const ball = (r: number) => corners(r * 0.88, r * 0.88, r * 0.88, r * 0.6);
 
-const ring = (r: number, tube: number, n: number): [number, number, number, number][] =>
+const ring = (r: number, tube: number, n: number): Sphere[] =>
   Array.from({ length: n }, (_, i) => {
     const a = (i / n) * Math.PI * 2;
     return [i % 2 ? tube * 0.25 : -tube * 0.25, Math.sin(a) * (r - tube), Math.cos(a) * (r - tube), tube];
   });
 
 export const wheelDef = (radius: number): ItemDef => ({
-  id: 'wheel', name: 'Wheel', mass: 21, size: radius * 0.7, spheres: ring(radius, 0.11, 10), sharpness: 0.8, friction: 0.8, restitution: 0.45,
+  id: 'wheel', name: 'Wheel', mass: 21, size: radius * 0.7, spheres: ring(radius, 0.11, 10), sharpness: 0.8, friction: 0.8, restitution: 0.45, sound: 'rubber',
   build() {
-    const g = new Group();
-    g.add(mesh(tyreGeometry(), new MeshStandardMaterial({ color: 0x121213, roughness: 0.92 })),
+    const g = new Group(), w = new Group();
+    w.add(mesh(tyreGeometry(), new MeshStandardMaterial({ color: 0x121213, roughness: 0.92 })),
       mesh(rimGeometry(), new MeshStandardMaterial({ color: 0xa9adb2, roughness: 0.32, metalness: 0.9 })));
-    g.scale.setScalar(radius);
+    w.scale.setScalar(radius); g.add(w);
     return g;
   },
 });
 
 export const CATALOG: ItemDef[] = [
-  {
-    id: 'bowling-ball', name: 'Bowling ball', mass: 7.2, size: 0.11, spheres: ball(0.11), sharpness: 1.35, friction: 0.25, restitution: 0.3,
-    build: () => mesh(new SphereGeometry(0.11, 40, 28), new MeshPhysicalMaterial({ color: 0x1a0a3a, roughness: 0.16, clearcoat: 1, clearcoatRoughness: 0.03 })),
-  },
+  { id: 'bowling-ball', name: 'Bowling ball', mass: 7.2, size: 0.11, spheres: ball(0.11), sharpness: 1.35, friction: 0.25, restitution: 0.3, build: M.bowlingBall },
   {
     id: 'cinder-block', name: 'Cinder block', mass: 16, size: 0.19, spheres: corners(0.1, 0.1, 0.2, 0.06).concat([[0, 0, 0, 0.09]]), sharpness: 1.7,
-    friction: 0.8, restitution: 0.08, breakAt: 110, pieces: { color: 0x8b8984, count: 26, size: 0.055 },
-    build() {
-      const g = new Group(), m = new MeshStandardMaterial({ color: 0x8b8984, roughness: 0.97 });
-      for (const x of [-0.083, 0.083]) g.add(mesh(new BoxGeometry(0.034, 0.2, 0.4), m).translateX(x));
-      for (const z of [-0.183, 0, 0.183]) g.add(mesh(new BoxGeometry(0.14, 0.2, 0.034), m).translateZ(z));
-      return g;
-    },
+    friction: 0.8, restitution: 0.05, breakAt: 110, breaks: { how: 'shatter', count: 16, inside: M.concrete }, pieces: { color: 0x8b8984, count: 60, size: 0.02 }, build: M.cinderBlock,
   },
   {
-    id: 'watermelon', name: 'Watermelon', mass: 8, size: 0.16, spheres: ball(0.15), sharpness: 0.7, friction: 0.5, restitution: 0.02,
-    breakAt: 45, pieces: { color: 0xc3202b, count: 34, size: 0.05, wet: true },
-    build: () => mesh(new SphereGeometry(0.15, 36, 26).scale(1, 1, 1.25), new MeshPhysicalMaterial({ color: 0x1d4a1c, roughness: 0.42, clearcoat: 0.4 })),
+    id: 'watermelon', name: 'Watermelon', mass: 8, size: 0.16, spheres: ball(0.16), sharpness: 0.7, friction: 0.5, restitution: 0.02, sound: 'wet',
+    breakAt: 45, breaks: { how: 'shatter', count: 13, inside: M.pulp }, pieces: { color: 0x9c1a22, count: 60, size: 0.03, wet: true },
+    spill: { kind: 'juice', color: 0x74101a, litres: 3 }, build: M.watermelon,
   },
   { ...wheelDef(0.33), id: 'tyre', name: 'Spare tyre' },
   {
-    id: 'paint-can', name: 'Paint can', mass: 5.5, size: 0.1, spheres: corners(0.09, 0.1, 0.09, 0.045), sharpness: 1.4, friction: 0.4, restitution: 0.2,
-    breakAt: 40, pieces: { color: 0xf0f0ea, count: 30, size: 0.045, wet: true },
-    build() {
-      const g = new Group();
-      g.add(mesh(new CylinderGeometry(0.085, 0.085, 0.19, 32), new MeshStandardMaterial({ color: 0xc8ccd0, roughness: 0.3, metalness: 0.9 })),
-        mesh(new CylinderGeometry(0.0862, 0.0862, 0.12, 32), new MeshStandardMaterial({ color: 0x1f5fa8, roughness: 0.6 })));
-      return g;
-    },
+    id: 'washing-machine', name: 'Washing machine', mass: 64, size: 0.36, spheres: corners(0.3, 0.43, 0.3, 0.07).concat([[0, 0, 0, 0.225]]), crush: 26000, sharpness: 1.3,
+    friction: 0.6, restitution: 0.03, sound: 'tin', sheds: [{ part: 'lid', mass: 3 }, { part: 'door', mass: 3.5 }, { part: 'back', mass: 1.5 }, { part: 'knob', mass: 0.1 }], build: M.washingMachine,
   },
   {
-    id: 'washing-machine', name: 'Washing machine', mass: 64, size: 0.36, spheres: corners(0.3, 0.42, 0.3, 0.1).concat([[0, 0, 0, 0.24]]), sharpness: 1.3,
-    friction: 0.5, restitution: 0.08,
-    build() {
-      const g = new Group(), white = new MeshPhysicalMaterial({ color: 0xeeeeec, roughness: 0.35, clearcoat: 0.6 });
-      const steel = new MeshStandardMaterial({ color: 0xb9bdc2, roughness: 0.25, metalness: 0.9 });
-      g.add(mesh(new BoxGeometry(0.6, 0.84, 0.6), white));
-      g.add(mesh(new LatheGeometry([[0.13, 0], [0.19, 0], [0.2, 0.03], [0.15, 0.035]].map(([a, b]) => new Vector2(a, b)), 36), steel).rotateX(Math.PI / 2).translateY(0.3));
-      g.add(mesh(new CylinderGeometry(0.15, 0.15, 0.02, 32), new MeshPhysicalMaterial({ color: 0x050608, roughness: 0.05, clearcoat: 1 })).rotateX(Math.PI / 2).translateY(0.305));
-      const panel = mesh(new BoxGeometry(0.56, 0.1, 0.01), new MeshStandardMaterial({ color: 0x2a2c30, roughness: 0.4 }));
-      panel.position.set(0, 0.35, 0.302);
-      g.add(panel);
-      return g;
-    },
+    id: 'toilet', name: 'Toilet', mass: 26, size: 0.28, spheres: corners(0.19, 0.38, 0.29, 0.1).concat([[0, 0, 0, 0.16]]), sharpness: 1.5, friction: 0.45, restitution: 0.04, sound: 'ceramic',
+    breakAt: 110, breaks: { how: 'shatter', count: 22, inside: M.china }, pieces: { color: 0xf0ede4, count: 90, size: 0.018 }, spill: { kind: 'water', color: 0x2a2f33, litres: 2 }, build: M.toilet,
   },
+  {
+    id: 'paint-can', name: 'Paint can', mass: 6.8, size: 0.1, spheres: corners(0.085, 0.096, 0.085, 0.032).concat([[0, 0, 0, 0.064]]), crush: 6500, sharpness: 1.4, friction: 0.4, restitution: 0.05, sound: 'tin',
+    sheds: [{ part: 'lid', mass: 0.15 }, { part: 'handle', mass: 0.1 }], breakAt: 38, spill: { kind: 'paint', color: 0x0f5fc4, litres: 5 }, build: () => M.paintCan(0x0f5fc4),
+  },
+  {
+    id: 'television', name: 'Old TV', mass: 24, size: 0.26, spheres: corners(0.31, 0.23, 0.22, 0.09).concat([[0, 0, 0, 0.18]]), sharpness: 1.3, friction: 0.55, restitution: 0.03, sound: 'glass',
+    breakAt: 105, bursts: true, breaks: { how: 'shatter', count: 18, inside: M.plasticInside }, pieces: { color: 0x24302b, count: 80, size: 0.016 }, build: M.television,
+  },
+  {
+    id: 'flour', name: 'Bag of flour', mass: 10, size: 0.18, spheres: corners(0.14, 0.21, 0.08, 0.05).concat([[0, 0, 0, 0.06]]), crush: 1500, sharpness: 0.4, friction: 0.7, restitution: 0.01, sound: 'soft',
+    breakAt: 45, spill: { kind: 'powder', color: 0xf4efe2, litres: 14 }, build: M.flourBag,
+  },
+  {
+    id: 'trolley', name: 'Shopping trolley', mass: 28, size: 0.36, spheres: corners(0.27, 0.45, 0.48, 0.05).concat([[0, 0, 0, 0.203]]), crush: 5200, sharpness: 1.2, friction: 0.4, restitution: 0.05, sound: 'tin', build: M.trolley,
+  },
+  {
+    id: 'anvil', name: 'Anvil', mass: 75, size: 0.14, spheres: corners(0.09, 0.145, 0.2, 0.05).concat([[0, 0, 0, 0.07]]), sharpness: 2.2, friction: 0.5, restitution: 0.06, sound: 'steel', build: M.anvil,
+  },
+  {
+    id: 'microwave', name: 'Microwave', mass: 14, size: 0.2, spheres: corners(0.25, 0.145, 0.19, 0.045).concat([[0, 0, 0, 0.109]]), crush: 11000, sharpness: 1.3, friction: 0.55, restitution: 0.03, sound: 'tin',
+    sheds: [{ part: 'door', mass: 2.2 }, { part: 'keys', mass: 0.5 }], build: M.microwave,
+  },
+  {
+    id: 'extinguisher', name: 'Fire extinguisher', mass: 9.5, size: 0.13, spheres: [-0.16, 0, 0.16].flatMap((y) => [[0.03, y, 0, 0.06], [-0.03, y, 0, 0.06], [0, y, 0.03, 0.06], [0, y, -0.03, 0.06]] as Sphere[]),
+    sharpness: 1.6, friction: 0.35, restitution: 0.18, sound: 'steel', breakAt: 85, bursts: true, spill: { kind: 'foam', color: 0xf3f4f2, litres: 40 }, build: M.extinguisher,
+  },
+  {
+    id: 'pallet', name: 'Pallet', mass: 17, size: 0.34, spheres: corners(0.4, 0.07, 0.4, 0.05).concat([[0, 0, 0, 0.06]]), sharpness: 1.1, friction: 0.65, restitution: 0.12, sound: 'wood',
+    breakAt: 95, breaks: { how: 'parts', count: 12, inside: M.clay }, pieces: { color: 0xa9824f, count: 40, size: 0.025 }, build: M.pallet,
+  },
+  {
+    id: 'sofa', name: 'Sofa', mass: 42, size: 0.5, spheres: corners(0.77, 0.37, 0.38, 0.12).concat([[0, 0, 0, 0.277]]), crush: 3800, sharpness: 0.5, friction: 0.85, restitution: 0.02, sound: 'wood',
+    sheds: [{ part: 'cushionL', mass: 2 }, { part: 'cushionR', mass: 2 }], build: M.sofa,
+  },
+  {
+    id: 'gnome', name: 'Garden gnome', mass: 3.2, size: 0.12, spheres: corners(0.08, 0.2, 0.08, 0.05), sharpness: 1.4, friction: 0.5, restitution: 0.05, sound: 'ceramic',
+    breakAt: 14, breaks: { how: 'shatter', count: 14, inside: M.clay }, pieces: { color: 0xc9a58c, count: 40, size: 0.012 }, build: M.gnome,
+  },
+  {
+    id: 'bottle', name: 'Beer bottle', mass: 0.9, size: 0.06, spheres: corners(0.034, 0.12, 0.034, 0.026), sharpness: 2, friction: 0.35, restitution: 0.1, sound: 'glass',
+    breakAt: 3, breaks: { how: 'shatter', count: 12, inside: M.greenGlass }, pieces: { color: 0x3b7a45, count: 50, size: 0.009 }, spill: { kind: 'juice', color: 0x8a6a2e, litres: 0.4 }, build: M.bottle,
+  },
+  { id: 'cone', name: 'Traffic cone', mass: 3.4, size: 0.2, spheres: [...corners(0.19, 0.04, 0.19, 0.035).map(([x, y, z, r]) => [x, y - 0.13, z, r] as Sphere), [0, 0.5, 0, 0.03], [0.02, 0.54, 0, 0.03]], sharpness: 0.4, friction: 0.8, restitution: 0.3, sound: 'rubber', build: M.cone },
 ];

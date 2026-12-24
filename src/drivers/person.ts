@@ -103,8 +103,8 @@ export class Person {
   get conscious(): boolean { return this.brain.injury < 0.85; }
 
   private enter(s: Person['state']): void { this.state = s; this.time = 0; }
-  private say(ctx: GameContext, kind: 'gasp' | 'scream' | 'shout' | 'groan', seconds: number): void {
-    ctx.events.emit('voice', { kind, position: this.position, pitch: this.pitch, seconds });
+  private say(ctx: GameContext, kind: 'gasp' | 'scream' | 'shout' | 'groan' | 'panic', seconds: number): void {
+    ctx.events.emit('voice', { kind, position: this.position, pitch: this.pitch, seconds, vehicle: this.state === 'seat' ? this.car : undefined });
   }
 
   step(ctx: GameContext, scene: Scene, dt: number): void {
@@ -112,7 +112,7 @@ export class Person {
     this.brain.cry ??= (kind, seconds) => {
       if (!this.conscious) return;
       this.say(ctx, kind, seconds);
-      if (kind === 'scream') this.screamUntil = ctx.time + seconds;
+      if (kind === 'scream' || kind === 'panic') this.screamUntil = ctx.time + seconds + 0.3;
     };
     switch (this.state) {
       case 'seat': this.seated(ctx, scene); break;

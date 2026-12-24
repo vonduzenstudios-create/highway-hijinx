@@ -27,14 +27,20 @@ export interface GameEvents {
   lampBroke: { vehicle: Vehicle; front: boolean; point: Vector3 };
   wheelDetached: { vehicle: Vehicle; wheel: Wheel };
   engineDied: { vehicle: Vehicle };
+  /** A panel tore off. */
+  partDetached: { vehicle: Vehicle; part: string; point: Vector3; velocity: Vector3 };
+  fireStarted: { vehicle: Vehicle; point: Vector3 };
+  airbagFired: { vehicle: Vehicle; position: Vector3 };
+  /**
+   * Someone cries out. pitch is their speaking voice, Hz: about 110 for a man, 210 for a woman.
+   * For 'panic', seconds is how long until the thing they are afraid of hits. `vehicle` is the car they sit in.
+   */
+  voice: { kind: 'gasp' | 'scream' | 'shout' | 'groan' | 'panic'; position: Vector3; pitch: number; seconds: number; vehicle?: Vehicle; seed?: number };
   /**
    * What a driver just did. 'notice' is the moment they see something coming, 'panic' the moment they
    * act on it, 'hit' the moment they are struck. `source` is what they are looking at or hit by.
    */
   driverReacted: { vehicle: Vehicle; kind: 'startle' | 'brake' | 'swerve' | 'brace' | 'horn' | 'notice' | 'panic' | 'hit'; source?: Vector3 };
-  /** Someone cries out. `pitch` is the speaker's base voice in Hz. */
-  voice: { kind: 'gasp' | 'scream' | 'shout' | 'groan'; position: Vector3; pitch: number; seconds: number };
-  airbagFired: { vehicle: Vehicle; position: Vector3 };
   /** The round moved on: throwing, the camera's look at the damage, the character's escape. */
   roundPhase: { phase: 'play' | 'aftermath' | 'getaway'; round: number };
 }

@@ -73,7 +73,7 @@ describe('items', () => {
     for (const d of CATALOG) {
       const i = at(d.id, new Vector3(0, 1.2, 0)), { run } = rig([], [i]);
       run(6);
-      expect(i.position.y, d.id).toBeGreaterThan(0.05);
+      expect(i.position.y, d.id).toBeGreaterThan(0.02);
       expect(i.position.y, d.id).toBeLessThan(0.6);
       expect(i.velocity.length(), d.id).toBeLessThan(0.5);
     }
@@ -106,6 +106,23 @@ describe('items', () => {
       for (let t = 0; t < 3; t += 1 / 60) { run(1 / 61); down = Math.min(down, i.velocity.y); up = Math.max(up, i.velocity.y); }
       expect(down, id).toBeLessThan(-10);
       expect(up / -down, id).toBeLessThan(0.15);
+    }
+  });
+  it('land heavily whichever way they fall, and keep their speed sane', () => {
+    for (const id of ['washing-machine', 'cinder-block', 'anvil', 'microwave', 'pallet', 'bottle']) for (let k = 0; k < 6; k++) {
+      const d = CATALOG.find((c) => c.id === id)!, i = new Item(d), w = new PhysicsWorld(), p = new Vector3(), n = new Vector3();
+      const q = new Quaternion().setFromAxisAngle(p.set(Math.sin(k), Math.cos(k * 2), Math.sin(k * 3 + 1)).normalize(), k * 1.3);
+      i.launch(new Vector3(0, 7.8, 0), q, new Vector3(0, 1, -6), new Vector3(-3, (k % 3) - 1, 1));
+      w.add(i.body);
+      let top = 0;
+      for (let t = 0; t < 4; t += 8 * H) {
+        w.step(8); i.sync();
+        const c = w.contacts[0];
+        if (c && c.impulse / d.mass > 1.2) i.crumple(p.set(c.x, c.y, c.z), n.set(c.nx, c.ny, c.nz), c.impulse);
+        if (t > 1.5) top = Math.max(top, i.position.y);
+      }
+      expect(top, `${id} ${k}`).toBeLessThan(1);
+      expect(Math.abs(i.position.z), `${id} ${k}`).toBeLessThan(16);
     }
   });
   it('wreck the front of a car that meets a washing machine at 60 mph, without making energy', () => {

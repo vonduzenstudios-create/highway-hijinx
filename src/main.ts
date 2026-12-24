@@ -9,7 +9,7 @@ const manual = params.has('manual'); // tests step the clock themselves
 const num = (k: string) => (params.has(k) ? Number(params.get(k)) : undefined);
 
 async function boot(): Promise<void> {
-  const game = new Game($<HTMLCanvasElement>('view'), { seed: num('seed'), pixelRatio: num('pr'), shadowSize: num('shadow') });
+  const game = new Game($<HTMLCanvasElement>('view'), { seed: num('seed'), pixelRatio: num('pr'), shadowSize: num('shadow'), adaptive: !manual });
   const { ctx, player, round } = game;
   round.enabled = !manual || params.has('rounds');
   await game.init();
