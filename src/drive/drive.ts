@@ -13,9 +13,7 @@ import { GRIPPY, Handling, type Wish } from './handling';
 export interface Chase {
   readonly state: 'idle' | 'chase' | 'escaped' | 'caught';
   start(ctx: GameContext, car: Vehicle): void;
-  preStep?(ctx: GameContext, dt: number): void;
-  postStep?(ctx: GameContext, dt: number): void;
-  render?(ctx: GameContext, dt: number): void;
+  preStep(ctx: GameContext, dt: number): void;
   /** Off the road, all of them. */
   clear(ctx: GameContext): void;
 }
@@ -126,16 +124,16 @@ export class Drive implements DriveAct, System {
 
   preStep(ctx: GameContext, dt: number): void {
     const v = this.car;
+    // Also when the wheel is out of his hands: the police still have to pull up around him.
+    if (this.chased) this.chase!.preStep(ctx, dt);
     if (!v) return;
     this.handling.step(v, this.ending < 0 ? this.wish() : this.alone(ctx, v), dt);
     v.controls.horn = this.ending < 0 && this.keys.has('KeyH');
     v.swing(-curvature(v.position.z) * v.velocity.z * dt * bending.amount * PULL);
-    if (this.chased) this.chase!.preStep?.(ctx, dt);
   }
 
   postStep(ctx: GameContext, dt: number): void {
     const v = this.car;
-    if (this.chased) this.chase!.postStep?.(ctx, dt);
     if (!v || this.ending >= 0) return;
     this.time += dt; this.gone += Math.max(0, (v.position.z - this.at) * v.dir); this.at = v.position.z;
     if (this.from!.pursued && this.chase && !this.chased && this.gone > HEAD_START) { this.chased = true; this.chase.start(ctx, v); }
@@ -148,8 +146,6 @@ export class Drive implements DriveAct, System {
     } else if (this.stuck > 2) { this.wrecked = true; this.end(ctx, 'away'); }
     else if (this.gone > FAR_ENOUGH || this.time > LONG_ENOUGH) this.end(ctx, 'away');
   }
-
-  render(ctx: GameContext, dt: number): void { if (this.chased) this.chase!.render?.(ctx, dt); }
 
   private wish(): Wish {
     const k = this.keys;
@@ -216,10 +212,10 @@ export class Drive implements DriveAct, System {
     M.copy(v.matrix).setPosition(0, 0, 0).transpose();
     A.copy(v.accel).clampLength(0, 60).applyMatrix4(M);
     lean.lerp(Q.set(clamp(-A.x * 0.0045, -0.07, 0.07), clamp(-A.y * 0.003, -0.05, 0.05), clamp(-A.z * 0.005, -0.06, 0.14)), 1 - Math.exp(-dt * 7));
-    // Looking over the right shoulder, one also leans to the middle of the car, to see past the seat.
+    // Looking over the right shoulder, one also leans in between the seats, to see past them.
     const over = smooth((-look.yaw - 1.2) / 1.3), side = -0.36 * over;
     const buzz = 0.0011 * Math.min(1, v.speed / 45) ** 2;
-    P.set(x + EYES.x + side, y + EYES.y + 0.04 * over, z + EYES.z + 0.05 * over).add(lean);
+    P.set(x + EYES.x + side, y + EYES.y + 0.04 * over, z + EYES.z - 0.3 * over).add(lean);
     P.y += buzz * (Math.sin(t * 61) + Math.sin(t * 97 + 1)); P.x += buzz * 0.6 * Math.sin(t * 71 + 2);
     v.deform(P.x, P.y, P.z, view.pos);
     const cy = Math.cos(look.yaw), cp = Math.cos(look.pitch - 0.035);

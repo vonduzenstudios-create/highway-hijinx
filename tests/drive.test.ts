@@ -126,7 +126,7 @@ describe('the way out', () => {
   it('stops the car when the police have him', () => {
     const w = wheel(3, 1, true);
     let state: Chase['state'] = 'idle', cleared = 0;
-    w.drive.chase = { get state() { return state; }, start: () => { state = 'chase'; }, clear: () => { cleared++; } };
+    w.drive.chase = { get state() { return state; }, start: () => { state = 'chase'; }, preStep: () => {}, clear: () => { cleared++; } };
     w.pursue();
     w.wish.gas = true;
     w.run(14);
