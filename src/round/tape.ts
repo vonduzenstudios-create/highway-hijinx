@@ -5,6 +5,7 @@ import type { FleetRenderer } from '../vehicles/fleet';
 import type { Item, ItemFrame } from '../throwing/item';
 import type { Shard } from '../throwing/items';
 import type { Vehicle, VehicleFrame } from '../vehicles/vehicle';
+import type { Box } from './chase';
 
 /** Everything that has to be put back to draw one moment again. */
 interface Moment { t: number; cars: Map<Vehicle, VehicleFrame>; items: Map<Item, ItemFrame>; people: unknown; wreckage: unknown }
@@ -27,7 +28,7 @@ interface People { capture?(): unknown; replay?: { a: unknown; b: unknown; t: nu
 
 /** Events that make a sight or a sound. */
 const CUES: (keyof GameEvents)[] = ['itemThrown', 'itemHitVehicle', 'itemHitWorld', 'itemBroke', 'vehicleHit', 'vehicleCrashed', 'glassCracked', 'glassBroke',
-  'lampBroke', 'wheelDetached', 'engineDied', 'partLoosened', 'partDetached', 'fireStarted', 'airbagFired', 'airbagHitFace', 'voice', 'driverReacted'];
+  'lampBroke', 'wheelDetached', 'engineDied', 'partLoosened', 'partDetached', 'fireStarted', 'airbagFired', 'airbagHitFace', 'voice', 'driverReacted', 'driverEjected', 'bodyLanded'];
 /** Seconds of play kept, and the shortest time between two moments. */
 const KEEP = 32, GAP = 1 / 65;
 
@@ -52,10 +53,33 @@ export class Tape {
   private now = 0;
   private hooked = false;
 
-  get start(): number { return this.moments[0]?.t ?? 0; }
+  /** Spans that stay on the tape however old they get. They come before `start`, with gaps between. */
+  private pins: { from: number; to: number }[] = [];
+  private pinned = 0;
+
+  /** The oldest moment from which the recording runs on without a gap up to `t`. */
+  first(t: number): number {
+    let i = this.index(t);
+    while (i > 0 && this.moments[i].t - this.moments[i - 1].t < 0.5) i--;
+    return this.moments[i]?.t ?? 0;
+  }
+
+  /** The start of the unbroken recording that leads up to the end. */
+  get start(): number { return this.moments[this.pinned]?.t ?? 0; }
   get end(): number { return this.moments[this.moments.length - 1]?.t ?? 0; }
 
-  clear(): void { this.moments.length = this.cues.length = 0; this.recording = false; }
+  clear(): void { this.moments.length = this.cues.length = this.pins.length = this.pinned = 0; this.recording = false; }
+
+  /** Never forget what happened between these two times. Call before it gets old. */
+  pin(from: number, to: number): void {
+    const p = this.pins.find((q) => from <= q.to && to >= q.from);
+    if (p) { p.from = Math.min(p.from, from); p.to = Math.max(p.to, to); } else this.pins.push({ from, to });
+  }
+  /** Seconds that are kept for good. */
+  get held(): number { return this.pins.reduce((s, p) => s + p.to - p.from, 0); }
+  /** Was all of this kept? */
+  has(from: number, to: number): boolean { const m = this.moments[this.index(to)]; return !!m && to - m.t < 0.5 && this.first(to) <= from && to <= this.end; }
+  private kept(t: number): boolean { return this.pins.some((p) => t >= p.from && t <= p.to); }
 
   /** Call once a frame while playing, after the simulation. */
   record(ctx: GameContext): void {
@@ -72,10 +96,10 @@ export class Tape {
     const last = this.moments[this.moments.length - 1];
     if (last && ctx.time - last.t < GAP) return;
     this.moments.push(this.capture(ctx, last));
-    while (this.moments.length && this.moments[0].t < ctx.time - KEEP) this.moments.shift();
+    while (this.pinned < this.moments.length && this.start < ctx.time - KEEP) { if (this.kept(this.start)) this.pinned++; else this.moments.splice(this.pinned, 1); }
     let old = 0;
     while (old < this.cues.length && this.cues[old].t < this.start) old++;
-    if (old > 200) this.cues.splice(0, old);
+    if (old > 200) this.cues.splice(0, old, ...this.cues.slice(0, old).filter((c) => this.kept(c.t)));
   }
   private shard: ((s: Shard) => void) | null = null;
 
@@ -157,6 +181,8 @@ export class Tape {
     const f = this.moments[this.index(t)]?.cars.get(v)?.f;
     return f ? out.set(f[12], f[13], f[14]) : null;
   }
+  /** Every car's place and size at a moment, for looking past them. */
+  boxes(t: number): Box[] { return [...(this.moments[this.index(t)]?.cars ?? [])].map(([v, { f }]) => ({ car: v, m: f, w: v.spec.width / 2, h: v.spec.height, l: v.spec.length / 2 })); }
   /** Where a thrown thing was. */
   spot(it: Item, t: number): ItemFrame | null { return this.moments[this.index(t)]?.items.get(it) ?? null; }
   /** Every car's place at a moment. */

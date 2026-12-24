@@ -5,7 +5,9 @@ import { EventBus } from '../src/core/events';
 import { DriverSystem } from '../src/drivers/drivers';
 import { H, PhysicsWorld } from '../src/physics/world';
 import { Witness } from '../src/round/incident';
+import { entered } from '../src/round/chase';
 import { planReplay, Replay } from '../src/round/replay';
+import type { View } from '../src/round/shots';
 import { Tape } from '../src/round/tape';
 import { CATALOG } from '../src/throwing/catalog';
 import { Item } from '../src/throwing/item';
@@ -92,17 +94,68 @@ describe('the instant replay', () => {
   it('shows an airbag from beside the driver, right after the crash that fired it', () => {
     const a = round(), what = a.witness.pick(a.tape.start, a.tape.end)!, { strike } = what, t = strike.t + 1;
     const names = (i: typeof what) => planReplay(i, a.tape, {}, new Vector3(0, 1, 0)).map((p) => p.name);
-    expect(names({ strike, smashes: [], bangs: [] })).not.toContain('Airbag');
+    expect(names({ strike, smashes: [], bangs: [], flights: [] })).not.toContain('Airbag');
     const at = new Vector3(-5, 0.5, 0), smashes = [t - 0.05, t + 1.5].map((s) => ({ t: s, car: strike.car, other: null, at, impulse: 9000 }));
-    expect(names({ strike, smashes, bangs: [{ t, car: strike.car, glasses: true }] }).slice(3)).toEqual(['Into the barrier', 'Airbag', 'Into the barrier']);
+    expect(names({ strike, smashes, bangs: [{ t, car: strike.car, glasses: true }], flights: [] }).slice(3)).toEqual(['Into the barrier', 'Airbag', 'Into the barrier']);
     // The camera stays inside the car, level with the face.
-    const shot = planReplay({ strike, smashes, bangs: [{ t, car: strike.car, glasses: true }] }, a.tape, {}, new Vector3(0, 1, 0)).find((p) => p.name === 'Airbag')!;
+    const shot = planReplay({ strike, smashes, bangs: [{ t, car: strike.car, glasses: true }], flights: [] }, a.tape, {}, new Vector3(0, 1, 0)).find((p) => p.name === 'Airbag')!;
     a.tape.open(a.ctx); a.tape.seek(a.ctx, t);
     const view = { pos: new Vector3(), look: new Vector3(), fov: 0 }; shot.look(t, 0, view);
     const p = strike.car.toLocal(view.pos, new Vector3()), s = strike.car.spec;
     expect(Math.abs(p.x)).toBeLessThan(s.width / 2 - 0.15); expect(p.y).toBeLessThan(s.height); expect(p.y).toBeGreaterThan(s.beltY - 0.1);
     a.tape.close(a.ctx);
   }, 60000);
+
+  it('goes on to every other hard collision, and Space moves to the next', () => {
+    const a = round(), { strike } = a.witness.pick(a.tape.start, a.tape.end)!, sun = new Vector3(0, 1, 0), at = new Vector3(-5, 0.5, 0);
+    const w = new Witness(), bang = (t: number, impulse: number) => w.smashes.push({ t, car: strike.car, other: a.ctx.vehicles.find((v) => v !== strike.car)!, at, impulse });
+    w.strikes.push(strike);
+    const t = strike.t + 0.1;
+    bang(t, 5000); bang(t + 1, 2000); bang(t + 2, 9000); bang(t + 2.95, 3000); bang(t + 3, 200);
+    const what = w.pick(a.tape.start, a.tape.end)!;
+    expect(what.smashes.map((s) => s.impulse)).toEqual([5000, 2000, 9000, 3000]);
+    a.tape.open(a.ctx);
+    const show = new Replay(planReplay(what, a.tape, {}, sun), a.tape, {}, () => {}), names: string[] = [];
+    while (!show.done && names.length < 20) { show.step(a.ctx, 1 / 60); if (show.angle) names.push(show.angle.name); show.skip(); }
+    expect(names).toEqual(['Going down', 'The driver', 'Roadside', 'Impact', 'Impact', 'Impact', 'Impact']);
+    a.tape.close(a.ctx);
+  }, 60000);
+
+  it('follows someone who is thrown out until they lie still, past everything in the way', () => {
+    const a = round(), what = a.witness.pick(a.tape.start, a.tape.end)!, { strike } = what, w = a.witness, t0 = strike.t + 0.6;
+    // Over the bonnet at 16 m/s, a bounce, and a slide.
+    const start = a.tape.place(strike.car, t0)!.clone().add(new Vector3(0, 1.4, 2)), u = (t: number) => t - t0;
+    const body = (_: unknown, out: Vector3, t = a.ctx.time) => { const s = Math.min(1.9, u(t)); out.copy(start); out.z += 16 * s - 4 * s * s; out.y = Math.max(0.2, start.y + 3 * s - 4.9 * s * s); return true; };
+    const at = new Vector3();
+    a.ctx.time = t0; body(null, at); w.flights.push({ t: t0, car: strike.car, path: [{ t: t0, p: at.clone() }], landed: t0 + 0.95, rest: null });
+    for (let t = t0; t < a.tape.end; t += 1 / 60) { expect(w.waiting(t) || t > t0 + 2.5).toBe(true); w.watch(t, (_, out) => body(null, out, t)); }
+    const f = w.flights[0], end = a.tape.end;
+    if (end > t0 + 2.6) { expect(f.rest).toBeGreaterThan(t0 + 1.5); expect(f.rest).toBeLessThan(t0 + 2.1); }
+    const plan = planReplay({ ...what, flights: [f] }, a.tape, { body }, new Vector3(0, 1, 0)), shot = plan.find((p) => p.name === 'Thrown out')!;
+    a.tape.open(a.ctx);
+    const view: View = { pos: new Vector3(), look: new Vector3(), fov: 0 }, was = new Vector3();
+    let hidden = 0, n = 0;
+    for (let t = shot.from; t < shot.to; t += 1 / 60) {
+      a.tape.seek(a.ctx, t); shot.look(t, n ? 1 / 60 : 0, view);
+      if (t > t0) body(null, at); else at.copy(start);
+      expect(view.pos.distanceTo(at)).toBeLessThan(8); expect(view.pos.y).toBeGreaterThan(0.4); expect(view.look.distanceTo(at)).toBeLessThan(1.2);
+      // Never jumps, and is hardly ever inside a car or behind one.
+      if (n++) expect(view.pos.distanceTo(was)).toBeLessThan(1);
+      was.copy(view.pos);
+      for (const b of a.tape.boxes(t)) { expect(entered(b, view.pos, at, 0)).not.toBe(0); if (t > t0 + 0.3 && entered(b, view.pos, at, -0.05) < 0.9) { hidden++; break; } }
+    }
+    expect(hidden / n).toBeLessThan(0.2);
+    a.tape.close(a.ctx);
+  }, 60000);
+
+  it('keeps what was pinned however long the round lasts', () => {
+    const a = round(), t = a.ctx.time;
+    a.tape.pin(t - 2, t - 1);
+    a.run(33);
+    expect(a.tape.has(t - 1.9, t - 1.1)).toBe(true);
+    expect(a.tape.has(t - 0.8, t - 0.2)).toBe(false);
+    expect(a.tape.start).toBeGreaterThan(t - 1);
+  }, 90000);
 
   it('finds nothing to show when nothing was hit', () => {
     expect(new Witness().pick(0, 30)).toBe(null);
