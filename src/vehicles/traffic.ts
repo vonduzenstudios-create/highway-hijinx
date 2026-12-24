@@ -11,6 +11,8 @@ export class Traffic implements System {
   readonly fleet = new FleetRenderer();
   /** Average gap between cars in a lane, metres. */
   spacing = 58;
+  /** Lanes nobody new comes down, as `lane * dir + dir`: 1 to 3 toward +z, -1 to -3 the other way. */
+  readonly closed = new Set<number>();
   private nextGap = new Map<number, number>();
 
   init(ctx: GameContext): void {
@@ -56,7 +58,7 @@ export class Traffic implements System {
     const v = new Vehicle(spec, color);
     v.lane = LANES - 1; v.dir = dir; v.dirt = 0.15; v.plate = Math.floor(ctx.random() * 32);
     v.place(x, z, dir > 0 ? 0 : Math.PI, 0);
-    ctx.vehicles.push(v); ctx.physics.add(v.body); this.fleet.add(v);
+    this.add(ctx, v);
     return v;
   }
 
@@ -70,7 +72,7 @@ export class Traffic implements System {
   /** Swaps everything on the road for fresh, moving traffic. */
   restart(ctx: GameContext): void {
     for (const v of [...ctx.vehicles]) this.remove(ctx, v);
-    this.nextGap.clear();
+    this.nextGap.clear(); this.closed.clear();
     this.fill(ctx);
   }
 
@@ -80,6 +82,7 @@ export class Traffic implements System {
       if ((v.dir > 0 ? p.z > ROAD_END : p.z < ROAD_START) || p.z > ROAD_END + 60 || p.z < ROAD_START - 60 || p.y < -20) this.remove(ctx, v);
     }
     for (const dir of [1, -1] as const) for (let lane = 0; lane < LANES; lane++) {
+      if (this.closed.has((lane + 1) * dir)) continue;
       const start = dir > 0 ? ROAD_START : ROAD_END, key = lane + (dir > 0 ? 0 : 10);
       let clear = Infinity, speed = 0;
       for (const v of ctx.vehicles) {

@@ -23,9 +23,12 @@ export class RoundHud {
     document.body.append(this.top, this.hint, this.tally, this.skip, this.veil, this.tag);
   }
 
-  /** Which round it is, and the odds of being caught at the end of it. */
+  /** What the odds are odds of: a chase, when the player gets to drive away from it. */
+  risk: 'getting busted' | 'a police chase' = 'getting busted';
+
+  /** Which round it is, and the odds of the police turning up at the end of it. */
   round(n: number, chance: number): void {
-    const odds = document.createElement('span'); odds.textContent = `${Math.round(chance * 100)}% chance of getting busted`;
+    const odds = document.createElement('span'); odds.textContent = `${Math.round(chance * 100)}% chance of ${this.risk}`;
     this.name.replaceChildren(`Round ${n}`, odds);
   }
 
@@ -33,7 +36,7 @@ export class RoundHud {
   verdict(busted: boolean, round: number, chance: number, next: number): void {
     const pc = (x: number) => `${Math.round(x * 100)}%`, big = document.createElement('strong'), small = document.createElement('span');
     big.textContent = busted ? 'Busted!' : 'Got away';
-    small.textContent = busted ? `Caught on round ${round}, at a ${pc(chance)} chance` : `Chance of getting busted next round: ${pc(next)}`;
+    small.textContent = busted ? `Caught on round ${round}, at a ${pc(chance)} chance of ${this.risk}` : `Chance of ${this.risk} next round: ${pc(next)}`;
     this.tally.replaceChildren(big, small);
     this.tally.classList.add('on');
   }

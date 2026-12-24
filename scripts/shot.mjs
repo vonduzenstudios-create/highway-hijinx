@@ -25,13 +25,13 @@ const SCENES = {
   // A car runs into the barrier, and the bag meets the driver's face.
   airbag: 'game.round.enabled = true; go(2); const v = pick(); throwNear(v); go(0.6); v.place(-1.9, v.position.z, 0.9, 24); go(4); game.round.aftermath(ctx); while (game.round.show && game.round.show.angle?.name !== "Airbag") go(1 / 30); go(4.6)',
   dab: 'hit(); while (game.round.phase === "aftermath") go(1 / 30); go(1.2)',
-  getaway: 'hit(); while (game.round.phase === "aftermath") go(1 / 30); go(10.8)',
+  // Down the hill, then the car he takes: over the rail, and throwing the driver out.
+  getaway: 'hit(); until(() => game.round.getaway.part === "hill"); go(2.4)',
+  vault: 'hit(); until(() => game.round.getaway.part === "hijack"); go(1)',
+  hijack: 'hit(); until(() => game.round.getaway.hijack?.part === "door"); go(1.6)',
   // The policeman: on top of him, then sitting on his head.
-  tackle: 'hit(); game.round.fate = true; while ((game.round.getaway.bust?.t ?? -1) < 0.3) go(1 / 30)',
-  busted: 'hit(); game.round.fate = true; while ((game.round.getaway.bust?.t ?? -1) < 5) go(1 / 30)',
-  // A patrol car, from the front and from behind.
-  police: 'go(1); const v = patrol(); go(0.5); follow(v, 3.0, 1.5, 4.6)',
-  policeBack: 'go(1); const v = patrol(); go(0.72); follow(v, -3.4, 1.9, -4.8)',
+  tackle: 'hit(); game.round.fate = true; until(() => (game.round.arrest.bust?.t ?? -1) >= 0.3)',
+  busted: 'hit(); game.round.fate = true; until(() => (game.round.arrest.bust?.t ?? -1) >= 5)',
   // A minute of throwing everything at the road: looks for blow-ups.
   soak: 'for (let i = 0; i < 60; i++) { game.player.select(i % game.catalog.length); game.player.yaw = Math.sin(i) * 0.35; game.player.pitch = -0.35 - (i % 5) * 0.08; ctx.camera.rotation.set(game.player.pitch, game.player.yaw, 0, "YXZ"); ctx.camera.updateMatrixWorld(); game.player.throw(ctx, 0.6 + (i % 4) * 0.13); go(1); }',
   wall: 'go(1); const v = pick(); go(0.2); v.place(-10, v.position.z, 0.9, 27); go(1.2); follow(v, 3.6, 2.2, 4.6)',
@@ -70,6 +70,7 @@ for (const name of want.length ? want : ['view']) {
     };
     const patrol = () => { const o = pick(), v = new o.constructor(game.police, game.police.colors[0]); v.police = { lights: true, siren: 1 }; v.dir = 1; v.lane = 1; v.place(o.position.x - 3.7 * (o.lane === 2 ? -1 : 1), o.position.z, 0, 28); game.traffic.add(ctx, v); return v; };
     const throwNear = (v) => { const item = game.items.spawn(ctx, game.catalog.find((d) => d.id === 'bowling-ball'), v.position.clone().add(new V(0, 6, 5)), ctx.camera.quaternion.clone().identity(), v.velocity.clone(), new V()); ctx.events.emit('itemThrown', { item }); };
+    const until = (f) => { for (let i = 0; i < 7200 && !f(); i++) go(1 / 60); };
     const hit = () => { game.round.enabled = true; go(2.5); drop('washing-machine', pick(), 0.9, 1.1, 0); go(5); game.round.aftermath(ctx); };
     await eval(`(async () => { ${code} })()`);
     game.effects.render(ctx, 0); cam?.(); ctx.camera.updateMatrixWorld();

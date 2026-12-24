@@ -9,6 +9,10 @@ export interface View { pos: Vector3; look: Vector3; fov: number; /** Which way 
 export interface Shot { seconds: number; at(t: number, out: View): void }
 
 export const smooth = (t: number) => { const u = Math.max(0, Math.min(1, t)); return u * u * u * (u * (u * 6 - 15) + 10); };
+/** Where the light comes from, for picking a side to film from. */
+export const SUN = new Vector3(0.62, 0.56, 0.62).normalize();
+/** The lens that shows `tall` metres at a distance, within reason. */
+export const frame = (distance: number, tall: number) => Math.min(46, Math.max(20, (Math.atan(tall / 2 / distance) * 360) / Math.PI));
 const lerp = (a: number, b: number, t: number) => a + (b - a) * t;
 const P = new Vector3(), D = new Vector3();
 

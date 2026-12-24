@@ -5,10 +5,10 @@ import { Cop } from '../src/round/cop';
 import { bustChance, RoundRules, THROWS } from '../src/round/rules';
 import { sit } from '../src/round/seat';
 import { Stance } from '../src/round/stance';
-import { footing, planRoute, REST, Runner, TOP } from '../src/round/runner';
+import { footing, planRoute, REST, Runner, TOP, VAULT } from '../src/round/runner';
 import { SPECS } from '../src/vehicles/spec';
 import { Vehicle } from '../src/vehicles/vehicle';
-import { BRIDGE, SHOULDER_X } from '../src/world/road';
+import { BRIDGE, RAIL_X, SHOULDER_X } from '../src/world/road';
 
 describe('round pacing', () => {
   const play = (f: (r: RoundRules) => void) => { const r = new RoundRules(); r.start(); f(r); return r; };
@@ -49,19 +49,24 @@ describe('the odds of getting busted', () => {
 
 describe('the getaway', () => {
   const trunks = Array.from({ length: 160 }, (_, i) => ({ x: (i % 2 ? -1 : 1) * (32 + ((i * 37) % 70)), z: ((i * 53) % 170) - 85, r: 0.25 })).filter((t) => Math.abs(t.z) > 14);
-  it('leaves by the nearest end, misses every tree and ends in the woods', () => {
-    for (const x of [-22, -6, 3, 20]) for (const z of [-4.4, 4.4]) {
-      const { points, offBridge } = planRoute(new Vector3(x, 0, z), trunks), end = points[points.length - 1];
-      expect(Math.sign(end.x)).toBe(x >= 0 ? 1 : -1);
-      expect(Math.abs(end.x)).toBeGreaterThan(55);
+  it('leaves by the nearest end, misses every tree and comes down to the guard rail where the traffic drives away', () => {
+    for (const x of [-22, -6, 3, 20]) for (const z of [-4.4, 4.4]) for (const away of [38, 74, 130]) {
+      const { points, offBridge } = planRoute(new Vector3(x, 0, z), trunks, away), end = points[points.length - 1], side = x >= 0 ? 1 : -1;
+      expect(end.x * side).toBeCloseTo(RAIL_X + VAULT, 1);
+      expect(end.z).toBeCloseTo(-side * away, 1);
+      expect(end.y).toBeLessThan(0.1);
       for (const p of points.slice(0, offBridge)) expect(Math.abs(p.z)).toBeLessThan(BRIDGE.halfWidth - 0.2);
-      for (const p of points) for (const t of trunks) expect(Math.hypot(p.x - t.x, p.z - t.z)).toBeGreaterThan(0.6);
+      for (const [i, p] of points.entries()) {
+        if (i) expect(Math.hypot(p.x - points[i - 1].x, p.z - points[i - 1].z)).toBeLessThan(1.5);
+        if (i > offBridge) expect(p.x * side).toBeGreaterThan(RAIL_X + 0.5);
+        for (const t of trunks) expect(Math.hypot(p.x - t.x, p.z - t.z)).toBeGreaterThan(0.6);
+      }
     }
   });
   it('plants its feet, keeps its bones and never sinks into the ground', () => {
     const r = new Runner(), thigh = new Vector3(...REST.hip).distanceTo(new Vector3(...REST.knee));
     r.stand(-6.4, -4.45, Math.PI);
-    r.skip(planRoute(r.pos, trunks));
+    r.skip(planRoute(r.pos, trunks, 38));
     const last = [r.joints.footL.p.clone(), r.joints.footR.p.clone()];
     let slid = 0, planted = 0;
     for (let i = 0; i < 60 * 12; i++) {
@@ -85,7 +90,7 @@ describe('the getaway', () => {
   it('turns a cartwheel on its hands and skips on', () => {
     const r = new Runner(), up = new Vector3();
     r.stand(-6.4, -4.45, Math.PI);
-    r.skip(planRoute(r.pos, trunks));
+    r.skip(planRoute(r.pos, trunks, 38));
     for (let i = 0; i < 120; i++) r.update(1 / 60);
     r.cartwheel();
     let lowest = 1, hands = 0, slid = 0, from = 0;
@@ -118,7 +123,7 @@ describe('the policeman', () => {
   it('brings him down in time with the sound, and sits on his head', () => {
     const r = new Runner(), cop = new Cop(null);
     r.stand(-6.4, -4.45, Math.PI);
-    r.skip(planRoute(r.pos, trunks));
+    r.skip(planRoute(r.pos, trunks, 38));
     r.skipTo(r.route!.offBridge + 8);
     const trap = ambush((m) => r.sample(m, new Vector3()), r.along, r.along + 8, trunks, footing, new Vector3(0, 0, 0)), b = new Bust(r, cop, footing), s = cop.stance;
     b.start(r.sample(trap.along), trap.yaw);

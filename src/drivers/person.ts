@@ -170,22 +170,30 @@ export class Person {
     return !this.threat(ctx, d, 1.3, 2.6);
   }
 
+  private hauled: Vector3 | null = null;
+
   private exiting(ctx: GameContext, scene: Scene): void {
-    const v = this.car, c = v.controls, u = this.time / this.exitTime;
-    c.door = clamp(u / 0.28, 0, 1);
+    const v = this.car, c = v.controls, u = this.time / this.exitTime, by = this.hauled;
+    if (!by) c.door = clamp(u / 0.28, 0, 1);
     v.toWorld(v.spec.width / 2 + 0.62, 0, v.spec.seat[2] + 0.05, this.position);
     this.position.y = groundHeight(this.position.x, this.position.z);
     // Facing away from the car, toward its left.
     this.yaw = Math.atan2(v.forward.x, v.forward.z) + Math.PI / 2;
     this.look = this.brain.injury > 0.35 ? 'pain' : 'worried';
     if (v.speed > 2.5 && u > 0.5) { this.knock(ctx, e.copy(v.velocity).multiplyScalar(0.8), 0.9); return; }
+    if (by) { this.look = 'fear'; if (u >= 0.86) { this.hauled = null; this.knock(ctx, by, 1.2); } return; }
     if (u >= 1) { this.enter('foot'); this.begin(ctx, scene, 'gather'); }
   }
 
-  /** Somebody pulls them out by the collar and throws them, or, without `throwAt`, leaves them standing beside the car. */
-  oust(ctx: GameContext, scene: Scene, throwAt: Vector3 | null): void {
+  /**
+   * Somebody pulls them out by the collar, which takes `seconds`, and then throws them. Whoever does it opens the door.
+   * Without `throwAt` they are left standing beside the car.
+   */
+  oust(ctx: GameContext, scene: Scene, throwAt: Vector3 | null, seconds: number): void {
     const v = this.car;
     this.brain.absent = true; this.leaveAt = Infinity;
+    if (throwAt && seconds > 0 && this.state === 'seat') { this.hauled = throwAt; this.exitTime = seconds; this.enter('exit'); this.say(ctx, 'panic', seconds); return; }
+    this.hauled = null;
     v.toWorld(v.spec.width / 2 + 1, 0, v.spec.seat[2] - 0.7, this.position);
     this.yaw = Math.atan2(v.forward.x, v.forward.z) + Math.PI / 2;
     this.done = 1; // what happened to the car is no longer their first thought

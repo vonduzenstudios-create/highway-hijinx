@@ -39,6 +39,8 @@ export interface GameEvents {
   airbagHitFace: { vehicle: Vehicle; position: Vector3; glasses: boolean };
   /** Someone is thrown out of their car, at the moment they pass through the glass. `position` is their chest. */
   driverEjected: { vehicle: Vehicle; position: Vector3; velocity: Vector3 };
+  /** The driver's door is slammed shut from inside. */
+  doorSlammed: { vehicle: Vehicle; position: Vector3 };
   /** A person thrown through the air first touches something. `speed` is how hard, m/s. */
   bodyLanded: { vehicle: Vehicle; position: Vector3; speed: number };
   /**
