@@ -36,10 +36,17 @@ export class Traffic implements System {
     v.dirt = ctx.random() ** 2 * 0.9; v.plate = Math.floor(ctx.random() * 32);
     v.airbags = v.dirt < 0.45;
     v.place(laneX(lane, dir), z, dir > 0 ? 0 : Math.PI, 32 - lane * 2.6 + ctx.random() * 2);
+    this.add(ctx, v);
+    return v;
+  }
+
+  /** Puts a car on the road that did not come with the traffic. False if there is no room for one more. */
+  add(ctx: GameContext, v: Vehicle): boolean {
+    if (this.fleet.full) return false;
     ctx.vehicles.push(v);
     ctx.physics.add(v.body);
     this.fleet.add(v);
-    return v;
+    return true;
   }
 
   /** Puts a clean car where a scene needs one. When the road is full, the car furthest from there leaves it. */

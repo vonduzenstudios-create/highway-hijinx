@@ -6,7 +6,8 @@ import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { buildBody, buildShade, LODS, type BodyGeometry } from './bodyMesh';
 import { quality } from '../graphics/quality';
 import { DENTS, makeCarMaterials, makeNodeTexture, MAX_VEHICLES, PARTS_AT, ROW, SPLATS, STATE, type CarMaterials } from './carMaterial';
-import { SPECS, type VehicleSpec } from './spec';
+import { fitted, fittedShade, strobe } from './policeCar';
+import { lookOf, POLICE, SPECS, type VehicleSpec } from './spec';
 import { MAX_DENTS, MAX_SPLATS, type Vehicle } from './vehicle';
 
 /** Cars drawn in full detail at once, at most. */
@@ -46,12 +47,12 @@ export class FleetRenderer {
 
   /** Makes the meshes. Not in the constructor, so tests can run traffic without a screen. */
   build(scene: Scene): void {
-    for (const s of SPECS) {
-      const m = makeCarMaterials(s, this.nodes), shade = buildShade(s);
+    for (const s of [...SPECS, POLICE]) {
+      const m = makeCarMaterials(s, this.nodes), shade = s.look ? fittedShade(buildShade(s), s) : buildShade(s);
       const look = (k: 'clean' | 'worn'): Look => ({
         bodies: LODS.map((_, lod) => { const b = bodyFor(s, lod); return this.batch([b.shell, b.glass], m[k], k === 'clean' ? b.covered : Infinity); }), shade: this.batch([shade], m[k], Infinity),
       });
-      this.looks.set(s.id, { clean: look('clean'), worn: look('worn') });
+      this.looks.set(lookOf(s), { clean: look('clean'), worn: look('worn') });
     }
     const rubber = new MeshStandardMaterial({ color: 0x121213, roughness: 0.92 }), alloy = new MeshStandardMaterial({ color: 0xa9adb2, roughness: 0.32, metalness: 0.9 });
     const wheel = (g: BufferGeometry, m: MeshStandardMaterial) => { const w = new InstancedMesh(g, m, MAX_VEHICLES * 4); w.frustumCulled = false; w.receiveShadow = true; w.count = 0; this.group.add(w); return w; };
@@ -113,6 +114,8 @@ export class FleetRenderer {
     const c = v.controls, lit = v.damage > 0.75 || v.soot > 0.3 ? 0 : 1;
     d[o] = c.brake > 0.05 ? lit : 0;
     d[o + 1] = d[o + 2] = c.hazards && this.time % 0.7 < 0.38 ? lit : 0; d[o + 3] = 0.6 * lit;
+    // Below zero they drive the light bar instead of the indicators.
+    if (v.police?.lights && lit) { d[o + 1] = -strobe(this.time, v.slot, 0); d[o + 2] = -strobe(this.time, v.slot, 1); }
   }
 
   /** Call once a frame with everything on the road. */
@@ -168,7 +171,7 @@ export class FleetRenderer {
       // A shadow reaches a little further than the car that casts it.
       ball.radius = reach + 4;
       if (!view.intersectsSphere(ball)) continue;
-      const hurt = worn(v), look = this.looks.get(v.spec.id)![hurt ? 'worn' : 'clean'], shade = away < SHADE_REACH;
+      const hurt = worn(v), look = this.looks.get(lookOf(v.spec))![hurt ? 'worn' : 'clean'], shade = away < SHADE_REACH;
       if (shade) this.put(look.shade, v);
       ball.radius = reach;
       const drawn = view.intersectsSphere(ball), d = away * zoom * (hurt ? 0.75 : 1) * quality.cars;
@@ -203,9 +206,13 @@ const view = new Frustum(), ball = new Sphere();
 const bodies = new Map<string, BodyGeometry>();
 /** Body meshes, built once and shared with panels that tear off. */
 export function bodyFor(s: VehicleSpec, lod: number): BodyGeometry {
-  const k = s.id + lod;
+  const k = lookOf(s) + lod;
   let b = bodies.get(k);
-  if (!b) bodies.set(k, (b = buildBody(s, LODS[lod])));
+  if (!b) {
+    // Shares the hard work with the model it is based on.
+    const plain = s.look ? bodyFor({ ...s, look: undefined }, lod) : null;
+    bodies.set(k, (b = plain ? { ...plain, ...fitted(plain, s, lod) } : buildBody(s, LODS[lod])));
+  }
   return b;
 }
 
