@@ -16,6 +16,7 @@ import { MAX_DENTS, MAX_SPLATS, type Splat } from './vehicle';
  *   STATE+3  rotation quaternion
  *   STATE+4  soot 0..1, road dirt 0..1, plate number, splat count
  *   STATE+5  where the windscreen was hit, size of the hole
+ *   STATE+6  speed in m/s, 1 while the engine runs
  *   splat+0  place, radius;  splat+1  colour, wetness
  *   part+0   hinge point (world), opening angle; part+1  hinge axis (world), buckle in metres or -1 when gone
  */
@@ -23,7 +24,7 @@ export const NODE_TEXELS = 216;
 export const ROW = 288;
 export const MAX_VEHICLES = 64;
 export const STATE = NODE_TEXELS;
-export const DENTS = STATE + 6;
+export const DENTS = STATE + 7;
 export const PARTS_AT = DENTS + MAX_DENTS * 2;
 export const SPLATS = PARTS_AT + PARTS.length * 2;
 if (SPLATS + MAX_SPLATS * 2 > ROW) throw new Error('vehicle texture row is too short');
@@ -161,6 +162,31 @@ vHurt.zw = hhS4.xy;
 vRow = ivec2(int(aSlot + .5), int(hhS4.w + .5));
 `;
 
+/**
+ * Undamaged cars, which is nearly all of them, take this short road: one turn and one move per vertex, and
+ * a pixel shader with everything about damage compiled out.
+ */
+const cleanHead = /* glsl */ `
+attribute vec4 aInfo;
+attribute vec3 aAt;
+attribute vec4 aTurn;
+attribute vec3 aColor;
+attribute vec4 aLamps;
+attribute vec4 aRun;     // dirt, plate, speed, engine
+out vec3 vRest;
+out vec3 vRestN;
+flat out vec3 vPaint;
+flat out vec4 vLamps;
+flat out vec4 vRun;
+flat out vec2 vKind;
+out vec2 vEdge;
+vec3 hhSpin(vec3 v) { return v + 2. * cross(aTurn.xyz, cross(aTurn.xyz, v) + aTurn.w * v); }
+`;
+const cleanNormal = /* glsl */ `
+vec3 objectNormal = hhSpin(normal);
+vRest = position; vRestN = normal; vPaint = aColor; vKind = aInfo.xy; vEdge = aInfo.zw; vLamps = aLamps; vRun = aRun;
+`;
+
 /** A torn-off panel carries its shape and wear with it instead of looking them up. */
 const looseHead = /* glsl */ `
 attribute vec3 aRest;
@@ -189,12 +215,24 @@ in vec3 vRest;
 in vec3 vRestN;
 flat in vec3 vPaint;
 flat in vec4 vLamps;
+flat in vec2 vKind;
+in vec2 vEdge;
+#ifdef HH_CLEAN
+flat in vec4 vRun;
+#define vState vec4(0., 0., 0., vRun.y)
+#define vImpact vec4(0.)
+#define vHurt vec4(0., 0., 0., vRun.x)
+#define hhRun vRun.zw
+#else
 flat in vec4 vState;
 flat in vec4 vImpact;
-flat in vec2 vKind;
 in vec4 vHurt;
-in vec2 vEdge;
-#ifdef HH_LOOSE
+#endif
+#ifdef HH_CLEAN
+#define hhSplat(i) vec4(0.)
+#define hhSplats 0
+#elif defined(HH_LOOSE)
+#define hhRun vec2(0.)
 uniform vec4 uSplats[${MAX_SPLATS * 2}];
 uniform int uSplatCount;
 #define hhSplat(i) uSplats[i]
@@ -204,6 +242,7 @@ uniform highp sampler2D uNodes;
 flat in ivec2 vRow;
 #define hhSplat(i) texelFetch(uNodes, ivec2(${SPLATS} + i, vRow.x), 0)
 #define hhSplats vRow.y
+#define hhRun texelFetch(uNodes, ivec2(${STATE + 6}, vRow.x), 0).xy
 #endif
 uniform sampler2D uPlates;
 uniform vec4 uSize;    // half length, half width, wheel radius, clearance
@@ -295,6 +334,31 @@ const fragmentShell = /* glsl */ `
     case ${m('inner')}: { col = vPaint * .42 + .012; hhMetal = .2; hhRough = .6; float g = max(abs(fract(p.x * 3.1) - .5), abs(fract((p.z + p.y) * 2.7) - .5)); hhBump += vec3(0., smoothstep(.36, .4, g) - smoothstep(.4, .44, g), 0.) * .3; break; }
     case ${m('cover')}: col = vec3(.018) * (.8 + .4 * hhNoise(p * vec3(2., 1., 9.))); hhRough = .78; skin = true; break;
     case ${m('mirror')}: col = vec3(.9); hhMetal = 1.; hhRough = .02; break;
+    case ${m('dials')}: {
+      // Speed on the left, revs on the right, a dead car shows nothing but the needles at rest.
+      col = vec3(.006); hhRough = .25; hhCoat = 1.;
+      vec2 run = hhRun;
+      vec2 uv = vec2(1. - vEdge.y, vEdge.x), q; bool rev = uv.x > .5; q = vec2((uv.x - (rev ? .75 : .25)) * 3., uv.y - .48);
+      float rr = length(q), an = atan(q.x, q.y) / 2.2, px = max(fwidth(uv.x) * 3., fwidth(uv.y));
+      float at = rev ? run.y * (.12 + .5 * fract(run.x / 13.)) : clamp(run.x / 62., 0., 1.); at = at * 2. - 1.;
+      float ticks = (1. - smoothstep(.012, .012 + px, abs(fract((an * .5 + .5) * 10. + .5) - .5) * rr * .44)) * step(.34, rr) * step(rr, .41) * step(abs(an), 1.02);
+      float ring = (1. - smoothstep(.004, .004 + px, abs(rr - .43))) * step(abs(an), 1.02);
+      vec2 nd = vec2(sin(at * 2.2), cos(at * 2.2)); float along = dot(q, nd), off = abs(q.x * nd.y - q.y * nd.x);
+      float needle = (1. - smoothstep(.009, .009 + px, off)) * step(-.05, along) * step(along, .37), hub = 1. - smoothstep(.05, .05 + px, rr);
+      hhGlow = (vec3(.75, .85, 1.) * (ticks + ring * .6) * .55 + vec3(1., .12, .03) * needle * 1.1) * mix(.05, 1., run.y); col = mix(col, vec3(.02), hub); hhGlow *= 1. - hub; break;
+    }
+    case ${m('screen')}: {
+      col = vec3(.004); hhRough = .12; hhCoat = 1.;
+      #ifndef HH_LOOSE
+        float on = hhRun.y; vec2 uv = vec2(1. - vEdge.y, vEdge.x);
+        // A map: a wide road with the car on it, side streets, a bar along the bottom.
+        float road = 1. - smoothstep(.02, .035, abs(uv.x - .5 - .06 * sin(uv.y * 5.))), side = 1. - smoothstep(.008, .016, abs(uv.y - .62 + uv.x * .2));
+        vec3 pic = mix(vec3(.03, .045, .06), vec3(.09, .11, .13), side); pic = mix(pic, vec3(.1, .3, .75), road); pic = mix(pic, vec3(.9), 1. - smoothstep(.03, .04, length((uv - vec2(.5, .4)) * vec2(1.6, 1.))));
+        pic = mix(pic, vec3(.015), step(uv.y, .16)); float in_ = step(.03, min(min(uv.x, 1. - uv.x), min(uv.y, 1. - uv.y)));
+        hhGlow = pic * in_ * on * .8 * step(.0, 1. - vHurt.y * 8.);
+      #endif
+      break;
+    }
     case ${m('hidden')}: col = vec3(.012); hhRough = .95; break;
   }
   if (back) { col = kind == ${m('paint')} || kind == ${m('inner')} ? (p.y > uSize.w + .9 && vKind.x < .5 ? vec3(.3, .29, .275) : vPaint * .25 + .01) : col * .5; hhRough = .88; hhMetal = 0.; hhCoat = 0.; hhGlow = vec3(0.); hhFlake = 0.; }
@@ -325,7 +389,7 @@ const fragmentShell = /* glsl */ `
       } else hhRough = mix(hhRough, .9, hurt * .6);
     }
   }
-  if (!back && kind != ${m('lampHouse')} && kind != ${m('projector')} && kind != ${m('cabin')} && kind != ${m('seat')}) {
+  if (hhSplats > 0 && !back && kind != ${m('lampHouse')} && kind != ${m('projector')} && kind != ${m('cabin')} && kind != ${m('seat')}) {
     float wet; vec4 sp = hhSplatter(p, normalize(vRestN), wet);
     col = mix(col, sp.rgb, sp.a); hhRough = mix(hhRough, mix(.9, .16, wet), sp.a); hhMetal *= 1. - sp.a; hhCoat = mix(hhCoat, wet, sp.a); hhFlake *= 1. - sp.a; hhGlow *= 1. - sp.a * .85;
   }
@@ -374,8 +438,10 @@ hhRough = .02; hhMetal = 0.; hhCoat = 1.;
       diffuseColor = vec4(.34, .42, .4, .75 * left); hhRough = .25;
     }
   }
-  float wet; vec4 sp = hhSplatter(p, normalize(vRestN), wet);
-  diffuseColor = mix(diffuseColor, vec4(sp.rgb, .97), sp.a); hhRough = mix(hhRough, mix(.9, .16, wet), sp.a); hhCoat = mix(hhCoat, wet, sp.a);
+  if (hhSplats > 0) {
+    float wet; vec4 sp = hhSplatter(p, normalize(vRestN), wet);
+    diffuseColor = mix(diffuseColor, vec4(sp.rgb, .97), sp.a); hhRough = mix(hhRough, mix(.9, .16, wet), sp.a); hhCoat = mix(hhCoat, wet, sp.a);
+  }
   if (vHurt.z > .3) diffuseColor = mix(diffuseColor, vec4(.01, .01, .01, .9), smoothstep(.3, .8, vHurt.z));
 }
 `;
@@ -395,10 +461,11 @@ function patchFragment(sh: WebGLProgramParametersWithUniforms, body: string): vo
         if (hhFlake > 0.) { vec3 k = floor(vRest * 900.); float near = smoothstep(.0016, .0004, length(fwidth(vRest))); normal = normalize(normal + (vec3(hhHash(k), hhHash(k + 7.), hhHash(k + 13.)) - .5) * .05 * near * hhFlake); }
       }`)
     // The sun's mirror image can overflow to infinity on clear coat. Not-a-number fails every comparison.
-    .replace('#include <opaque_fragment>', 'if (!(dot(outgoingLight, vec3(1.)) < 200.)) outgoingLight = vec3(60.);\n#include <opaque_fragment>')
+    .replace('#include <opaque_fragment>', 'if (!(dot(outgoingLight, vec3(1.)) < 200.)) outgoingLight = vec3(60.);\n// A glint on something thinner than a pixel turns into a row of white dots. Far away, no glint outshines white paint.\noutgoingLight = min(outgoingLight, hhGlow + mix(90., 1.6, smoothstep(6., 22., vViewPosition.z)));\n#include <opaque_fragment>')
     .replace('#include <lights_physical_fragment>', '#include <lights_physical_fragment>\nmaterial.clearcoat *= hhCoat;');
 }
 
+/** `depth` draws the shadow. */
 export interface CarMaterials { shell: MeshPhysicalMaterial; glass: MeshPhysicalMaterial; depth: MeshDepthMaterial }
 
 const shellLook = () => new MeshPhysicalMaterial({ side: DoubleSide, clearcoat: 1, clearcoatRoughness: 0.03 });
@@ -409,30 +476,37 @@ const sizes = (s: VehicleSpec): Record<string, IUniform> => ({
   uSize: { value: new Vector4(s.length / 2, s.width / 2, s.wheelRadius, s.clearance) }, uPlates: { value: (plates ??= plateTexture()) },
 });
 
-export function makeCarMaterials(s: VehicleSpec, nodes: DataTexture): CarMaterials {
+/** One set for cars that may be bent, burnt or splashed, one for cars nothing has happened to. */
+export function makeCarMaterials(s: VehicleSpec, nodes: DataTexture): { clean: CarMaterials; worn: CarMaterials } {
   const u: Record<string, IUniform> = {
     ...sizes(s), uNodes: { value: nodes }, uRest: { value: restTexture(s) },
     uShape: { value: new Vector4(latticeFor(s).nz, s.cowl, s.length / 2, 0) },
   };
-  const vertex = (sh: WebGLProgramParametersWithUniforms) => {
-    Object.assign(sh.uniforms, u);
-    sh.vertexShader = sh.vertexShader.replace('#include <common>', '#include <common>\n' + vertexHead);
-  };
-  const make = (mat: MeshPhysicalMaterial, body: string, key: string) => {
-    mat.onBeforeCompile = (sh) => {
-      vertex(sh);
-      sh.vertexShader = sh.vertexShader.replace('#include <beginnormal_vertex>', vertexNormal).replace('#include <begin_vertex>', 'vec3 transformed = hhP;');
-      patchFragment(sh, body);
+  const set = (clean: boolean): CarMaterials => {
+    const head = clean ? cleanHead : vertexHead, place = clean ? 'vec3 transformed = aAt + hhSpin(position);' : 'vec3 transformed = hhP;';
+    const vertex = (sh: WebGLProgramParametersWithUniforms) => {
+      Object.assign(sh.uniforms, u);
+      sh.vertexShader = sh.vertexShader.replace('#include <common>', '#include <common>\n' + head);
     };
-    mat.customProgramCacheKey = () => key;
-    return mat;
+    const make = (mat: MeshPhysicalMaterial, body: string, key: string) => {
+      if (clean) mat.defines = { ...mat.defines, HH_CLEAN: '' };
+      mat.onBeforeCompile = (sh) => {
+        vertex(sh);
+        sh.vertexShader = sh.vertexShader.replace('#include <beginnormal_vertex>', clean ? cleanNormal : vertexNormal).replace('#include <begin_vertex>', place);
+        patchFragment(sh, body);
+      };
+      mat.customProgramCacheKey = () => key + clean;
+      return mat;
+    };
+    const depth = new MeshDepthMaterial({ depthPacking: RGBADepthPacking, side: DoubleSide });
+    depth.onBeforeCompile = (sh) => {
+      vertex(sh);
+      sh.vertexShader = sh.vertexShader.replace('#include <begin_vertex>', clean ? place : 'vec3 hhP, hhN; hhDeform(position, normal, hhP, hhN); vec3 transformed = hhP;');
+    };
+    depth.customProgramCacheKey = () => 'hh-depth' + clean;
+    return { shell: make(shellLook(), fragmentShell, 'hh-shell'), glass: make(glassLook(), fragmentGlass, 'hh-glass'), depth };
   };
-  const depth = new MeshDepthMaterial({ depthPacking: RGBADepthPacking, side: DoubleSide });
-  depth.onBeforeCompile = (sh) => {
-    vertex(sh);
-    sh.vertexShader = sh.vertexShader.replace('#include <begin_vertex>', 'vec3 hhP, hhN; hhDeform(position, normal, hhP, hhN); vec3 transformed = hhP;');
-  };
-  return { shell: make(shellLook(), fragmentShell, 'hh-shell'), glass: make(glassLook(), fragmentGlass, 'hh-glass'), depth };
+  return { clean: set(true), worn: set(false) };
 }
 
 /** Materials for a panel that has come off. `wear` is soot, dirt, cracked panes, broken panes. */

@@ -14,7 +14,7 @@ export class Traffic implements System {
   private nextGap = new Map<number, number>();
 
   init(ctx: GameContext): void {
-    if (ctx.renderer) { this.fleet.build(); ctx.scene.add(this.fleet.group); }
+    if (ctx.renderer) this.fleet.build(ctx.scene);
     this.fill(ctx);
   }
 
@@ -82,5 +82,5 @@ export class Traffic implements System {
     for (const v of ctx.vehicles) v.postStep(dt);
   }
 
-  render(ctx: GameContext, dt: number): void { this.fleet.update(ctx.vehicles, dt, ctx.camera.position); }
+  render(ctx: GameContext, dt: number): void { this.fleet.update(ctx.vehicles, dt); }
 }
