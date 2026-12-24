@@ -23,7 +23,7 @@ function offLine(c: Vector3, a: Vector3, b: Vector3): number {
 }
 
 /** The nearest lamp post on the median, as `Environment.lamps()` puts them. */
-const lamp = (z: number) => Math.round((z + 1010) / 58) * 58 - 1010;
+export const lamp = (z: number) => Math.round((z + 1010) / 58) * 58 - 1010;
 
 /** How well a camera at `p` sees `target`: 0 is a clear view, less is worse. `times` holds every car at a few moments. */
 function clearness(p: Vector3, target: Vector3, subjects: readonly Vehicle[], times: readonly Map<Vehicle, Vector3>[]): number {

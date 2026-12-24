@@ -81,6 +81,10 @@ export class DriverBrain {
   unrest = false;
   /** Nobody in the driver's seat any more. */
   absent = false;
+  /** Thrown out: no foot on the brake, no hand on the switch. */
+  thrown = false;
+  /** How much faster than the car a loose person would be going: what it has lost in the last tenth of a second. */
+  readonly rush = new Vector3();
   /** Game time the airbag went off, or -1. */
   airbagAt = -1;
   private past: number[] = [];
@@ -134,6 +138,7 @@ export class DriverBrain {
     const v = this.car.velocity, h = this.past, n = Math.max(1, Math.round(0.1 / dt));
     h.push(v.x, v.y, v.z);
     while (h.length > (n + 1) * 3) h.splice(0, 3);
+    this.rush.set(h[0] - v.x, h[1] - v.y, h[2] - v.z);
     if (!this.car.crashed) return;
     const x = v.x - h[0], y = v.y - h[1], z = v.z - h[2], dv = Math.hypot(x, y, z), F = this.car.forward;
     if (dv < 3) return;
@@ -223,6 +228,7 @@ export class DriverBrain {
     const v = this.car, c = v.controls, t = ctx.time;
     this.feel(ctx, dt);
     if (v.pilot !== 'traffic') return;
+    if (this.thrown) { c.throttle = 0; c.brake = 0; c.horn = false; return; }
     if (this.absent) { c.throttle = 0; c.brake = 0.9; c.horn = false; c.hazards = true; return; }
     if (v.crashed) { this.afterCrash(ctx, dt); return; }
     const f = this.fright;

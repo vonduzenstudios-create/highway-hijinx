@@ -243,6 +243,16 @@ export function tackle(b: Bank, r: Rnd): Float32Array {
   return finish(x, 1.9);
 }
 
+/** Someone landing on tarmac: weight and clothing, a second softer knock as the limbs follow, a short slide. */
+export function bodyFall(r: Rnd): Float32Array {
+  const x = secs(0.9);
+  for (const [t, g] of [[0, 1.2], [between(r, 0.06, 0.1), 0.65], [between(r, 0.17, 0.26), 0.35]]) {
+    thump(x, t, 112, 47, 0.07, g); hush(x, r, t, 80, 850, 0.003, 0.045, g * 1.6); hush(x, r, t, 900, 3000, 0.002, 0.014, g * 0.5);
+  }
+  hush(x, r, 0.05, 700, 3600, 0.05, 0.14, 0.38);
+  return finish(x, 1.7);
+}
+
 /**
  * Lips of flesh flapping in a stream of air: a train of uneven puffs, pitched by the pressure behind
  * them, heard through a soft resonant body. Opens strongly, swells once more, and sputters out.
@@ -362,6 +372,30 @@ export function horn(low: number, high: number): Float32Array {
     for (let i = 0; i < x.length; i++) x[i] += Math.sin(w * i + h * h * 0.7) * g;
   }
   return finish(x, 1.3, true);
+}
+
+/**
+ * A police siren through its horn loudspeaker, one whole sweep, so it loops. `sweep` is its length in
+ * seconds: 4.4 for the slow wail, 0.33 for the yelp of a car right behind you.
+ */
+export function siren(sweep: number): Float32Array {
+  const n = Math.round(sweep * RATE), x = new Float32Array(n), lo = 620, hi = 1480, f = new Float32Array(n);
+  let turns = 0;
+  for (let i = 0; i < n; i++) {
+    // Quick to climb, slow to sink.
+    const u = i / n, up = u < 0.42 ? 0.5 - 0.5 * Math.cos((Math.PI * u) / 0.42) : 0.5 + 0.5 * Math.cos((Math.PI * (u - 0.42)) / 0.58);
+    f[i] = lo * Math.pow(hi / lo, up); turns += f[i] / RATE;
+  }
+  const fit = Math.round(turns) / turns; // whole cycles, so the loop has no click
+  let p = 0;
+  for (let i = 0; i < n; i++) {
+    p += (f[i] * fit) / RATE;
+    for (let h = 1; h * f[i] < 9000; h++) {
+      const at = h * f[i];
+      x[i] += (Math.sin(TAU * p * h) / h) * (h % 2 ? 1 : 0.45) * (0.3 + 1.2 * Math.exp(-(((at - 1500) / 1100) ** 2)) + 0.35 * Math.exp(-(((at - 3300) / 700) ** 2)));
+    }
+  }
+  return finish(x, 1.5, true);
 }
 
 /** Bare metal dragged along tarmac or concrete. */

@@ -98,11 +98,20 @@ const shared = (list: Piece[]) => {
   return list.sort((a, b) => b.share - a.share);
 };
 
-/** Every mesh becomes a piece: planks of a pallet, legs of a chair. */
+/**
+ * Every mesh becomes a piece: planks of a pallet, legs of a chair. A group with `userData.whole` stays
+ * in one piece. `userData.kg` says what a part weighs, where its size would mislead; the rest then weigh next to nothing.
+ */
 export function splitParts(root: Object3D): Piece[] {
-  return shared(meshes(root).map((m) => {
-    const polys = trianglesOf(m, root);
-    return pieceFrom([{ polys: polys.map((p) => p.v), mat: m.material as Material }], measure(polys, 0))!;
+  root.updateMatrixWorld(true);
+  const parts: Object3D[] = [];
+  const visit = (o: Object3D) => { if (o.userData.whole || (o as Mesh).isMesh) parts.push(o); else o.children.forEach(visit); };
+  visit(root);
+  const weighed = parts.some((o) => o.userData.kg);
+  return shared(parts.map((o) => {
+    const cut = meshes(o).map((m) => ({ mesh: m, polys: trianglesOf(m, root) }));
+    const share = weighed ? (o.userData.kg as number | undefined) ?? 0.03 : cut.reduce((s, c) => s + measure(c.polys, 0), 0);
+    return pieceFrom(cut.map((c) => ({ polys: c.polys.map((p) => p.v), mat: c.mesh.material as Material })), share)!;
   }));
 }
 

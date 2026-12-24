@@ -89,6 +89,9 @@ Work is split across parallel threads. Stay in your folders. If you need a chang
 - `GameAudio` layers short recordings (`src/fx/sounds`, sources in its `CREDITS.md`) with sound built in `synth.ts`. To give an event a sound, add a recipe in `audio.ts`.
 - Drivers cry out through the `voice` event, in made-up words (`src/fx/voices`, performed by `scripts/bake-voices.py`; never use words or recordings from other games). `voices.ts` plays them in game time without dropping the pitch in slow motion, and lands the scream of a `panic` on the impact. `GameAudio.cut()` silences everything when the picture jumps.
 - `throwSpeed()` and `leanOut()` in `player.ts` set how a throw feels: half a wind-up gives 84% of the speed, and the camera leans past the railing when the player looks down beside it.
+- `WindowThrower` (`window.ts`, `game.window`) throws the things in `loot.ts` out of the getaway car. Whoever drives calls `enter(ctx, car)`, `view(ctx, realDt)` each frame right after placing the camera at the driver's eyes, and `leave(ctx)`. A thing just thrown passes through its own car (`body.spares`) for 0.7 s.
+- In a model that breaks into `parts`, `userData.whole` keeps a group together and `userData.kg` says what a part weighs.
+- Every car with `vehicle.police.siren` above 0 is heard wailing.
 - `tackle` lands `TACKLE_LANDS` (0.35 s) after the event, so animation must match. `fart` is synthesised on the spot to the length asked for.
 
 ## How drivers work
@@ -99,6 +102,7 @@ Work is split across parallel threads. Stay in your folders. If you need a chang
 - To replay: `drivers.capture()` after each drawn frame, then set `drivers.replay = { a, b, t }`. `drivers.eyes()` gives a driver's view and `drivers.pointOfView` hides that driver's head.
 - People open the door with `controls.door` (0 to 1) and stay in if `vehicle.doorJammed`. They belong to their car and vanish with it.
 - The driver's airbag is `people/airbag.ts`: `bagAt(seconds since firing)` gives its shape, so any instant can be drawn. The same shape pushes the face back (`SeatedBody.meet`) and dents round it on the GPU. `Flesh` in `face.ts` squashes the face and sends waves through the skin (`pose.flesh`, drawn in `crowd.ts`).
+- `eject.ts` throws people out of the car: through the windscreen when the car has no airbag, or the window beside them when it rolls or is struck. It needs a hard crash and someone who sits loosely (`drivers.ejectOdds`, 0.08; set it to 1 to see it in nearly every pile-up). `Cabin` is the inside of the car around them until they are clear, then the `Ragdoll` flies, hits cars and `Wall`s and lies still. Events: `driverEjected` at the glass, `bodyLanded`. `drivers.body(car, position)` gives the chest of anyone outside their car, live or in a replay.
 - `people/glasses.ts` holds the glasses and their flight. `airbagHitFace` tells when the bag lands and whether glasses came off; `drivers.hasGlasses(car)` who set out with some.
 - For 0.9 s after an airbag fires, `capture()` also keeps steps of 5 ms (`fine`), and playback uses `ctx.time` to find them, so very slow motion stays smooth.
 - `scripts/people` builds the assets; read its README first.

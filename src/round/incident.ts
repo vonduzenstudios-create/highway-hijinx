@@ -58,14 +58,17 @@ export class Witness {
   /** Notes where everyone is who has been thrown out. Call once a frame, after the simulation. */
   watch(t: number, body: (v: Vehicle, out: Vector3) => boolean): void {
     for (const f of this.flights) {
-      if (f.rest !== null) continue;
+      // Watched a moment longer once at rest: a car may still shove them on, or roll over them.
+      if (f.rest !== null && t > f.rest + 1.2) continue;
       const last = f.path[f.path.length - 1], p = new Vector3();
       if (t <= last.t) continue;
-      if (t - f.t > LONGEST || !body(f.car, p)) { f.rest = last.t; continue; }
+      if (t - f.t > LONGEST || !body(f.car, p)) { f.rest ??= last.t; continue; }
       f.path.push({ t, p });
       // Still for half a second is at rest, and it has been so since then.
       const was = f.path.filter((q) => q.t <= t - 0.5).pop();
-      if (was && t - f.t > 0.8 && was.p.distanceTo(p) < 0.1) f.rest = was.t;
+      if (!was) continue;
+      const moved = was.p.distanceTo(p);
+      if (f.rest !== null) { if (moved > 0.5) f.rest = null; } else if (t - f.t > 0.8 && moved < 0.1) f.rest = was.t;
     }
   }
 

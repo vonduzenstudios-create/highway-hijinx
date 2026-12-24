@@ -2,7 +2,7 @@ import { Matrix4, Quaternion, Vector3 } from 'three';
 import type { GameContext } from '../core/context';
 import type { GameEvents } from '../core/events';
 import type { Vehicle } from '../vehicles/vehicle';
-import { chase } from './chase';
+import { chase, lastSeen } from './chase';
 import type { Bang, Flight, Incident, Smash, Strike } from './incident';
 import { bestAngle, roadside, smooth, type View } from './shots';
 import type { Tape } from './tape';
@@ -150,8 +150,11 @@ function airbag(b: Bang, tape: Tape, people: Eyes): Angle {
 /** Beside someone who was thrown out of their car, all the way until they lie still. */
 function flung(f: Flight, tape: Tape, people: Eyes, sun: Vector3): Angle {
   const landed = f.landed ?? f.t + 1, rest = f.rest ?? f.path[f.path.length - 1].t, body = new Vector3();
-  const from = Math.max(tape.first(f.t - 0.5), f.t - 0.5), to = Math.min(tape.end, Math.max(rest, landed) + 0.9);
-  const move = chase(f.path, from, to, landed, (t) => tape.boxes(t), f.car, sun);
+  const from = Math.max(tape.first(f.t - 0.5), f.t - 0.5), boxes = (t: number) => tape.boxes(t);
+  let to = Math.min(tape.end, Math.max(rest, landed) + 0.9);
+  const move = chase(f.path, from, to, landed, boxes, f.car, sun);
+  // Nothing more to see once a car has come to a stop in front of them or rolled over them.
+  to = Math.min(to, Math.max(landed + 0.6, lastSeen(f.path, move, landed, to, boxes) + 0.15));
   return {
     name: 'Thrown out', rides: true, from, to,
     // Slowest through the glass, slow in the air and as the ground comes up, quicker for the long slide.
@@ -169,6 +172,7 @@ export function planReplay(i: Incident, tape: Tape, people: Eyes, sun: Vector3):
   const { strike: s, smashes } = i, out: Angle[] = [];
   if (s.item && tape.spot(s.item, s.t - 0.1)) out.push(falling(s, tape));
   out.push(driver(s, tape, people, i.flights.find((f) => f.car === s.car)), verge(s, tape));
+  const story = out.length;
   // One airbag is enough: the car that was hit if its bag fired, and rather someone with glasses to lose.
   const worth = (b: Bang) => (b.car === s.car ? 1.5 : 0) + (b.glasses ? 2 : 0) + (smashes.some((m) => m.car === b.car || m.other === b.car) ? 1 : 0) - (b.t - s.t) * 0.05;
   const bang = i.bangs.filter((b) => b.t < tape.end - 0.4).sort((a, b) => worth(b) - worth(a))[0];
@@ -180,9 +184,9 @@ export function planReplay(i: Incident, tape: Tape, people: Eyes, sun: Vector3):
     out.push(impact(m, tape, k % 2 > 0, sun));
     if (due && m === after) { out.push(airbag(bang!, tape, people)); due = false; }
   });
-  // Whoever was thrown out is always shown, right after the last angle that began before it.
+  // Whoever was thrown out is always shown: the one who was hit first right away, others among the collisions.
   for (const f of i.flights) {
-    const a = flung(f, tape, people, sun), k = out.reduce((n, q, j) => (q.from <= f.t && q.to > f.t - 1 ? j : n), out.length - 1);
+    const a = flung(f, tape, people, sun), k = out.reduce((n, q, j) => (j >= story && f.car !== s.car && q.from <= f.t ? j : n), story - 1);
     out.splice(k + 1, 0, a);
   }
   return out.filter((a) => a.to - a.from > 0.6);

@@ -18,7 +18,7 @@ import type { Person } from './person';
 const SHIRT = [0x3b4a63, 0x8c3432, 0xd9d6cf, 0x2a2c31, 0x55705a, 0xb8a064, 0x6d8aa6, 0x9b9a95, 0x5e4a63, 0xc9b8a0, 0x274a4a, 0xb5653f];
 
 const Q = new Quaternion(), P = new Vector3(), S = new Vector3(), M = new Matrix4(), B = new Matrix4(), L = new Vector3(), ONE = new Vector3(1, 1, 1), X = new Vector3(1, 0, 0), UP = new Vector3(0, 1, 0), Z = new Vector3(0, 0, 1);
-const E = new Vector3(), C = new Vector3(), HEAD_BALL = new Matrix4(), INV = new Matrix4(), BAG: BagShape = { depth: 0, radius: 0, pressure: 0, slack: 0, sag: 0 };
+const TURN = new Quaternion(), E = new Vector3(), C = new Vector3(), HEAD_BALL = new Matrix4(), INV = new Matrix4(), BAG: BagShape = { depth: 0, radius: 0, pressure: 0, slack: 0, sag: 0 };
 
 /** What is drawn for one person: the figure and the things round them. Everything a recording keeps. */
 interface Shown {
@@ -150,7 +150,7 @@ export class DriverFigures {
       a.flesh.step(dt, L.set(0, 0, 0), pose.rot[bone.head], 0, pose.flesh);
       this.wear(ctx, p, a, dt);
     }
-    figure.indoors = p.state === 'seat' ? 1 : p.state === 'exit' ? 1 - Math.min(1, p.time / p.exitTime) : 0;
+    figure.indoors = p.inCar ? 1 : p.ejectedAt >= 0 ? Math.max(0, 1 - (ctx.time - p.ejectedAt) / 0.06) : p.state === 'exit' ? 1 - Math.min(1, p.time / p.exitTime) : 0;
     shown.phone = p.state === 'seat' ? wish.spare === 'lap' : a.foot.phone;
   }
 
@@ -250,7 +250,9 @@ export class DriverFigures {
       const s = (this.pool[i] ??= { car, figure: blank(0), frame: new Matrix4(), seat: new Vector3(), steer: 0, fired: -1, phone: false, glasses: pair() });
       const j = b.cars[i] === car ? i : b.cars.indexOf(car), { figure } = s;
       s.car = car; figure.model = a.models[i]; figure.tint.fromArray(a.tints, i * 3);
-      const from: Row = { t: a.t, rot: a.rot.subarray(i * BONES * 4), num: a.num.subarray(i * NUM) }, to: Row = j < 0 ? from : { t: b.t, rot: b.rot.subarray(j * BONES * 4), num: b.num.subarray(j * NUM) };
+      const from: Row = { t: a.t, rot: a.rot.subarray(i * BONES * 4), num: a.num.subarray(i * NUM) };
+      let to: Row = j < 0 ? from : { t: b.t, rot: b.rot.subarray(j * BONES * 4), num: b.num.subarray(j * NUM) };
+      if (j >= 0 && aboard(from) !== aboard(to)) to = across(from, to);
       unpack(s, from.num, to.num, j < 0 ? 0 : t);
       let p = from, q = to, k = j < 0 ? 0 : t;
       const fine = a === b ? undefined : b.fine?.get(car);
@@ -279,7 +281,7 @@ export class DriverFigures {
   /** The chest of someone who is not in their seat. */
   body(car: Vehicle, replay: boolean, position: Vector3): boolean {
     const s = (replay ? this.replayed : this.list).find((x) => x.car === car);
-    if (!s || s.figure.indoors > 0.5) return false;
+    if (!s || s.figure.indoors > 0.99) return false;
     position.copy(s.figure.pose.pos[bone.chest]).applyMatrix4(s.figure.matrix);
     return true;
   }
@@ -295,6 +297,22 @@ function pack(s: Shown, rot: Int16Array, ro: number, num: Float32Array, no: numb
   num[no++] = s.steer; num[no++] = s.fired; num[no++] = s.phone ? 1 : 0; num[no++] = indoors;
   g.at.toArray(num, no); g.turn.toArray(num, no + 3); no += 7;
   num[no++] = g.state; num[no++] = g.style; num[no++] = g.color; num[no++] = g.wide; num[no] = g.long;
+}
+/** Measured in the car's frame, as people in the seat are, and not in one of their own. */
+const aboard = ({ num: n }: Row): boolean => n[12] === n[28] && n[14] === n[30] && n[0] === n[16];
+/** Someone who has just been thrown out, measured in the frame they had a moment before, so that there is a way between the two. */
+function across(from: Row, to: Row): Row {
+  const rot = to.rot.slice(0, BONES * 4), num = to.num.slice(0, NUM), worn = NUM - 12;
+  M.fromArray(from.num).invert().multiply(B.fromArray(to.num)); Q.setFromRotationMatrix(M);
+  const point = (o: number) => P.fromArray(num, o).applyMatrix4(M).toArray(num, o), turn = (r: Int16Array | Float32Array, o: number, one: number) => {
+    TURN.set(r[o], r[o + 1], r[o + 2], r[o + 3]).normalize().premultiply(Q);
+    r[o] = TURN.x * one; r[o + 1] = TURN.y * one; r[o + 2] = TURN.z * one; r[o + 3] = TURN.w * one;
+  };
+  for (let i = 0; i < BONES; i++) turn(rot, i * 4, 32767);
+  point(BODY);
+  if (num[worn + 7] === 1) { point(worn); turn(num, worn + 3, 1); }
+  num.set(from.num.subarray(0, 16));
+  return { t: to.t, rot, num };
 }
 /** Where the car and the person's frame are. */
 function unpack(s: Shown, a: Float32Array, b: Float32Array, k: number): void {

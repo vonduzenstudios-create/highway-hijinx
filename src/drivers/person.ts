@@ -1,8 +1,9 @@
 import { Vector3 } from 'three';
 import type { GameContext } from '../core/context';
-import type { Vehicle } from '../vehicles/vehicle';
+import { Glass, type Vehicle } from '../vehicles/vehicle';
 import { groundHeight, RAIL_X } from '../world/road';
 import type { DriverBrain } from './brain';
+import { Cabin, thrownFrom, wayOut } from './eject';
 import type { Look } from './people/face';
 import { Ragdoll, type Block } from './people/ragdoll';
 
@@ -26,6 +27,7 @@ export type Act =
 
 const clamp = (x: number, a: number, b: number) => (x < a ? a : x > b ? b : x);
 const angle = (a: number) => Math.atan2(Math.sin(a), Math.cos(a));
+const near: Block[] = [];
 const d = new Vector3(), l = new Vector3(), e = new Vector3(), hit = new Vector3();
 
 /** What everyone can know about the world this step, gathered once by the driver system. */
@@ -35,6 +37,24 @@ export interface Scene {
   /** Things in the air and where they will land. */
   falling: { at: Vector3; land: Vector3; seconds: number }[];
   blocks: CarBlock[];
+  /** Barriers, rails and bridge piers, for people who are thrown at them. */
+  walls: Block[];
+  /** Share of people a hard crash can throw out of the car. */
+  ejectOdds: number;
+}
+
+/** Something solid that stands still. */
+export class Wall implements Block {
+  readonly velocity = new Vector3();
+  constructor(readonly min: readonly number[], readonly max: readonly number[]) {}
+  inside(p: Vector3, r: number, push: Vector3): boolean {
+    const { min, max } = this;
+    if (p.x < min[0] - r || p.x > max[0] + r || p.y < min[1] - r || p.y > max[1] + r || p.z < min[2] - r || p.z > max[2] + r) return false;
+    const x = p.x * 2 > min[0] + max[0] ? max[0] + r - p.x : min[0] - r - p.x, z = p.z * 2 > min[2] + max[2] ? max[2] + r - p.z : min[2] - r - p.z;
+    const y = p.y * 2 > min[1] + max[1] ? max[1] + r - p.y : min[1] - r - p.y, X = Math.abs(x), Y = Math.abs(y), Z = Math.abs(z);
+    if (Y < X && Y < Z) push.set(0, y, 0); else if (X < Z) push.set(x, 0, 0); else push.set(0, 0, z);
+    return true;
+  }
 }
 
 /** A car as something solid to walk around, land on or be hit by. */
@@ -50,6 +70,10 @@ export class CarBlock implements Block {
     const x = s.width / 2 + r - Math.abs(l.x), z = s.length / 2 + r - Math.abs(l.z);
     const top = l.z > s.cowl || l.z < s.deck ? (l.z > 0 ? s.cowlY : s.deckY) : s.height, y = top + r - l.y;
     if (x <= 0 || z <= 0 || y <= 0 || l.y < -0.5) return this.door(r, push);
+    // Landing on the underside of a car on its roof.
+    const under = v.up.y < 0.3 ? l.y + r - 0.2 : Infinity;
+    if (under <= 0) return false;
+    if (under < x && under < y && under < z) { push.set(0, -under, 0).transformDirection(v.matrix).multiplyScalar(under); return true; }
     if (y < x && y < z) push.set(0, y, 0); else if (x < z) push.set(Math.sign(l.x) * x, 0, 0); else push.set(0, 0, Math.sign(l.z) * z);
     push.transformDirection(v.matrix).multiplyScalar(Math.min(x, y, z));
     return true;
@@ -84,6 +108,15 @@ export class Person {
   voice = 0;
   gaze: Vector3 | null = null;
   ragdoll: Ragdoll | null = null;
+  /** The car around someone who is being thrown out of it, until they are clear. */
+  private cabin: Cabin | null = null;
+  /** Game time they went through the glass of their car, or -1. */
+  ejectedAt = -1;
+  /** Thrown out and not yet down. */
+  get flying(): boolean { return this.state === 'fallen' && this.ragdoll!.landed < 0; }
+  /** Still within the car, on the seat or on the way to the glass. */
+  get inCar(): boolean { return this.state === 'seat' || (this.cabin !== null && !this.cabin.outside); }
+  private wasForward = new Vector3(); private wasUp = new Vector3();
   /** How long climbing out takes. */
   exitTime = 2.3;
   /** How long getting up takes. */
@@ -136,7 +169,7 @@ export class Person {
       if (kind === 'scream' || kind === 'panic') this.screamUntil = ctx.time + seconds + 0.3;
     };
     switch (this.state) {
-      case 'seat': this.seated(ctx, scene); break;
+      case 'seat': if (!this.hurled(ctx, scene, dt)) this.seated(ctx, scene); break;
       case 'exit': this.exiting(ctx, scene); break;
       case 'foot': this.onFoot(ctx, scene, dt); break;
       case 'fallen': this.lying(ctx, scene, dt); break;
@@ -145,6 +178,52 @@ export class Person {
   }
 
   // ---- in the car
+
+  /** A crash so hard that someone who sits loosely leaves the car. */
+  private hurled(ctx: GameContext, scene: Scene, dt: number): boolean {
+    const v = this.car, rush = this.brain.rush;
+    // How the car turns, from how its axes have moved.
+    d.crossVectors(this.wasForward, v.forward).add(e.crossVectors(this.wasUp, v.up)).multiplyScalar(1 / dt);
+    // Turning about one of the two axes moves only the other, about anything else both.
+    const spin = d.addScaledVector(l.crossVectors(v.up, v.forward), -0.5 * d.dot(l));
+    this.wasForward.copy(v.forward); this.wasUp.copy(v.up);
+    if (!v.crashed || v.pilot !== 'traffic' || this.brain.absent || (this.quirk * 6547) % 1 >= scene.ejectOdds) return false;
+    const way = wayOut(v, rush, spin);
+    if (!way) return false;
+    this.cabin = new Cabin(v, way);
+    this.ragdoll = thrownFrom(v, way, rush, spin, ctx.random);
+    this.yaw = Math.atan2(v.forward.x, v.forward.z);
+    this.brain.absent = this.brain.thrown = true;
+    this.voice = 1; this.look = 'fear'; this.velocity.set(0, 0, 0); this.gait = 'stand';
+    this.enter('fallen');
+    this.settle();
+    return true;
+  }
+
+  /** On the way through the glass and through the air. */
+  private fly(ctx: GameContext, dt: number): void {
+    const r = this.ragdoll!, cabin = this.cabin;
+    if (cabin) {
+      if (!cabin.follow(r, dt)) { cabin.outside = true; this.cabin = null; }
+      if (cabin.outside && this.ejectedAt < 0) {
+        const v = this.car, at = r.p[1].clone();
+        this.ejectedAt = ctx.time;
+        // What is left of the windscreen has a hole the size of a person.
+        if (cabin.pane === 'windshield') { v.glassHit.set(cabin.at.x, (v.spec.cowlY + v.spec.height) / 2, (v.spec.cowl + v.spec.roofFront) / 2); v.glassHole = 0.42; }
+        if (!cabin.broken) { v.brokenGlass |= Glass[cabin.pane]; ctx.events.emit('glassBroke', { vehicle: v, pane: cabin.pane, point: at.clone() }); }
+        ctx.events.emit('driverEjected', { vehicle: v, position: at, velocity: r.velocity(new Vector3()) });
+        this.position.copy(at); this.say(ctx, 'scream', 1.1);
+      }
+    }
+    if (r.landed < 0 || this.ejectedAt < 0 || this.down) return;
+    this.down = true; this.voice = 0;
+    // Shaken but whole, most of the time.
+    this.brain.injury = Math.max(this.brain.injury > 0.84 ? 0 : this.brain.injury, 0.55 + 0.4 * ctx.random());
+    ctx.events.emit('bodyLanded', { vehicle: this.car, position: r.p[1].clone(), speed: r.landed });
+  }
+  private down = false;
+
+  private settle(): void { const h = this.ragdoll!.hips; this.position.set(h.x, groundHeight(h.x, h.z), h.z); }
 
   private seated(ctx: GameContext, scene: Scene): void {
     const v = this.car, t = ctx.time;
@@ -367,12 +446,19 @@ export class Person {
 
   private lying(ctx: GameContext, scene: Scene, dt: number): void {
     const r = this.ragdoll!;
-    if (r.still < 1.2 || r.age < 1) r.step(dt, scene.blocks);
+    if (r.still < 1.2 || r.age < 1) {
+      near.length = 0;
+      let own: Block | null = this.cabin;
+      for (const b of scene.blocks) if (b.car.position.distanceToSquared(r.hips) < 81) { if (b.car !== this.car) near.push(b); else own ??= b; }
+      near.push(...scene.walls);
+      r.step(dt, near, own);
+      if (this.brain.thrown) this.fly(ctx, dt);
+    }
     else if (scene.blocks.some((b) => b.velocity.lengthSq() > 4 && b.car.position.distanceToSquared(r.hips) < 25)) r.still = 0;
     else r.still += dt;
-    this.look = this.conscious ? 'pain' : 'out';
-    this.position.set(r.hips.x, groundHeight(r.hips.x, r.hips.z), r.hips.z);
-    if (!this.conscious || r.still < 1 + 3 * this.brain.injury || r.age > 200) return;
+    this.look = this.brain.thrown && r.landed < 0 ? 'fear' : this.conscious ? 'pain' : 'out';
+    this.settle();
+    if (r.landed < 0 || !this.conscious || r.still < 1 + 3 * this.brain.injury || r.age > 200) return;
     // Head ahead when face down, behind when face up: that is how the captured people got up.
     d.subVectors(r.p[1], r.p[0]); this.riseUp = r.faceUp; if (r.faceUp) d.negate();
     this.yaw = Math.atan2(d.x, d.z);
