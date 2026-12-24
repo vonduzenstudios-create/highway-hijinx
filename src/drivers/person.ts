@@ -46,9 +46,19 @@ export class CarBlock implements Block {
     v.toLocal(p, l);
     const x = s.width / 2 + r - Math.abs(l.x), z = s.length / 2 + r - Math.abs(l.z);
     const top = l.z > s.cowl || l.z < s.deck ? (l.z > 0 ? s.cowlY : s.deckY) : s.height, y = top + r - l.y;
-    if (x <= 0 || z <= 0 || y <= 0 || l.y < -0.5) return false;
+    if (x <= 0 || z <= 0 || y <= 0 || l.y < -0.5) return this.door(r, push);
     if (y < x && y < z) push.set(0, y, 0); else if (x < z) push.set(Math.sign(l.x) * x, 0, 0); else push.set(0, 0, Math.sign(l.z) * z);
     push.transformDirection(v.matrix).multiplyScalar(Math.min(x, y, z));
+    return true;
+  }
+  /** The driver's door, standing open. */
+  private door(r: number, push: Vector3): boolean {
+    const v = this.car, s = v.spec, a = v.controls.door * 1.19;
+    if (a < 0.3 || v.doorJammed || l.y > 1.2) return false;
+    const dx = Math.sin(a), dz = -Math.cos(a), x = l.x - s.width / 2, z = l.z - s.cowl;
+    const u = clamp(x * dx + z * dz, 0, 1.05), nx = x - dx * u, nz = z - dz * u, n = Math.hypot(nx, nz);
+    if (n > r + 0.05 || n < 1e-4) return false;
+    push.set(nx, 0, nz).transformDirection(v.matrix).multiplyScalar(r + 0.05 - n);
     return true;
   }
 }
