@@ -91,6 +91,8 @@ export class Pose {
   readonly pos: Vector3[] = Array.from({ length: BONES }, () => new Vector3());
   readonly hips = new Vector3();
   readonly face = new Float32Array(FACE.length);
+  /** A struck face, see Flesh: pressed flat, height and phase of the waves in the skin, redness, then how far the soft parts lag behind the skull. */
+  readonly flesh = new Float32Array(8);
   /** 0 open hand .. 1 fist, left and right. */
   readonly fist = [0.25, 0.25];
   /** Index fingers held out straight, for pointing. */
@@ -126,7 +128,7 @@ export class Pose {
 
   copy(o: Pose): this {
     for (let i = 0; i < BONES; i++) this.rot[i].copy(o.rot[i]);
-    this.hips.copy(o.hips); this.face.set(o.face); this.eyeX = o.eyeX; this.eyeY = o.eyeY;
+    this.hips.copy(o.hips); this.face.set(o.face); this.flesh.set(o.flesh); this.eyeX = o.eyeX; this.eyeY = o.eyeY;
     for (const s of [0, 1]) { this.fist[s] = o.fist[s]; this.point[s] = o.point[s]; }
     return this;
   }

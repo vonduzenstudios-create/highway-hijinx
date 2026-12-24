@@ -6,9 +6,10 @@ import type { DriverBrain } from './brain';
 import type { Look } from './people/face';
 import { Ragdoll, type Block } from './people/ragdoll';
 
-/** Everyone who can turn up behind a wheel, in the order the asset files load. */
+/** Everyone who can turn up behind a wheel, in the order the asset files load, and how likely they are to wear glasses. */
 export const CAST = [
-  ['andre', 'm'], ['carol', 'f'], ['dan', 'm'], ['denise', 'f'], ['emma', 'f'], ['kenji', 'm'], ['luis', 'm'], ['marcus', 'm'], ['mei', 'f'], ['ray', 'm'], ['sofia', 'f'], ['walt', 'm'],
+  ['andre', 'm', 0.25], ['carol', 'f', 0.9], ['dan', 'm', 0.35], ['denise', 'f', 0.55], ['emma', 'f', 0.4], ['kenji', 'm', 0.7],
+  ['luis', 'm', 0.3], ['marcus', 'm', 0.5], ['mei', 'f', 0.5], ['ray', 'm', 0.5], ['sofia', 'f', 0.4], ['walt', 'm', 0.85],
 ] as const;
 
 /** Gaits: leg lengths per second come from the motion capture, so feet do not slide. */
@@ -105,9 +106,17 @@ export class Person {
   private gazeStore = new Vector3();
   private blocked = 0;
 
+  /** Which glasses they wear, 0 for none (see people/glasses.ts), and in which colour. */
+  readonly glasses: number;
+  readonly tint: number;
+
   /** `cast` is a row of CAST. */
   constructor(readonly brain: DriverBrain, readonly cast: number, random: () => number) {
     this.quirk = random(); this.pitch = CAST[cast][1] === 'f' ? 180 + 60 * random() : 95 + 45 * random();
+    // Older people more often, and people in cars with airbags, where they make the better picture.
+    const [, sex, odds] = CAST[cast], r = (this.quirk * 7919) % 1, bags = (brain.car as { airbags?: boolean }).airbags !== false, k = (this.quirk * 104729) % 1;
+    this.tint = Math.floor(this.quirk * 1e6) % 97;
+    this.glasses = r > odds + (bags ? (1 - odds) * 0.3 : 0) ? 0 : odds < 0.45 && k < 0.45 ? 4 : sex === 'f' && k > 0.55 ? 3 : k * 7 % 1 < 0.6 ? 1 : 2;
   }
 
   get car(): Vehicle { return this.brain.car; }

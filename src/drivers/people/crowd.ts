@@ -9,10 +9,10 @@ const urls = import.meta.glob('./assets/*', { query: '?url', import: 'default', 
 
 /** Most people drawn at once. */
 export const MAX_PEOPLE = 96;
-const FACE_AT = BONES * 3, TINT_AT = FACE_AT + 3, ROW = TINT_AT + 1;
+const FACE_AT = BONES * 3, TINT_AT = FACE_AT + 3, FLESH_AT = TINT_AT + 1, ROW = FLESH_AT + 2;
 
 /** One of the people the game can put in a car. */
-export interface PersonModel { id: string; sex: 'male' | 'female'; age: number; skeleton: Skeleton }
+export interface PersonModel { id: string; sex: 'male' | 'female'; age: number; skeleton: Skeleton; /** Where glasses sit in the rest pose: the bridge of the nose, half the width at the ears, and how far back those are. */ glasses: { bridge: Vector3; half: number; ears: number } }
 interface Batch { model: PersonModel; meshes: Mesh[]; who: InstancedBufferAttribute[] }
 /** Someone to draw this frame. */
 export interface Figure { model: number; pose: Pose; /** Where the person's frame is in the world. */ matrix: Matrix4; tint: Color; /** 1 under a roof, where the sky does not reflect in eyes and teeth. */ indoors: number; /** Seen from inside: leave the head out. */ headless: boolean }
@@ -43,15 +43,44 @@ attribute vec2 aInfo;   // what it is made of, row in the face table
 attribute float aWho;
 uniform highp sampler2D uBones;
 uniform highp sampler2D uFace;
+uniform vec3 uEyes;     // between the eyes, rest pose
 varying float vStuff;
 varying vec4 vTint;
 varying float vFaceY;
+varying float vFlush;
 mat4 hhBone(float b) {
   int x = int(b) * 3, y = int(aWho);
   vec4 r0 = texelFetch(uBones, ivec2(x, y), 0), r1 = texelFetch(uBones, ivec2(x + 1, y), 0), r2 = texelFetch(uBones, ivec2(x + 2, y), 0);
   return transpose(mat4(r0, r1, r2, vec4(0., 0., 0., 1.)));
 }
 mat4 hhSkin() { return hhBone(aJoint.x) * aWeight.x + hhBone(aJoint.y) * aWeight.y + hhBone(aJoint.z) * aWeight.z + hhBone(aJoint.w) * aWeight.w; }
+// A face that has been hit: flattened against the bag, cheeks and lips lagging behind the skull, waves running back over the skin.
+vec3 hhLean;
+vec3 hhFlesh(vec3 p) {
+  hhLean = vec3(0.);
+  vec3 q = p - uEyes;
+  int stuff = int(aInfo.x + .5), y = int(aWho);
+  if (q.y < -.2 || stuff == 1 || stuff == 4) return p;
+  vec4 f = texelFetch(uBones, ivec2(${FLESH_AT}, y), 0);
+  if (f.x + f.y < .004 && f.w < .004) return p;
+  vec3 lag = texelFetch(uBones, ivec2(${FLESH_AT + 1}, y), 0).xyz;
+  float front = smoothstep(-.105, -.045, q.z), low = smoothstep(-.012, -.045, q.y) * smoothstep(-.165, -.12, q.y);
+  if (stuff == 2) { p += lag * 1.5 * smoothstep(-.05, -.13, q.z) * smoothstep(.09, -.12, q.y); front *= .0; low = 0.; }
+  float soft = stuff == 0 ? front * low * (1. - .55 * exp(-pow(length(q.xy - vec2(0., -.03)) / .022, 2.))) : 0.;
+  p += lag * soft;
+  // Pressed flat: whatever stands out furthest gives way first, and what is squeezed goes sideways.
+  float wall = mix(.07, .026, f.x), over = max(0., q.z - wall);
+  p.z -= over * .8; hhLean.z += over * 40. * f.x;
+  p.xy += normalize(q.xy + vec2(1e-4, .03)) * f.x * (.0075 * soft + over * .35);
+  p.z -= f.x * .006 * soft;
+  if (f.y > .004 && stuff == 0) {
+    vec2 c = q.xy - vec2(0., -.045); float d = length(vec3(c, q.z * .8)) , a = d * 175. - f.z, m = f.y * .0065 * soft * exp(-d * 4.);
+    vec3 out_ = normalize(vec3(q.x, q.y * .3 + .01, max(q.z + .09, .01)));
+    p += out_ * m * sin(a);
+    hhLean -= vec3(c / max(d, .01), 0.) * m * 175. * cos(a);
+  }
+  return p;
+}
 vec3 hhShape(vec3 p) {
   p *= 2.2;
   if (aInfo.y > .5) {
@@ -61,18 +90,27 @@ vec3 hhShape(vec3 p) {
       if (w > .004) p += texelFetch(uFace, ivec2(i, k), 0).xyz * w;
     }
   }
-  return p;
+  return hhFlesh(p);
 }
 `;
 const vertexMain = /* glsl */ `
 mat4 hhM = hhSkin();
-vec3 objectNormal = normalize(mat3(hhM) * normal);
+vec3 hhAt = hhShape(position);
+vec3 hhN = normal;
+if (int(aInfo.x + .5) == 2) {
+  // Hair is flat strips. Lit as one rounded mass it stops looking like tiles; brows and lashes keep their own slope.
+  vec3 q = position * 2.2 - uEyes, r = q - vec3(0., clamp(q.y, -.35, .03), -.09);
+  hhN = normalize(mix(normal, normalize(r), .8 * smoothstep(.01, -.02, q.z)));
+}
+vec3 objectNormal = normalize(mat3(hhM) * (hhN + hhLean));
+vFlush = texelFetch(uBones, ivec2(${FLESH_AT}, int(aWho)), 0).w * exp(-pow(length((position * 2.2 - uEyes - vec3(0., -.035, .03)) * vec3(1., .8, 1.)) / .062, 4.));
 vStuff = aInfo.x; vTint = texelFetch(uBones, ivec2(${TINT_AT}, int(aWho)), 0); vFaceY = position.y * 2.2;
 `;
 const fragmentHead = /* glsl */ `
 varying float vStuff;
 varying vec4 vTint;
 varying float vFaceY;
+varying float vFlush;
 `;
 /** Skin, cloth, hair, eyes, leather and teeth share one sheet; the vertex says which it is. */
 const fragmentColour = /* glsl */ `
@@ -83,6 +121,8 @@ if (hhStuff == 2) { if (diffuseColor.a < .45) discard; hhRough = .55; }
 else {
   if (hhStuff == 1) diffuseColor.rgb *= diffuseColor.a < .82 ? vTint.rgb : vec3(.72);
   if (hhStuff == 0) { hhRough = .5; diffuseColor.rgb = mix(vec3(dot(diffuseColor.rgb, vec3(.3, .5, .2))), diffuseColor.rgb, .94) * .86; }
+  // Airbag cloth rubs the skin red and leaves its powder on it.
+  if (hhStuff == 0 && vFlush > .01) { diffuseColor.rgb = mix(diffuseColor.rgb, diffuseColor.rgb * vec3(1.12, .62, .58), vFlush * .55) + vFlush * .025; hhRough = mix(hhRough, .75, vFlush); }
   if (hhStuff == 3) { hhRough = .16; diffuseColor.rgb *= .8; }
   if (hhStuff == 4) hhRough = .55;
   if (hhStuff == 5) { hhRough = .45; diffuseColor.rgb *= vec3(.4, .37, .32); }
@@ -108,7 +148,7 @@ function patch(sh: WebGLProgramParametersWithUniforms, u: Record<string, IUnifor
   Object.assign(sh.uniforms, u);
   sh.vertexShader = sh.vertexShader.replace('#include <common>', '#include <common>\n' + vertexHead)
     .replace('#include <beginnormal_vertex>', vertexMain)
-    .replace('#include <begin_vertex>', 'vec3 transformed = (hhM * vec4(hhShape(position), 1.)).xyz;');
+    .replace('#include <begin_vertex>', 'vec3 transformed = (hhM * vec4(hhAt, 1.)).xyz;');
   sh.fragmentShader = sh.fragmentShader.replace('#include <common>', '#include <common>\n' + fragmentHead)
     .replace('#include <map_fragment>', fragmentColour)
     .replace('#include <roughnessmap_fragment>', 'float roughnessFactor = hhRough;')
@@ -147,7 +187,8 @@ export class Crowd {
     for (let i = 0; i < mo.length / 3; i++) for (let k = 0; k < 3; k++) face[i * 4 + k] = mo[i * 3 + k] * 1e-5;
     const ft = new DataTexture(face, h.moved, FACE.length, RGBAFormat, FloatType);
     ft.minFilter = ft.magFilter = NearestFilter; ft.needsUpdate = true;
-    const u: Record<string, IUniform> = { uBones: { value: this.bones }, uFace: { value: ft } };
+    const sk = new Skeleton(h.joints), eyes = sk.rest[bone.eyeL].clone().add(sk.rest[bone.eyeR]).multiplyScalar(0.5);
+    const u: Record<string, IUniform> = { uBones: { value: this.bones }, uFace: { value: ft }, uEyes: { value: eyes } };
     const mat = new MeshStandardMaterial({ map, normalMap, normalScale: new Vector2(1.2, -1.2) });
     mat.onBeforeCompile = (sh) => patch(sh, u);
     mat.customProgramCacheKey = () => 'hh-person';
@@ -157,7 +198,8 @@ export class Crowd {
       sh.vertexShader = sh.vertexShader.replace('#include <common>', '#include <common>\n' + vertexHead)
         .replace('#include <begin_vertex>', `vec3 transformed = texelFetch(uBones, ivec2(${TINT_AT}, int(aWho)), 0).a > .5 ? vec3(0.) : (hhSkin() * vec4(hhShape(position), 1.)).xyz;`);
     };
-    const model: PersonModel = { id: h.id, sex: h.sex, age: h.age, skeleton: new Skeleton(h.joints) };
+    const model: PersonModel = { id: h.id, sex: h.sex, age: h.age, skeleton: sk, glasses: { bridge: new Vector3(0, eyes.y, -9), half: 0, ears: 0 } };
+    this.measure(model.glasses, attrs, idx.subarray(0, h.lods[0]), eyes);
     const meshes: Mesh[] = [], who: InstancedBufferAttribute[] = [];
     let start = 0;
     for (const n of h.lods as number[]) {
@@ -170,6 +212,16 @@ export class Crowd {
       this.group.add(m); meshes.push(m); who.push(w);
     }
     this.models.push(model); this.batches.push({ model, meshes, who });
+  }
+
+  /** Finds the bridge of the nose and the ears on the bare skin. */
+  private measure(g: PersonModel['glasses'], a: Record<string, BufferAttribute>, idx: Uint16Array, eyes: Vector3): void {
+    for (const i of idx) {
+      if (a.aInfo.getX(i) !== 0) continue;
+      const x = Math.abs(a.position.getX(i) * 2.2), y = a.position.getY(i) * 2.2 - eyes.y, z = a.position.getZ(i) * 2.2;
+      if (x < 0.006 && Math.abs(y) < 0.008) g.bridge.z = Math.max(g.bridge.z, z);
+      if (Math.abs(y) < 0.03 && x > g.half && z < eyes.z - 0.03 && z > eyes.z - 0.16) { g.half = x; g.ears = eyes.z - z; }
+    }
   }
 
   /** Sends this frame's poses to the GPU. */
@@ -201,6 +253,7 @@ export class Crowd {
       }
       d.set(pose.face, o); o += 12;
       d[o] = f.tint.r; d[o + 1] = f.tint.g; d[o + 2] = f.tint.b; d[o + 3] = f.indoors;
+      d.set(pose.flesh, o + 4);
       const lod = dist < 5.5 ? 0 : dist < 20 ? 1 : 2, c = counts[f.model];
       this.batches[f.model].who[lod].array[c[lod]++] = row;
       if (f.indoors < 0.5) outside[f.model][lod] = true;

@@ -35,6 +35,8 @@ export interface GameEvents {
   fireStarted: { vehicle: Vehicle; point: Vector3 };
   engineDied: { vehicle: Vehicle };
   airbagFired: { vehicle: Vehicle; position: Vector3 };
+  /** The bag meets the driver's face, a few hundredths of a second later. `glasses`: it knocked theirs off. */
+  airbagHitFace: { vehicle: Vehicle; position: Vector3; glasses: boolean };
   /**
    * Someone cries out, in a language nobody speaks. `pitch` is their speaking voice, Hz: about 110 for a man, 210 for a woman.
    * For 'panic' (words that break into a scream) `seconds` is the time until impact, and the scream peaks then.
