@@ -3,6 +3,7 @@ import {
   ShaderMaterial, Vector3,
 } from 'three';
 import type { GameContext } from '../core/context';
+import { BEND, ROAD_BEND } from '../world/bend';
 import type { Vehicle } from './vehicle';
 
 const MAX_FIRES = 6, TONGUES = 46, PUFFS = 70, LIGHTS = 2;
@@ -41,14 +42,14 @@ export class Fires {
       const a = new InstancedBufferAttribute(new Float32Array(cap * 4), 4), b = new InstancedBufferAttribute(new Float32Array(cap * 4), 4);
       a.setUsage(DynamicDrawUsage); b.setUsage(DynamicDrawUsage);
       g.setAttribute('iA', a); g.setAttribute('iB', b); g.instanceCount = 0;
-      const m = new Mesh(g, new ShaderMaterial({ vertexShader: vs, fragmentShader: fs, transparent: true, depthWrite: false, uniforms: { t: { value: 0 } }, blending: add ? AdditiveBlending : NormalBlending }));
+      const m = new Mesh(g, new ShaderMaterial({ vertexShader: BEND + vs, fragmentShader: fs, transparent: true, depthWrite: false, uniforms: { hhRoad: ROAD_BEND, t: { value: 0 } }, blending: add ? AdditiveBlending : NormalBlending }));
       m.frustumCulled = false;
       ctx.scene.add(m);
       return { m, a, b };
     };
     const f = quad(MAX_FIRES * TONGUES, /* glsl */ `
       attribute vec4 iA, iB; varying vec2 u; varying vec4 k; uniform float t;
-      void main() { u = uv; k = iB; vec4 c = viewMatrix * vec4(iA.xyz, 1.);
+      void main() { u = uv; k = iB; vec4 c = viewMatrix * vec4(iA.xyz + hhBend(iA.z), 1.);
         vec3 up = (viewMatrix * vec4(0., 1., 0., 0.)).xyz; vec2 U = normalize(up.xy + vec2(1e-4)), R = vec2(U.y, -U.x);
         float lean = sin(t * 3. + iB.x * 9.) * .12 * uv.y * uv.y;
         c.xy += R * (position.x * iA.w * .8 + lean * iA.w) + U * uv.y * iA.w * iB.y; gl_Position = projectionMatrix * c; }`, /* glsl */ `
@@ -68,7 +69,7 @@ export class Fires {
       }`, true);
     const s = quad(MAX_FIRES * PUFFS, /* glsl */ `
       attribute vec4 iA, iB; varying vec2 u; varying vec4 k;
-      void main() { u = uv; k = iB; vec4 c = viewMatrix * vec4(iA.xyz, 1.); float a = iB.x * 6.283; c.xy += mat2(cos(a), sin(a), -sin(a), cos(a)) * position.xy * iA.w; gl_Position = projectionMatrix * c; }`, /* glsl */ `
+      void main() { u = uv; k = iB; vec4 c = viewMatrix * vec4(iA.xyz + hhBend(iA.z), 1.); float a = iB.x * 6.283; c.xy += mat2(cos(a), sin(a), -sin(a), cos(a)) * position.xy * iA.w; gl_Position = projectionMatrix * c; }`, /* glsl */ `
       varying vec2 u; varying vec4 k; uniform float t; ${NOISE}
       void main() {
         vec2 q = u * 2. - 1.; float r = length(q), s = k.x * 61.;

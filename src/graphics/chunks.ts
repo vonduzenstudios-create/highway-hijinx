@@ -1,5 +1,6 @@
-import { ShaderChunk } from 'three';
-import { BRIDGE } from '../world/road';
+import { ShaderChunk, ShaderLib } from 'three';
+import { BEND, ROAD_BEND } from '../world/bend';
+import { BRIDGE, PERIOD } from '../world/road';
 import { HAZE } from './sky';
 
 let done = false;
@@ -17,6 +18,11 @@ export function patchChunks(): void {
   done = true;
   const C = ShaderChunk as Record<string, string>;
   const { under, halfWidth, reach } = BRIDGE;
+  // The road bends on a drive. Shadow maps are drawn from the straight world, and looked up there, so their shaders go without.
+  C.common += BEND;
+  for (const [k, s] of Object.entries(ShaderLib)) if (!['depth', 'distance', 'shadow'].includes(k)) (s.uniforms as Record<string, object>).hhRoad = ROAD_BEND;
+  C.project_vertex = swap('project_vertex', 'mvPosition = modelViewMatrix * mvPosition;', `float hhRoadZ = (modelMatrix * mvPosition).z;
+    mvPosition = modelViewMatrix * mvPosition; mvPosition.xyz += mat3(viewMatrix) * hhBend(hhRoadZ);`);
   // Haze takes its colour from the direction looked in, and thins out for things close by.
   C.fog_pars_vertex = '#ifdef USE_FOG\n varying float vFogDepth; varying vec3 vFogDir;\n#endif';
   C.fog_vertex = '#ifdef USE_FOG\n vFogDepth = length(mvPosition.xyz); vFogDir = (vec4(mvPosition.xyz, 0.) * viewMatrix).xyz;\n#endif';
@@ -31,6 +37,7 @@ export function patchChunks(): void {
     float hhBridgeShade(vec3 w) {
       float up = ${under.toFixed(2)} - w.y;
       // A little slack, because the girders' own undersides sit at exactly 0.
+      w.z -= ${PERIOD.toFixed(1)} * floor(w.z / ${PERIOD.toFixed(1)} + .5);
       if (up < .03 || abs(w.x) > ${(reach + 10).toFixed(1)}) return 1.;
       up += .35;
       float a = atan((${halfWidth.toFixed(2)} - w.z) / up), b = atan((-${halfWidth.toFixed(2)} - w.z) / up);
@@ -39,7 +46,8 @@ export function patchChunks(): void {
   C.aomap_fragment += /* glsl */ `
     #ifdef STANDARD
     {
-      float hhS = hhBridgeShade((vec4(-vViewPosition, 0.) * viewMatrix).xyz + cameraPosition);
+      vec3 hhWp = (vec4(-vViewPosition, 0.) * viewMatrix).xyz + cameraPosition;
+      float hhS = hhBridgeShade(hhWp - hhBend(hhWp.z));
       reflectedLight.indirectDiffuse *= hhS; reflectedLight.indirectSpecular *= hhS;
       #ifdef USE_CLEARCOAT
         clearcoatSpecularIndirect *= hhS;

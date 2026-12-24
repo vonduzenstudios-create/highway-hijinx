@@ -2,7 +2,8 @@ import {
   Color, CustomBlending, DataTexture, DirectionalLight, DynamicDrawUsage, InstancedBufferAttribute, InstancedMesh, LinearFilter, LinearMipmapLinearFilter, OneFactor,
   OneMinusSrcAlphaFactor, PlaneGeometry, RGBAFormat, ShaderMaterial, Vector3, type PerspectiveCamera, type Scene,
 } from 'three';
-import { BRIDGE, groundHeight } from '../world/road';
+import { BEND, ROAD_BEND } from '../world/bend';
+import { BRIDGE, groundHeight, PERIOD } from '../world/road';
 
 const N = 72, COLS = 4, ROWS = 2, FRAMES = COLS * ROWS;
 const col = new Color();
@@ -86,12 +87,12 @@ export class Smoke {
     this.c = new InstancedBufferAttribute(new Float32Array(cap * 4), 4); // turn, frame, wear, floor
     for (const x of [this.a, this.b, this.c]) x.setUsage(DynamicDrawUsage);
     g.setAttribute('iA', this.a); g.setAttribute('iB', this.b); g.setAttribute('iC', this.c);
-    this.u = { uOne: { value: one }, uTwo: { value: two }, uSun: { value: new Vector3(0.6, 0.55, 0.6) }, uLight: { value: new Color(1.6, 1.4, 1.1) }, uSky: { value: new Color(0.42, 0.52, 0.66) } };
+    this.u = { hhRoad: ROAD_BEND, uOne: { value: one }, uTwo: { value: two }, uSun: { value: new Vector3(0.6, 0.55, 0.6) }, uLight: { value: new Color(1.6, 1.4, 1.1) }, uSky: { value: new Color(0.42, 0.52, 0.66) } };
     const m = new ShaderMaterial({
       uniforms: this.u, transparent: true, depthWrite: false, blending: CustomBlending, blendSrc: OneFactor, blendDst: OneMinusSrcAlphaFactor, premultipliedAlpha: true,
-      vertexShader: `attribute vec4 iA, iB, iC; varying vec2 vUv; varying vec4 vC; varying vec3 vL; varying float vWear, vY, vShade, vSoft; uniform vec3 uSun;
+      vertexShader: `${BEND} attribute vec4 iA, iB, iC; varying vec2 vUv; varying vec4 vC; varying vec3 vL; varying float vWear, vY, vShade, vSoft; uniform vec3 uSun;
         void main() {
-          vec4 c = viewMatrix * vec4(iA.xyz, 1.);
+          vec4 c = viewMatrix * vec4(iA.xyz + hhBend(iA.z), 1.);
           float s = sin(iC.x), k = cos(iC.x);
           c.xy += mat2(k, s, -s, k) * position.xy * iA.w; c.z += iA.w * .35;
           vec3 l = (viewMatrix * vec4(uSun, 0.)).xyz; vL = vec3(mat2(k, -s, s, k) * l.xy, l.z);
@@ -103,6 +104,7 @@ export class Smoke {
           vY = iA.y + right.y * o.x + vec3(viewMatrix[0][1], viewMatrix[1][1], viewMatrix[2][1]).y * o.y - iC.w;
           // The bridge keeps the sun off whatever drifts under it.
           float z = iA.z + (${BRIDGE.under.toFixed(1)} - iA.y) * uSun.z / max(.1, uSun.y);
+          z -= ${PERIOD.toFixed(1)} * floor(z / ${PERIOD.toFixed(1)} + .5);
           vShade = iA.y < ${BRIDGE.under.toFixed(1)} ? smoothstep(${(BRIDGE.halfWidth - 0.8).toFixed(1)}, ${(BRIDGE.halfWidth + 1).toFixed(1)}, abs(z)) : 1.;
           gl_Position = projectionMatrix * c;
         }`,
@@ -178,10 +180,10 @@ export class Sparks {
     g.setAttribute('iA', this.a); g.setAttribute('iC', this.c);
     this.mesh = new InstancedMesh(g, new ShaderMaterial({
       transparent: true, depthWrite: false,
-      uniforms: { uRide: this.ride },
-      vertexShader: `attribute vec4 iA, iC; uniform vec3 uRide; varying vec2 vQ; varying float vHeat, vNear;
+      uniforms: { hhRoad: ROAD_BEND, uRide: this.ride },
+      vertexShader: `${BEND} attribute vec4 iA, iC; uniform vec3 uRide; varying vec2 vQ; varying float vHeat, vNear;
         void main() { vQ = position.xy * 2.; vHeat = iC.w;
-          vec4 c = viewMatrix * vec4(iA.xyz, 1.); vec3 d = (viewMatrix * vec4(iC.xyz - uRide, 0.)).xyz;
+          vec4 c = viewMatrix * vec4(iA.xyz + hhBend(iA.z), 1.); vec3 d = (viewMatrix * vec4(iC.xyz - uRide, 0.)).xyz;
           float l = length(d.xy); vec2 t = l > .01 ? d.xy / l : vec2(1., 0.);
           float w = clamp(iA.w, -c.z * .0011, max(.0001, -c.z * .0035)); // about a pixel at least, a few at most
           vNear = smoothstep(.2, .9, -c.z);

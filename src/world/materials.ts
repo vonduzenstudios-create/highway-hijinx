@@ -2,7 +2,7 @@ import { DataTexture, LinearFilter, MeshStandardMaterial, RedFormat, RepeatWrapp
 import { mulberry } from '../core/context';
 import { canSimplify } from '../graphics/simple';
 import { loadSurface, type Surface } from '../graphics/surfaces';
-import { INNER_EDGE, LANE_WIDTH, LANES, OUTER_EDGE, RAIL_X, BRIDGE } from './road';
+import { INNER_EDGE, LANE_WIDTH, LANES, OUTER_EDGE, PERIOD, RAIL_X, BRIDGE, wave } from './road';
 
 const f = (n: number) => n.toFixed(4);
 
@@ -198,8 +198,12 @@ const STEEL = /* glsl */ `
   float dirt = smoothstep(.5, .1, p.y) * step(p.y, 2.); s.c = mix(s.c, vec3(.13, .115, .09), dirt * .7); hhMetal *= 1. - dirt * .7; s.r = mix(s.r, .9, dirt);
 `;
 
+/** `wrap()` of road.ts. */
+export const WRAP = `float hhWrap(float z) { return z - ${f(PERIOD)} * floor(z / ${f(PERIOD)} + .5); }`;
+
 /** Where the woods begin, in metres from the middle of the road. The JavaScript copy is in woods.ts. */
-export const WOODS_EDGE = 'float hhWoods(vec2 q) { float e = 36. + 6. * sin(q.y * .023 + sign(q.x) * 1.3) + 3.5 * sin(q.y * .071 + q.x * .02); return smoothstep(e - 5., e + 4., abs(q.x)) * smoothstep(9., 15., abs(q.y)); }';
+export const WOODS_EDGE = `${WRAP}
+float hhWoods(vec2 q) { q.y = hhWrap(q.y); float e = 36. + 6. * sin(q.y * ${wave(6).toFixed(7)} + sign(q.x) * 1.3) + 3.5 * sin(q.y * ${wave(20).toFixed(7)} + q.x * .02); return smoothstep(e - 5., e + 4., abs(q.x)) * smoothstep(9., 15., abs(q.y)); }`;
 
 const TURF = /* glsl */ `
   float d = abs(p.x) - ${f(RAIL_X)}, big = hhF(p.xz * .021), mid = hhF(p.xz * .13 + 9.), fine = hhF(p.xz * .9);
