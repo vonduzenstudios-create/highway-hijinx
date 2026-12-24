@@ -149,6 +149,7 @@ export class SoftBody {
     if (def.flimsy) this.flimsy.set(def.flimsy);
     this.skinThickness = def.skinThickness ?? 0;
     this.rigid = def.rigid ?? false;
+    this.arm = new Float64Array(this.rigid ? this.n * 3 : 0);
     this.round = def.round ?? false;
     this.friction = def.friction ?? 0.5;
     this.restitution = def.restitution ?? 0.05;
@@ -237,22 +238,25 @@ export class SoftBody {
     }
   }
 
-  /** Centre and inverse inertia of a rigid body's current pose. Call before pushing it about. */
-  private rc = new Float64Array(3);
+  /**
+   * Notes a rigid body's inverse inertia and every node's arm from the centre. Call before pushing it about.
+   * Pushes within a substep all use these arms. Measured anew after each push, a small piece that is
+   * flung hard would grow with every push, and its pushes with it, until positions become NaN.
+   */
+  private arm: Float64Array;
   private ri = new Float64Array(6);
   readPose(): void {
-    const { x, invMass, n, rc, ri } = this;
+    const { x, invMass, n, arm, ri } = this;
     let cx = 0, cy = 0, cz = 0;
     for (let i = 0; i < n; i++) { const k = i * 3, m = 1 / invMass[i]; cx += x[k] * m; cy += x[k + 1] * m; cz += x[k + 2] * m; }
     cx /= this.mass; cy /= this.mass; cz /= this.mass;
     let xx = 0, yy = 0, zz = 0, xy = 0, xz = 0, yz = 0;
     for (let i = 0; i < n; i++) {
-      const k = i * 3, m = 1 / invMass[i], X = x[k] - cx, Y = x[k + 1] - cy, Z = x[k + 2] - cz;
+      const k = i * 3, m = 1 / invMass[i], X = arm[k] = x[k] - cx, Y = arm[k + 1] = x[k + 1] - cy, Z = arm[k + 2] = x[k + 2] - cz;
       xx += m * (Y * Y + Z * Z); yy += m * (X * X + Z * Z); zz += m * (X * X + Y * Y);
       xy -= m * X * Y; xz -= m * X * Z; yz -= m * Y * Z;
     }
     const A = yy * zz - yz * yz, B = xz * yz - xy * zz, C = xy * yz - xz * yy, det = xx * A + xy * B + xz * C;
-    rc[0] = cx; rc[1] = cy; rc[2] = cz;
     ri[0] = A / det; ri[1] = (xx * zz - xz * xz) / det; ri[2] = (xx * yy - xy * xy) / det;
     ri[3] = B / det; ri[4] = C / det; ri[5] = (xy * xz - xx * yz) / det;
   }
@@ -260,7 +264,7 @@ export class SoftBody {
   /** How easily node i moves along a unit direction: 1/kg. A rigid body answers as a whole. */
   mobility(i: number, nx: number, ny: number, nz: number): number {
     if (!this.rigid) return this.invMass[i];
-    const { x, rc, ri } = this, k = i * 3, X = x[k] - rc[0], Y = x[k + 1] - rc[1], Z = x[k + 2] - rc[2];
+    const { arm, ri } = this, k = i * 3, X = arm[k], Y = arm[k + 1], Z = arm[k + 2];
     const a = Y * nz - Z * ny, b = Z * nx - X * nz, c = X * ny - Y * nx;
     return 1 / this.mass + a * a * ri[0] + b * b * ri[1] + c * c * ri[2] + 2 * (a * b * ri[3] + a * c * ri[4] + b * c * ri[5]);
   }
@@ -277,16 +281,15 @@ export class SoftBody {
       if (shift) { xp[k] += jx * w; xp[k + 1] += jy * w; xp[k + 2] += jz * w; }
       return;
     }
-    const { rc, ri } = this, q = i * 3, X = x[q] - rc[0], Y = x[q + 1] - rc[1], Z = x[q + 2] - rc[2];
+    const { arm, ri } = this, q = i * 3, X = arm[q], Y = arm[q + 1], Z = arm[q + 2];
     const a = Y * jz - Z * jy, b = Z * jx - X * jz, c = X * jy - Y * jx;
     const wx = ri[0] * a + ri[3] * b + ri[4] * c, wy = ri[3] * a + ri[1] * b + ri[5] * c, wz = ri[4] * a + ri[5] * b + ri[2] * c, im = 1 / this.mass;
     for (let k = 0; k < x.length; k += 3) {
-      const px = x[k] - rc[0], py = x[k + 1] - rc[1], pz = x[k + 2] - rc[2];
+      const px = arm[k], py = arm[k + 1], pz = arm[k + 2];
       const dx = jx * im + wy * pz - wz * py, dy = jy * im + wz * px - wx * pz, dz = jz * im + wx * py - wy * px;
       x[k] += dx; x[k + 1] += dy; x[k + 2] += dz;
       if (shift) { xp[k] += dx; xp[k + 1] += dy; xp[k + 2] += dz; }
     }
-    rc[0] += jx * im; rc[1] += jy * im; rc[2] += jz * im;
   }
 
   updateBounds(dt: number): void {
