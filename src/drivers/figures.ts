@@ -98,7 +98,7 @@ export class DriverFigures {
   }
 
   private hire(p: Person): Actor {
-    const figure = blank(p.cast); figure.tint.set(SHIRT[Math.floor(p.quirk * 997) % SHIRT.length]);
+    const figure = blank(p.cast); figure.tint.set(p.car.police ? 0xffffff : SHIRT[Math.floor(p.quirk * 997) % SHIRT.length]);
     const glasses = pair();
     if (p.glasses) { glasses.state = 1; glasses.style = p.glasses; glasses.color = p.tint; fit(glasses, this.crowd.models[p.cast].glasses); }
     return {
