@@ -1,0 +1,365 @@
+import { Color, Matrix4, Vector3 } from 'three';
+import type { SoftBody } from '../physics/softbody';
+import { H } from '../physics/world';
+import { buildVehicleBody, latticeFor, nodeIndex, NX, type Lattice } from './lattice';
+import type { VehicleSpec } from './spec';
+
+/** What a driver can do. The driver module writes this; the vehicle reads it. */
+export interface VehicleControls {
+  /** 0..1 */ throttle: number;
+  /** 0..1, 1 is a panic stop */ brake: number;
+  /** Road-wheel angle in radians, positive turns left */ steer: number;
+  hazards: boolean;
+  horn: boolean;
+}
+
+export interface Wheel {
+  /** Rest position of the hub in the car's frame. */
+  x: number; y: number; z: number;
+  steered: boolean;
+  attached: boolean;
+  /** Rolling angle, radians. */
+  spin: number;
+  spinRate: number;
+  /** Suspension squash relative to rest, metres. */
+  comp: number;
+  /** Sliding speed at the contact patch, m/s. 0 when gripping. */
+  slip: number;
+  /** World position of the hub. */
+  readonly pos: Vector3;
+  nodes: number[];
+  weights: number[];
+  offset: [number, number, number];
+  /** Weight it carries at rest, N. */
+  load: number;
+}
+
+/** Panes that can crack and shatter. Values are bits in Vehicle.brokenGlass / crackedGlass. */
+export const Glass = { windshield: 1, rear: 2, left: 4, right: 8 } as const;
+export type GlassPane = keyof typeof Glass;
+
+export interface Dent { x: number; y: number; z: number; radius: number; depth: number; dx: number; dy: number; dz: number }
+
+export const MAX_DENTS = 12;
+const SAG = 0.075, DAMPER = 4200, GRIP = 0.95, SLIDE_GRIP = 0.72, GRAVITY = 9.81;
+
+export class Vehicle {
+  readonly spec: VehicleSpec;
+  readonly lattice: Lattice;
+  readonly body: SoftBody;
+  readonly color: Color;
+  /** Row in the shared node texture. */
+  slot = -1;
+
+  readonly controls: VehicleControls = { throttle: 0, brake: 0, steer: 0, hazards: false, horn: false };
+  readonly wheels: Wheel[];
+
+  /** Pose of the undamaged frame, refreshed every step in every mode. */
+  readonly matrix = new Matrix4();
+  readonly position = new Vector3();
+  readonly velocity = new Vector3();
+  readonly forward = new Vector3(0, 0, 1);
+  readonly up = new Vector3(0, 1, 0);
+  /** Felt acceleration (smoothed), world space. Drives how occupants are thrown about. */
+  readonly accel = new Vector3();
+  speed = 0;
+
+  engineAlive = true;
+  /** 0 pristine .. 1 wreck. */
+  damage = 0;
+  /** True from the first real impact on. */
+  crashed = false;
+  crackedGlass = 0;
+  brokenGlass = 0;
+  dents: Dent[] = [];
+  /** Lane bookkeeping, owned by traffic. */
+  lane = 0;
+  dir: 1 | -1 = 1;
+
+  private yaw = 0;
+  private yawRate = 0;
+  private pitch = 0;
+  private pitchV = 0;
+  private roll = 0;
+  private rollV = 0;
+  private r = new Float64Array(9);
+  private prevVel = new Vector3();
+  private sub = 0;
+  private restBasis: number[][];
+  private yLow: number;
+  private lift: number;
+
+  constructor(spec: VehicleSpec, color: number) {
+    this.spec = spec;
+    this.lattice = latticeFor(spec);
+    this.body = buildVehicleBody(spec, this);
+    this.body.applyForces = (h) => this.softForces(h);
+    this.color = new Color(color);
+    const track = spec.width / 2 - 0.13;
+    const rest = this.lattice.rest;
+    this.yLow = rest[1];
+    // Tyre forces act at the road, below the floor nodes. Pulling back on the row above fakes the lever arm.
+    this.lift = Math.min(1.5, this.yLow / (rest[nodeIndex(0, 1, 2) * 3 + 1] - this.yLow));
+    this.restBasis = this.basis(rest);
+    // Share the weight between the axles by where the mass sits, so the car stands level.
+    let mz = 0;
+    for (let q = 0; q < this.body.n; q++) mz += (rest[q * 3 + 2] * this.lattice.mass[q]) / spec.mass;
+    const front = (mz - spec.rearAxle) / (spec.frontAxle - spec.rearAxle);
+    this.wheels = [[1, spec.frontAxle], [-1, spec.frontAxle], [1, spec.rearAxle], [-1, spec.rearAxle]].map(([side, z]) => {
+      const S = this.lattice.stations;
+      let k = 0;
+      while (k < S.length - 2 && z > S[k + 1]) k++;
+      const f = (z - S[k]) / (S[k + 1] - S[k]);
+      const edge = side > 0 ? NX - 1 : 0, next = side > 0 ? NX - 2 : 1;
+      const nodes = [nodeIndex(edge, 0, k), nodeIndex(edge, 0, k + 1), nodeIndex(next, 0, k), nodeIndex(next, 0, k + 1)];
+      const weights = [0.8 * (1 - f), 0.8 * f, 0.2 * (1 - f), 0.2 * f];
+      const c = [0, 0, 0];
+      nodes.forEach((q, i) => { for (let a = 0; a < 3; a++) c[a] += rest[q * 3 + a] * weights[i]; });
+      const x = side * track, y = spec.wheelRadius;
+      return {
+        x, y, z, steered: z > 0, attached: true, spin: Math.random() * 6, spinRate: 0, comp: 0, slip: 0,
+        load: (spec.mass * GRAVITY * (z > 0 ? front : 1 - front)) / 2,
+        pos: new Vector3(), nodes, weights, offset: [x - c[0], y - c[1], z - c[2]] as [number, number, number],
+      };
+    });
+  }
+
+  /** Puts the car on the road, moving forward. */
+  place(x: number, z: number, yaw: number, speed: number): void {
+    this.position.set(x, 0, z);
+    this.yaw = yaw;
+    this.velocity.set(Math.sin(yaw) * speed, 0, Math.cos(yaw) * speed);
+    this.prevVel.copy(this.velocity);
+    this.speed = speed;
+    this.body.mode = 'driven';
+    this.writePose();
+  }
+
+  get driven(): boolean { return this.body.mode === 'driven'; }
+
+  /** World position of a point given in the car's rest frame (rigid part only). */
+  toWorld(x: number, y: number, z: number, out = new Vector3()): Vector3 {
+    return out.set(x, y, z).applyMatrix4(this.matrix);
+  }
+
+  toLocal(p: Vector3, out = new Vector3()): Vector3 {
+    const e = this.matrix.elements;
+    const x = p.x - e[12], y = p.y - e[13], z = p.z - e[14];
+    return out.set(x * e[0] + y * e[1] + z * e[2], x * e[4] + y * e[5] + z * e[6], x * e[8] + y * e[9] + z * e[10]);
+  }
+
+  addDent(d: Dent): void {
+    if (this.dents.length >= MAX_DENTS) {
+      // Fold a new dent into the closest old one instead of dropping it.
+      let best = 0, bd = Infinity;
+      this.dents.forEach((o, i) => { const q = Math.hypot(o.x - d.x, o.y - d.y, o.z - d.z); if (q < bd) { bd = q; best = i; } });
+      this.dents[best].depth = Math.min(0.3, this.dents[best].depth + d.depth * 0.5);
+      return;
+    }
+    this.dents.push(d);
+  }
+
+  /** Runs before the physics step. Moves the car while nothing has touched it. */
+  preStep(dt: number): void {
+    if (this.driven) this.drive(dt);
+  }
+
+  /** Runs after the physics step. */
+  postStep(dt: number): void {
+    if (!this.driven) {
+      this.readFrame();
+      this.velocity.set(0, 0, 0);
+      for (const q of this.lattice.frameNodes) {
+        this.velocity.x += this.body.v[q * 3] / 8;
+        this.velocity.y += this.body.v[q * 3 + 1] / 8;
+        this.velocity.z += this.body.v[q * 3 + 2] / 8;
+      }
+      this.speed = this.velocity.length();
+      this.damage = Math.min(1, this.body.crushEnergy / (this.spec.mass * 220));
+    }
+    const k = Math.min(1, dt * 25);
+    this.accel.x += ((this.velocity.x - this.prevVel.x) / dt - this.accel.x) * k;
+    this.accel.y += ((this.velocity.y - this.prevVel.y) / dt - this.accel.y) * k;
+    this.accel.z += ((this.velocity.z - this.prevVel.z) / dt - this.accel.z) * k;
+    this.prevVel.copy(this.velocity);
+    for (const w of this.wheels) {
+      w.spin += w.spinRate * dt;
+      if (!w.attached) continue;
+      this.hub(w, w.pos);
+      if (!this.driven) w.pos.y += Math.min(0.1, w.comp);
+    }
+  }
+
+  /** Where the frame currently holds a wheel, whether or not it is bent. */
+  private hub(w: Wheel, out: Vector3): Vector3 {
+    const { x } = this.body, r = this.r, o = w.offset;
+    let px = 0, py = 0, pz = 0;
+    for (let i = 0; i < 4; i++) {
+      const k = w.nodes[i] * 3, f = w.weights[i];
+      px += x[k] * f; py += x[k + 1] * f; pz += x[k + 2] * f;
+    }
+    return out.set(
+      px + r[0] * o[0] + r[3] * o[1] + r[6] * o[2],
+      py + r[1] * o[0] + r[4] * o[1] + r[7] * o[2],
+      pz + r[2] * o[0] + r[5] * o[1] + r[8] * o[2],
+    );
+  }
+
+  /** How far a wheel has been shoved from where it belongs, metres. */
+  wheelBend(w: Wheel): number {
+    const p = this.hub(w, tmp), l = this.toLocal(p, tmp);
+    return Math.hypot(l.x - w.x, l.y - w.y, l.z - w.z);
+  }
+
+  /**
+   * Tyre force on the road plane. Returns [fx, fz] in tyreOut. `share` is the mass this wheel
+   * has to stop; it caps forces so a parked car stays parked.
+   */
+  private tyre(w: Wheel, vx: number, vz: number, fx: number, fz: number, load: number, share: number, h: number): void {
+    const c = this.controls;
+    const vl = vx * fx + vz * fz, vt = vx * fz - vz * fx; // forward, leftward
+    const v = Math.hypot(vl, vt);
+    const cap = share / h;
+    let brake = c.brake * load * 1.15;
+    if (!this.engineAlive) brake = Math.max(brake, load * 0.04);
+    const drive = this.engineAlive ? c.throttle * this.spec.power * this.spec.mass * 0.25 : 0;
+    let along = drive - Math.sign(vl) * Math.min(brake + load * 0.012, Math.abs(vl) * cap * 0.5);
+    const slipAngle = Math.atan2(vt, Math.abs(vl) + 0.4);
+    let across = -Math.sign(vt) * Math.min(load * GRIP * Math.min(1, Math.abs(slipAngle) * 9), Math.abs(vt) * cap * 0.5);
+    const limit = load * GRIP, f = Math.hypot(along, across);
+    w.slip = 0;
+    if (f > limit && v > 0.5) {
+      if (c.brake > 0.85 && brake > limit) {
+        // Locked wheel: friction points straight back along the slide.
+        const s = -Math.min(load * SLIDE_GRIP, v * cap * 0.5) / v;
+        along = vl * s; across = vt * s; w.slip = v;
+      } else { along *= limit / f; across *= limit / f; w.slip = Math.abs(vt); }
+    } else if (Math.abs(slipAngle) > 0.14 && v > 2) w.slip = Math.abs(vt);
+    w.spinRate = c.brake > 0.85 && w.slip > 0.5 ? 0 : vl / this.spec.wheelRadius;
+    tyreOut[0] = along * fx + across * fz;
+    tyreOut[1] = along * fz - across * fx;
+  }
+
+  private drive(dt: number): void {
+    const s = this.spec, m = s.mass, inertia = m * (s.length * s.length + s.width * s.width) / 13;
+    const n = Math.max(1, Math.round(dt * 240)), h = dt / n, share = m / 4;
+    for (let q = 0; q < n; q++) {
+      const sy = Math.sin(this.yaw), cy = Math.cos(this.yaw), v = this.velocity;
+      let fx = 0, fz = 0, tq = 0;
+      const ax = this.accel.x * sy + this.accel.z * cy, al = this.accel.x * cy - this.accel.z * sy;
+      for (const w of this.wheels) {
+        const rx = w.x * cy + w.z * sy, rz = -w.x * sy + w.z * cy;
+        const a = this.yaw + (w.steered ? this.controls.steer : 0);
+        const load = w.load * Math.max(0.1, 1 - Math.sign(w.z) * ax * 0.035 - Math.sign(w.x) * al * 0.05);
+        this.tyre(w, v.x + this.yawRate * rz, v.z - this.yawRate * rx, Math.sin(a), Math.cos(a), load, share, h);
+        fx += tyreOut[0]; fz += tyreOut[1];
+        tq += rz * tyreOut[0] - rx * tyreOut[1];
+      }
+      const drag = 0.42 * this.speed;
+      v.x += ((fx - drag * v.x) / m) * h; v.z += ((fz - drag * v.z) / m) * h; v.y = 0;
+      this.yawRate += (tq / inertia) * h;
+      this.yaw += this.yawRate * h;
+      this.position.x += v.x * h; this.position.z += v.z * h;
+      this.speed = Math.hypot(v.x, v.z);
+      // Body leans on its springs.
+      this.pitchV += ((-ax * 0.0055 - this.pitch) * 90 - this.pitchV * 9) * h;
+      this.rollV += ((al * 0.0065 - this.roll) * 90 - this.rollV * 9) * h;
+      this.pitch += this.pitchV * h; this.roll += this.rollV * h;
+    }
+    this.writePose();
+  }
+
+  private writePose(): void {
+    const sy = Math.sin(this.yaw), cy = Math.cos(this.yaw), p = this.pitch, ro = this.roll, r = this.r;
+    // Small-angle pitch (nose up positive) and roll (left side up positive) on top of yaw.
+    const L = [cy, ro, -sy], F = [sy, p, cy];
+    norm(F); const d = L[0] * F[0] + L[1] * F[1] + L[2] * F[2];
+    for (let i = 0; i < 3; i++) L[i] -= d * F[i];
+    norm(L);
+    const U = [F[1] * L[2] - F[2] * L[1], F[2] * L[0] - F[0] * L[2], F[0] * L[1] - F[1] * L[0]];
+    r.set([...L, ...U, ...F]);
+    this.position.y = 0;
+    const v = this.velocity;
+    this.body.setPose(r, this.position.x, 0, this.position.z, v.x, 0, v.z, 0, this.yawRate, 0);
+    this.writeMatrix();
+  }
+
+  /** Left, up, forward axes read from the strong floor nodes. */
+  private basis(x: ArrayLike<number>): number[][] {
+    const F = [0, 0, 0], L = [0, 0, 0];
+    this.lattice.frameNodes.forEach((q, i) => {
+      for (let a = 0; a < 3; a++) {
+        const p = x[q * 3 + a];
+        F[a] += i < 4 ? p : -p; L[a] += i % 2 ? p : -p;
+      }
+    });
+    norm(L); const d = F[0] * L[0] + F[1] * L[1] + F[2] * L[2];
+    for (let i = 0; i < 3; i++) F[i] -= d * L[i];
+    norm(F);
+    return [L, [F[1] * L[2] - F[2] * L[1], F[2] * L[0] - F[0] * L[2], F[0] * L[1] - F[1] * L[0]], F];
+  }
+
+  private readFrame(): void {
+    const x = this.body.x, rest = this.lattice.rest, r = this.r, now = this.basis(x), was = this.restBasis;
+    const c = [0, 0, 0], c0 = [0, 0, 0];
+    for (const q of this.lattice.frameNodes) for (let a = 0; a < 3; a++) {
+      c[a] += x[q * 3 + a] / 8; c0[a] += rest[q * 3 + a] / 8;
+    }
+    for (let col = 0; col < 3; col++) for (let row = 0; row < 3; row++)
+      r[col * 3 + row] = now[0][row] * was[0][col] + now[1][row] * was[1][col] + now[2][row] * was[2][col];
+    this.position.set(
+      c[0] - r[0] * c0[0] - r[3] * c0[1] - r[6] * c0[2],
+      c[1] - r[1] * c0[0] - r[4] * c0[1] - r[7] * c0[2],
+      c[2] - r[2] * c0[0] - r[5] * c0[1] - r[8] * c0[2],
+    );
+    this.writeMatrix();
+  }
+
+  private writeMatrix(): void {
+    const r = this.r, p = this.position;
+    this.matrix.set(r[0], r[3], r[6], p.x, r[1], r[4], r[7], p.y, r[2], r[5], r[8], p.z, 0, 0, 0, 1);
+    this.forward.set(r[6], r[7], r[8]);
+    this.up.set(r[3], r[4], r[5]);
+  }
+
+  /** Suspension and tyres once the body is simulated. */
+  private softForces(h: number): void {
+    if (this.sub++ % 4 === 0) this.readFrame();
+    const r = this.r, { v, invMass } = this.body, share = this.spec.mass / 4;
+    if (r[4] < 0.35) { for (const w of this.wheels) { w.slip = 0; w.spinRate *= 0.9995; } return; }
+    for (const w of this.wheels) {
+      if (!w.attached) continue;
+      const p = this.hub(w, tmp);
+      let vx = 0, vy = 0, vz = 0;
+      for (let i = 0; i < 4; i++) {
+        const k = w.nodes[i] * 3, f = w.weights[i];
+        vx += v[k] * f; vy += v[k + 1] * f; vz += v[k + 2] * f;
+      }
+      w.comp = this.spec.wheelRadius - p.y;
+      const squash = w.comp + SAG;
+      if (squash <= 0) { w.slip = 0; continue; }
+      let load = (w.load / SAG) * squash - DAMPER * vy;
+      if (w.comp > 0.14) load += (w.comp - 0.14) * 260000;
+      load = Math.max(0, Math.min(load, w.load * 6));
+      const st = w.steered ? this.controls.steer : 0, cs = Math.cos(st), sn = Math.sin(st);
+      let fx = r[6] * cs + r[0] * sn, fz = r[8] * cs + r[2] * sn;
+      const l = Math.hypot(fx, fz) || 1; fx /= l; fz /= l;
+      this.tyre(w, vx, vz, fx, fz, load, share * 0.5, h);
+      const Fx = tyreOut[0], Fz = tyreOut[1], up = this.lift;
+      for (let i = 0; i < 4; i++) {
+        const q = w.nodes[i], k = q * 3, a = w.weights[i] * h, g = a * invMass[q];
+        v[k] += Fx * (1 + up) * g; v[k + 1] += load * g; v[k + 2] += Fz * (1 + up) * g;
+        const q2 = q + NX, g2 = a * invMass[q2] * up;
+        v[q2 * 3] -= Fx * g2; v[q2 * 3 + 2] -= Fz * g2;
+      }
+    }
+  }
+}
+
+const tyreOut = [0, 0];
+const tmp = new Vector3();
+function norm(a: number[]): void {
+  const l = Math.hypot(a[0], a[1], a[2]) || 1;
+  a[0] /= l; a[1] /= l; a[2] /= l;
+}
+export const SUBSTEP = H;

@@ -1,0 +1,79 @@
+import type { GameContext, System } from '../core/context';
+import { LANES, laneX, ROAD_END, ROAD_START } from '../world/road';
+import { FleetRenderer } from './fleet';
+import { SPECS } from './spec';
+import { Vehicle } from './vehicle';
+
+const MAX_CARS = 54;
+
+/** Creates, moves, draws and removes cars. Knows nothing about how they are driven. */
+export class Traffic implements System {
+  readonly fleet = new FleetRenderer();
+  /** Average gap between cars in a lane, metres. */
+  spacing = 58;
+  private nextGap = new Map<number, number>();
+
+  init(ctx: GameContext): void {
+    ctx.scene.add(this.fleet.group);
+    for (const dir of [1, -1] as const) for (let lane = 0; lane < LANES; lane++)
+      for (let z = ROAD_START + ctx.random() * 40; z < ROAD_END; z += this.gap(ctx)) this.spawn(ctx, lane, dir, z);
+  }
+
+  private gap(ctx: GameContext): number {
+    return Math.max(16, this.spacing * (0.35 + 1.3 * ctx.random()));
+  }
+
+  private spawn(ctx: GameContext, lane: number, dir: 1 | -1, z: number): Vehicle | null {
+    if (ctx.vehicles.length >= MAX_CARS || this.fleet.full) return null;
+    let r = ctx.random() * SPECS.reduce((s, c) => s + c.share, 0), spec = SPECS[0];
+    for (const s of SPECS) { r -= s.share; if (r <= 0) { spec = s; break; } }
+    const v = new Vehicle(spec, spec.colors[Math.floor(ctx.random() * spec.colors.length)]);
+    v.lane = lane; v.dir = dir;
+    v.place(laneX(lane, dir), z, dir > 0 ? 0 : Math.PI, 32 - lane * 2.6 + ctx.random() * 2);
+    ctx.vehicles.push(v);
+    ctx.physics.add(v.body);
+    this.fleet.add(v);
+    return v;
+  }
+
+  remove(ctx: GameContext, v: Vehicle): void {
+    const i = ctx.vehicles.indexOf(v);
+    if (i >= 0) ctx.vehicles.splice(i, 1);
+    ctx.physics.remove(v.body);
+    this.fleet.remove(v);
+  }
+
+  /** Takes every wreck off the road. */
+  clearWrecks(ctx: GameContext): void {
+    for (const v of [...ctx.vehicles]) if (v.crashed || v.speed < 1) this.remove(ctx, v);
+  }
+
+  preStep(ctx: GameContext, dt: number): void {
+    for (const v of [...ctx.vehicles]) {
+      const p = v.position;
+      if ((v.dir > 0 ? p.z > ROAD_END : p.z < ROAD_START) || p.z > ROAD_END + 60 || p.z < ROAD_START - 60 || p.y < -20) this.remove(ctx, v);
+    }
+    for (const dir of [1, -1] as const) for (let lane = 0; lane < LANES; lane++) {
+      const start = dir > 0 ? ROAD_START : ROAD_END, key = lane + (dir > 0 ? 0 : 10);
+      let clear = Infinity, speed = 0;
+      for (const v of ctx.vehicles) {
+        if (v.dir !== dir || Math.abs(v.position.x - laneX(lane, dir)) > 2.6) continue;
+        const d = (v.position.z - start) * dir;
+        if (d < clear) { clear = d; speed = v.speed; }
+      }
+      const need = this.nextGap.get(key) ?? 30;
+      if (clear > need && (speed > 8 || clear > 60)) {
+        const v = this.spawn(ctx, lane, dir, start);
+        if (v && clear < 90) v.place(v.position.x, start, dir > 0 ? 0 : Math.PI, Math.min(v.speed, speed + 4));
+        this.nextGap.set(key, this.gap(ctx));
+      }
+    }
+    for (const v of ctx.vehicles) v.preStep(dt);
+  }
+
+  postStep(ctx: GameContext, dt: number): void {
+    for (const v of ctx.vehicles) v.postStep(dt);
+  }
+
+  render(ctx: GameContext, dt: number): void { this.fleet.update(ctx.vehicles, dt); }
+}

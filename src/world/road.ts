@@ -1,0 +1,59 @@
+import type { GroundSample, PhysicsWorld } from '../physics/world';
+
+/**
+ * The layout everyone agrees on. The highway runs along z through the origin; the bridge crosses
+ * it along x. Cars with dir +1 drive toward +z on the x < 0 side, dir -1 the other way.
+ */
+export const LANE_WIDTH = 3.7;
+export const LANES = 3;
+export const INNER_EDGE = 1.6;
+export const OUTER_EDGE = INNER_EDGE + LANES * LANE_WIDTH;
+export const SHOULDER = 3;
+export const RAIL_X = OUTER_EDGE + SHOULDER + 0.35;
+
+export const BRIDGE = { under: 5.5, deck: 6.7, halfWidth: 5, parapet: 1.02, reach: 34 };
+
+/** Cars exist between these z values. */
+export const ROAD_START = -330;
+export const ROAD_END = 220;
+
+/** Lane 0 is the fast lane by the median. */
+export const laneX = (lane: number, dir: 1 | -1) => -dir * (INNER_EDGE + (lane + 0.5) * LANE_WIDTH);
+
+/** Verge rises away from the road into a shallow cutting. */
+export function groundHeight(x: number, z: number): number {
+  const d = Math.abs(x) - (RAIL_X + 1);
+  if (d <= 0) return 0;
+  const bank = 5.6 * (1 - Math.exp(-(d * d) / 160));
+  const hills = bank + (d > 12 ? Math.sin(x * 0.05 + 1) * Math.cos(z * 0.031) * Math.min(1, (d - 12) / 30) * 1.2 : 0);
+  // Embankment that carries the cross road up to the bridge.
+  const up = Math.min(1, Math.max(0, (Math.abs(x) - 21) / 12)), off = Math.max(0, Math.abs(z) - BRIDGE.halfWidth - 1);
+  return Math.max(hills, (BRIDGE.deck - 0.06) * up * up * (3 - 2 * up) * Math.exp(-(off * off) / 60));
+}
+
+export function sampleGround(x: number, z: number, out: GroundSample): void {
+  const grass = Math.abs(x) > RAIL_X + 0.4;
+  out.height = grass ? groundHeight(x, z) : 0;
+  out.friction = grass ? 0.55 : 0.7;
+  out.material = grass ? 'grass' : 'asphalt';
+}
+
+/** Barriers, piers and the bridge itself, as far as physics is concerned. */
+export function addStatics(w: PhysicsWorld): void {
+  w.ground = sampleGround;
+  const Z = 700;
+  w.statics.push({ min: [-0.3, 0, -Z], max: [0.3, 0.95, Z], friction: 0.45, material: 'concrete' });
+  for (const s of [-1, 1]) {
+    w.statics.push({ min: [s * RAIL_X - 0.12, 0.3, -Z], max: [s * RAIL_X + 0.12, 0.8, Z], friction: 0.25, material: 'steel' });
+    w.statics.push({ min: [s * (RAIL_X + 2.6) - 0.6, 0, -4], max: [s * (RAIL_X + 2.6) + 0.6, BRIDGE.under, 4], friction: 0.6, material: 'concrete' });
+    w.statics.push({
+      min: [-BRIDGE.reach, BRIDGE.deck, s * BRIDGE.halfWidth - 0.15], max: [BRIDGE.reach, BRIDGE.deck + BRIDGE.parapet, s * BRIDGE.halfWidth + 0.15],
+      friction: 0.6, material: 'concrete',
+    });
+  }
+  w.statics.push({ min: [-0.38, 0, -3.5], max: [0.38, BRIDGE.under, 3.5], friction: 0.6, material: 'concrete' });
+  w.statics.push({
+    min: [-BRIDGE.reach, BRIDGE.under, -BRIDGE.halfWidth - 0.15], max: [BRIDGE.reach, BRIDGE.deck, BRIDGE.halfWidth + 0.15],
+    friction: 0.6, material: 'concrete',
+  });
+}

@@ -1,0 +1,102 @@
+import { Quaternion, Vector3 } from 'three';
+import { describe, expect, it } from 'vitest';
+import { mulberry, type GameContext } from '../src/core/context';
+import { EventBus } from '../src/core/events';
+import { DriverBrain } from '../src/drivers/brain';
+import { H, PhysicsWorld } from '../src/physics/world';
+import { CATALOG } from '../src/throwing/catalog';
+import { Item } from '../src/throwing/item';
+import { DamageSystem } from '../src/vehicles/damage';
+import { SPECS } from '../src/vehicles/spec';
+import { Vehicle } from '../src/vehicles/vehicle';
+import { laneX } from '../src/world/road';
+
+/** The simulation without a screen: cars, drivers, items and damage. */
+function rig(cars: Vehicle[], items: Item[] = [], seed = 1) {
+  const ctx = {
+    events: new EventBus(), physics: new PhysicsWorld(), vehicles: cars, items, time: 0, timeScale: 1, random: mulberry(seed),
+  } as unknown as GameContext;
+  const damage = new DamageSystem(), brains = cars.map((c) => new DriverBrain(c, ctx));
+  for (const o of [...cars, ...items]) ctx.physics.add(o.body);
+  const run = (sec: number, drive = true) => {
+    for (let t = 0; t < sec; t += 16 * H) {
+      if (drive) for (const b of brains) b.think(ctx, 16 * H);
+      for (const c of cars) c.preStep(16 * H);
+      ctx.physics.step(16);
+      for (const c of cars) c.postStep(16 * H);
+      damage.postStep(ctx);
+      for (const i of items) i.sync();
+      ctx.time += 16 * H;
+    }
+  };
+  return { ctx, brains, run };
+}
+const car = (z: number, speed: number, lane = 1) => {
+  const v = new Vehicle(SPECS[0], 0);
+  v.lane = lane; v.place(laneX(lane, 1), z, 0, speed);
+  return v;
+};
+const at = (id: string, p: Vector3, v = new Vector3()) => {
+  const i = new Item(CATALOG.find((d) => d.id === id)!);
+  i.launch(p, new Quaternion(), v, new Vector3());
+  return i;
+};
+
+describe('drivers', () => {
+  it('hold their lane and speed on an open road', () => {
+    const c = car(-300, 30), { run } = rig([c]);
+    run(8);
+    expect(Math.abs(c.position.x - laneX(1, 1))).toBeLessThan(0.5);
+    expect(c.speed).toBeGreaterThan(24);
+    expect(c.driven).toBe(true);
+  });
+  it('queue behind a slower car without hitting it', () => {
+    const a = car(0, 30), b = car(-60, 32), { run } = rig([a, b]);
+    a.controls.brake = 0;
+    run(15);
+    expect(a.driven && b.driven).toBe(true);
+  });
+  it('take a human moment before reacting to a wall of stopped cars', () => {
+    const stopped = [0, 1, 2].map((l) => { const s = car(0, 0, l); s.crashed = true; return s; });
+    const c = car(-75, 31), { run, brains, ctx } = rig([c, ...stopped]);
+    let reacted = -1;
+    ctx.events.on('driverReacted', (e) => { if (e.vehicle === c && (e.kind === 'brake' || e.kind === 'swerve') && reacted < 0) reacted = ctx.time; });
+    run(5);
+    expect(reacted).toBeGreaterThan(0.3);
+    expect(brains[0].traits.reaction).toBeGreaterThan(0.4);
+    expect(c.speed).toBeLessThan(3);
+  });
+});
+
+describe('items', () => {
+  it('rest on the road without sinking or jittering', () => {
+    for (const d of CATALOG) {
+      const i = at(d.id, new Vector3(0, 1.2, 0)), { run } = rig([], [i]);
+      run(6);
+      expect(i.position.y, d.id).toBeGreaterThan(0.05);
+      expect(i.position.y, d.id).toBeLessThan(0.6);
+      expect(i.velocity.length(), d.id).toBeLessThan(0.5);
+    }
+  });
+  it('never pass through a moving car roof', () => {
+    for (const d of CATALOG) for (const dx of [-0.3, 0, 0.25]) {
+      const c = car(0, 28), t = 0.3;
+      const i = at(d.id, c.toWorld(dx, 1.4 + d.size + 6 * t + 4.9 * t * t, 28 * t), new Vector3(0, -6, 0));
+      let hits = 0;
+      const { run, ctx } = rig([c], [i]);
+      ctx.events.on('itemHitVehicle', () => hits++);
+      run(0.6, false);
+      expect(hits, `${d.id} at ${dx}`).toBeGreaterThan(0);
+      const l = c.toLocal(i.position);
+      expect(Math.abs(l.x) < 0.7 && Math.abs(l.z) < 2 && l.y < 1 && l.y > 0.2, `${d.id} inside car`).toBe(false);
+    }
+  });
+  it('breaks a windshield with a cinder block', () => {
+    const c = car(0, 30), t = 0.3;
+    const i = at('cinder-block', c.toWorld(0.2, 1.35 + 6 * t + 4.9 * t * t, 0.7 + 30 * t), new Vector3(0, -6, 0));
+    const { run } = rig([c], [i]);
+    run(0.6, false);
+    expect(c.brokenGlass & 1).toBe(1);
+    expect(c.crashed).toBe(true);
+  });
+});

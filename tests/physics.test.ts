@@ -1,0 +1,111 @@
+import { describe, expect, it } from 'vitest';
+import { H, PhysicsWorld } from '../src/physics/world';
+import { SPECS } from '../src/vehicles/spec';
+import { Vehicle } from '../src/vehicles/vehicle';
+
+const sedan = SPECS[0];
+function world(...cars: Vehicle[]) {
+  const w = new PhysicsWorld();
+  for (const c of cars) w.add(c.body);
+  const run = (sec: number, each?: () => void) => {
+    for (let t = 0; t < sec; t += 16 * H) {
+      for (const c of cars) c.preStep(16 * H);
+      w.step(16);
+      for (const c of cars) c.postStep(16 * H);
+      each?.();
+    }
+  };
+  return { w, run };
+}
+const finite = (c: Vehicle) => c.body.x.every(Number.isFinite);
+
+describe('vehicle', () => {
+  it('has weight on its wheels and does not sag or creep when simulated', () => {
+    for (const s of SPECS) {
+      const c = new Vehicle(s, 0);
+      c.place(0, 0, 0, 0);
+      c.body.mode = 'soft';
+      const { run } = world(c);
+      run(3);
+      expect(Math.abs(c.position.y), s.id).toBeLessThan(0.05);
+      expect(Math.hypot(c.position.x, c.position.z), s.id).toBeLessThan(0.05);
+      expect(c.up.y, s.id).toBeGreaterThan(0.999);
+      expect(c.body.crushEnergy, s.id).toBeLessThan(200);
+    }
+  });
+
+  it('stops from 30 m/s in a believable distance, driven and simulated alike', () => {
+    for (const mode of ['driven', 'soft'] as const) {
+      const c = new Vehicle(sedan, 0);
+      c.place(0, 0, 0, 30);
+      c.body.mode = mode;
+      c.controls.brake = 0.8;
+      const { run } = world(c);
+      run(6);
+      expect(c.speed, mode).toBeLessThan(0.3);
+      expect(c.position.z, mode).toBeGreaterThan(42);
+      expect(c.position.z, mode).toBeLessThan(75);
+      expect(c.body.crushEnergy, mode).toBeLessThan(500);
+    }
+  });
+
+  it('steers left with positive steer in both modes', () => {
+    for (const mode of ['driven', 'soft'] as const) {
+      const c = new Vehicle(sedan, 0);
+      c.place(0, 0, 0, 20);
+      c.body.mode = mode;
+      c.controls.steer = 0.03;
+      const { run } = world(c);
+      run(1.5);
+      expect(c.position.x, mode).toBeGreaterThan(1);
+      expect(c.up.y, mode).toBeGreaterThan(0.98);
+    }
+  });
+});
+
+describe('crashes', () => {
+  it('crumples the nose and spares the cabin in a 56 km/h wall hit', () => {
+    const c = new Vehicle(sedan, 0);
+    c.place(0, 0, 0, 15.6);
+    const { w, run } = world(c);
+    w.statics.push({ min: [-5, 0, 6], max: [5, 3, 8], friction: 0.5, material: 'concrete' });
+    let peak = 0;
+    run(1.5, () => { peak = Math.max(peak, c.accel.length()); });
+    const n = c.lattice.nz * 12, x = c.body.x;
+    const len = (a: number, b: number) => Math.hypot(x[a * 3] - x[b * 3], x[a * 3 + 1] - x[b * 3 + 1], x[a * 3 + 2] - x[b * 3 + 2]);
+    const f = c.lattice.frameNodes, rest = c.lattice.rest;
+    const crush = sedan.length - 0.4 - len(0, n - 12);
+    const cabin = 1 - len(f[0], f[4]) / Math.abs(rest[f[0] * 3 + 2] - rest[f[4] * 3 + 2]);
+    console.log({ crush, cabin, peakG: peak / 9.81, kJ: c.body.crushEnergy / 1000, damage: c.damage });
+    expect(finite(c)).toBe(true);
+    expect(crush).toBeGreaterThan(0.3);
+    expect(crush).toBeLessThan(0.95);
+    expect(cabin).toBeLessThan(0.12);
+  });
+
+  it('conserves momentum when one car rear-ends another', () => {
+    const a = new Vehicle(sedan, 0), b = new Vehicle(sedan, 0);
+    a.place(0, 0, 0, 25); b.place(0.4, 7, 0, 0);
+    const { run } = world(a, b);
+    run(0.6);
+    expect(finite(a) && finite(b)).toBe(true);
+    expect(a.speed + b.speed).toBeGreaterThan(20);
+    expect(a.speed + b.speed).toBeLessThan(25.5);
+    expect(b.speed).toBeGreaterThan(8);
+    expect(a.position.z).toBeLessThan(b.position.z - 3);
+  });
+
+  it('solves eight simulated cars well inside a frame', () => {
+    const cars = Array.from({ length: 8 }, (_, i) => {
+      const c = new Vehicle(sedan, 0); c.place((i % 2) * 2.2, i * 5.2, 0, 25 - i * 3); c.body.mode = 'soft'; return c;
+    });
+    const { run } = world(...cars);
+    run(0.3);
+    const t = performance.now();
+    run(1);
+    const ms = (performance.now() - t) / 60;
+    console.log('8 crashing cars:', ms.toFixed(2), 'ms per 60 Hz frame');
+    expect(cars.every(finite)).toBe(true);
+    expect(ms).toBeLessThan(40);
+  });
+});
