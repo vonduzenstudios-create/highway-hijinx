@@ -24,6 +24,9 @@ export interface Lattice {
 
 export const nodeIndex = (i: number, j: number, k: number) => i + NX * (j + NY * k);
 
+/** Strength of the first half metre at each end, relative to the structure behind it. */
+const TIP = 0.4;
+
 const cache = new Map<string, Lattice>();
 
 export function latticeFor(s: VehicleSpec): Lattice {
@@ -76,6 +79,9 @@ function build(s: VehicleSpec): Lattice {
     let f = inCabin ? 3.4 : Math.abs(z - s.frontAxle) < 0.35 ? 1.5 : 1;
     // Above the belt a car is mostly glass and thin pillars.
     if (inCabin && upper) f = 1.3;
+    // Bumper cover, grille and lamps give way first; the rails behind them take the real loads.
+    const tip = Math.min(a[2], b[2]) >= nz - 2 || Math.max(a[2], b[2]) <= 1;
+    if (!inCabin) f *= tip ? TIP : 1.3;
     const inner = (i: number) => i > 0 && i < NX - 1;
     if (inCabin && a[1] !== b[1] && upper && (inner(a[0]) || inner(b[0]))) f = 0.12;
     beams.push({ a: qa, b: qb, yield: base * f * scale });

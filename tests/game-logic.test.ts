@@ -99,4 +99,26 @@ describe('items', () => {
     expect(c.brokenGlass & 1).toBe(1);
     expect(c.crashed).toBe(true);
   });
+  it('leave the road no faster than their restitution allows', () => {
+    for (const id of ['washing-machine', 'cinder-block', 'watermelon']) {
+      const i = at(id, new Vector3(0, 7, 0), new Vector3(0, 0, 12)), { run } = rig([], [i]);
+      let down = 0, up = 0;
+      for (let t = 0; t < 3; t += 1 / 60) { run(1 / 61); down = Math.min(down, i.velocity.y); up = Math.max(up, i.velocity.y); }
+      expect(down, id).toBeLessThan(-10);
+      expect(up / -down, id).toBeLessThan(0.15);
+    }
+  });
+  it('wreck the front of a car that meets a washing machine at 60 mph, without making energy', () => {
+    for (const x of [0, 0.6]) {
+      const c = car(0, 26.8, 1), i = at('washing-machine', c.toWorld(x, 0.45, 6)), { run } = rig([c], [i]);
+      run(1.5, false);
+      const x0 = c.body.x, l = c.lattice, p = new Vector3();
+      let crush = 0;
+      for (let n = c.body.n - 12; n < c.body.n; n++) crush = Math.max(crush, l.rest[n * 3 + 2] - c.toLocal(p.set(x0[n * 3], x0[n * 3 + 1], x0[n * 3 + 2])).z);
+      expect(crush + Math.max(...c.dents.map((d) => d.depth)), `offset ${x}`).toBeGreaterThan(0.35);
+      if (x) expect(c.brokenLamps & 1).toBe(1);
+      expect(c.body.crushEnergy, `offset ${x}`).toBeLessThan(26000);
+      expect(c.speed, `offset ${x}`).toBeGreaterThan(24);
+    }
+  });
 });
