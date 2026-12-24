@@ -79,6 +79,8 @@ export class DriverBrain {
   private stuck = 0;
   /** People walking about, whom a driver should not run over. Set by the driver system. */
   onFoot: readonly { position: Vector3; velocity: Vector3 }[] = [];
+  /** Something has been thrown or has crashed. Until then people drive well and nothing goes wrong. */
+  unrest = false;
   /** Nobody in the driver's seat any more. */
   absent = false;
   /** Game time the airbag went off, or -1. */
@@ -182,7 +184,7 @@ export class DriverBrain {
     const off = v.position.x - landX;
     let way = Math.abs(off) > 0.35 ? Math.sign(off) : r() < 0.5 ? 1 : -1;
     if (Math.abs(v.position.x + way * 2.5) > RAIL_X - 0.8 || Math.abs(v.position.x + way * 2.5) < 1.2) way = -way;
-    const act = t + 0.26 + 0.34 * T.reaction * r() + 0.12 * r();
+    const act = t + 0.4 + 0.34 * T.reaction * r() + 0.12 * r();
     const hold = act + 0.35 + 0.45 * r();
     this.fright = {
       at, hit: t + seconds, act, acted: false, side: T.nerve < 0.22 ? 0 : way * v.dir, amount: hard * (0.05 + 0.075 * r()), hold, back: hold + 0.3 + 0.5 * r(),
@@ -204,7 +206,7 @@ export class DriverBrain {
       this.hornUntil = this.traits.impatience > 0.6 ? t + 1.2 : 0;
     }
     // Those who swerve ease off the brake a little without knowing it; the rest stand on it.
-    this.pedal = -10 * (f.side ? 0.55 + 0.35 * this.traits.attention : 1);
+    this.pedal = -10 * (f.side ? 0.3 + 0.35 * this.traits.attention : 1);
     c.throttle = 0; c.brake = clamp(c.brake + 9 * dt, 0, -this.pedal / 10); c.horn = t < this.hornUntil; c.hazards = false;
     const calm = this.traits.attention, want = t < f.hold ? f.side * f.amount : -f.side * f.amount * (1.05 - 0.6 * calm);
     c.steer += clamp(want - c.steer, -1.5 * dt, 1.5 * dt);
@@ -228,8 +230,8 @@ export class DriverBrain {
       if (t >= f.act) { this.instinct(ctx, f, dt); return; }
     }
     // Nobody looks at their phone while right behind someone, or not for long.
-    if (t > this.nextLapse && here.gap > v.speed * 1.2 && here.speed > v.speed - 2) {
-      this.lapseUntil = t + 0.7 + 2.8 * ctx.random() * (1.3 - this.traits.attention);
+    if (t > this.nextLapse && (this.unrest || (here.gap > v.speed * 1.2 && here.speed > v.speed - 2))) {
+      this.lapseUntil = t + 0.7 + (this.unrest ? 2.8 : 0.9) * ctx.random() * (1.3 - this.traits.attention);
       this.nextLapse = this.lapseUntil + 4 + ctx.random() * 16;
     }
     // Eyes off the road: feet and hands keep doing what they were doing.
@@ -237,8 +239,9 @@ export class DriverBrain {
     if (this.eyesOff && this.plan === 'none') { this.steerTo(this.targetX + this.drift(t) * 2, 1.1, dt); return; }
 
     const path = this.probe(ctx, this.targetX, here), gap = path.gap;
-    // A stopped car looks like any other until it starts to grow. Far off, people take it for moving traffic.
-    const looms = (14 + 34 * this.traits.attention) * (this.wary > 0 ? 1.35 : 1), far = clamp((gap - looms) / 30, 0, 1);
+    // On an ordinary day traffic ahead is easy to read. A stopped car is not: it looks like any other
+    // until it starts to grow, so far off people take it for moving traffic.
+    const looms = (8 + 27 * this.traits.attention) * (this.wary > 0 ? 1.2 : 1), far = this.unrest ? clamp((gap - looms) / 30, 0, 1) : 0;
     const leadSpeed = path.speed + Math.max(0, v.speed * 0.8 - path.speed) * far;
     const sight = 35 + 120 * this.traits.attention, seen = gap < sight;
     // People judge closing speed late and smoothly, which is what makes pile-ups.
@@ -246,7 +249,7 @@ export class DriverBrain {
     const closing = this.perceivedClosing;
     this.wary = Math.max(0, this.wary - dt);
     const top = Math.min(this.traits.topSpeed, this.cautiousSpeed(ctx));
-    const wanted = (this.stuck > 3 ? 1.1 : 2.5) + Math.max(0, v.speed * this.traits.headway + (v.speed * closing) / (2 * Math.sqrt(2.2 * 3)));
+    const wanted = (this.stuck > 3 ? 1.1 : 2.5) + Math.max(0, v.speed * (this.traits.headway + (this.unrest ? 0 : 0.25)) + (v.speed * closing) / (2 * Math.sqrt(2.2 * 3)));
     let a = 2 * (1 - Math.pow(v.speed / top, 4) - (seen ? Math.pow(wanted / Math.max(0.5, gap), 2) : 0));
     if (v.speed > top) a = Math.max(a, -2.6);
     const needed = seen && closing > 0.5 ? (closing * closing) / (2 * Math.max(0.5, gap - 1.5)) : 0;
