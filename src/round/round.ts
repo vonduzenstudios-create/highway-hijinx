@@ -222,7 +222,7 @@ export class RoundSystem implements System {
       // A quick dip to black joins the angles.
       const left = (a.to - ctx.time) / Math.max(0.1, ctx.timeScale);
       this.veil = Math.max(1 - this.show.clock / DIP, 1 - left / DIP, 0);
-      if (!a.seat && a.name !== 'Going down') this.dodge(ctx, v, dt);
+      if (!a.rides) this.dodge(ctx, v, dt);
       this.apply(ctx, v, a.seat ? 0.6 : 1);
       this.lift = this.show.clock < dt * 1.5 ? 0 : this.lift;
       return;
