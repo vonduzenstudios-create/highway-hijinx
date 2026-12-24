@@ -4,6 +4,7 @@ import {
 } from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { buildBody, buildShade, LODS, type BodyGeometry } from './bodyMesh';
+import { quality } from '../graphics/quality';
 import { DENTS, makeCarMaterials, makeNodeTexture, MAX_VEHICLES, PARTS_AT, ROW, SPLATS, STATE, type CarMaterials } from './carMaterial';
 import { SPECS, type VehicleSpec } from './spec';
 import { MAX_DENTS, MAX_SPLATS, type Vehicle } from './vehicle';
@@ -170,10 +171,10 @@ export class FleetRenderer {
       const hurt = worn(v), look = this.looks.get(v.spec.id)![hurt ? 'worn' : 'clean'], shade = away < SHADE_REACH;
       if (shade) this.put(look.shade, v);
       ball.radius = reach;
-      const drawn = view.intersectsSphere(ball), d = away * zoom * (hurt ? 0.75 : 1);
+      const drawn = view.intersectsSphere(ball), d = away * zoom * (hurt ? 0.75 : 1) * quality.cars;
       if (drawn) {
         let lod = this.steps.filter((m) => d > m).length;
-        if (lod === 0 && close++ >= CLOSE_UPS) lod = 1;
+        if (lod === 0 && close++ >= (quality.cars > 1 ? 1 : CLOSE_UPS)) lod = 1;
         // Loose panels only exist in the first three.
         this.put(look.bodies[hurt ? Math.min(lod, 2) : lod], v);
       }

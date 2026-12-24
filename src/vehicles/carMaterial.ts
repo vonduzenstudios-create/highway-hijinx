@@ -2,6 +2,7 @@ import {
   CanvasTexture, Color, DataTexture, DoubleSide, FloatType, FrontSide, MeshDepthMaterial, MeshPhysicalMaterial, NearestFilter, RGBADepthPacking,
   RGBAFormat, SRGBColorSpace, Vector3, Vector4, type IUniform, type WebGLProgramParametersWithUniforms,
 } from 'three';
+import { canSimplify } from '../graphics/simple';
 import { latticeFor, NX, NY } from './lattice';
 import { Mat, PARTS } from './shape';
 import type { VehicleSpec } from './spec';
@@ -465,7 +466,7 @@ function patchFragment(sh: WebGLProgramParametersWithUniforms, body: string): vo
   sh.fragmentShader = sh.fragmentShader
     .replace('#include <common>', '#include <common>\n' + fragmentHead)
     .replace('#include <color_fragment>', body)
-    .replace('#include <roughnessmap_fragment>', 'float roughnessFactor = hhRough;')
+    .replace('#include <roughnessmap_fragment>', '#if defined(HH_SIMPLE) && !defined(USE_CLEARCOAT)\n // Lacquer without its own layer: a shiny surface in the colour of the paint.\n hhRough = mix(hhRough, .08, hhCoat); hhMetal *= 1. - hhCoat; hhFlake = 0.;\n#endif\nfloat roughnessFactor = hhRough;')
     .replace('#include <metalnessmap_fragment>', 'float metalnessFactor = hhMetal;')
     .replace('#include <emissivemap_fragment>', 'totalEmissiveRadiance += hhGlow;')
     .replace('#include <normal_fragment_maps>', `#include <normal_fragment_maps>
@@ -477,7 +478,7 @@ function patchFragment(sh: WebGLProgramParametersWithUniforms, body: string): vo
       }`)
     // The sun's mirror image can overflow to infinity on clear coat. Not-a-number fails every comparison.
     .replace('#include <opaque_fragment>', 'if (!(dot(outgoingLight, vec3(1.)) < 200.)) outgoingLight = vec3(60.);\n// A glint on something thinner than a pixel turns into a row of white dots. Far away, no glint outshines white paint.\noutgoingLight = min(outgoingLight, hhGlow + mix(90., 1.6, smoothstep(6., 22., vViewPosition.z)));\n#include <opaque_fragment>')
-    .replace('#include <lights_physical_fragment>', '#include <lights_physical_fragment>\nmaterial.clearcoat *= hhCoat;');
+    .replace('#include <lights_physical_fragment>', '#include <lights_physical_fragment>\n#ifdef USE_CLEARCOAT\n material.clearcoat *= hhCoat;\n#endif');
 }
 
 /** `depth` draws the shadow. */
@@ -521,7 +522,7 @@ export function makeCarMaterials(s: VehicleSpec, nodes: DataTexture): { clean: C
         if (body === fragmentGlass) sh.fragmentShader = sh.fragmentShader.replace('#include <opaque_fragment>', SHINE + '#include <opaque_fragment>');
       };
       mat.customProgramCacheKey = () => key + clean;
-      return mat;
+      return canSimplify(mat, false, (on) => { mat.clearcoat = on ? 0 : 1; });
     };
     const depth = new MeshDepthMaterial({ depthPacking: RGBADepthPacking, side: DoubleSide });
     depth.onBeforeCompile = (sh) => {

@@ -1,5 +1,6 @@
 import { DataTexture, LinearFilter, MeshStandardMaterial, RedFormat, RepeatWrapping, type IUniform, type Texture } from 'three';
 import { mulberry } from '../core/context';
+import { canSimplify } from '../graphics/simple';
 import { loadSurface, type Surface } from '../graphics/surfaces';
 import { INNER_EDGE, LANE_WIDTH, LANES, OUTER_EDGE, RAIL_X, BRIDGE } from './road';
 
@@ -17,7 +18,12 @@ export const NOISE = /* glsl */ `
 float hhH1(vec2 p) { vec3 q = fract(vec3(p.xyx) * .1031); q += dot(q, q.yzx + 33.33); return fract((q.x + q.y) * q.z); }
 uniform sampler2D hhNoiseMap;
 float hhN(vec2 p) { vec2 i = floor(p), u = fract(p); return textureLod(hhNoiseMap, (i + u * u * (3. - 2. * u) + .5) / 256., 0.).r; }
-float hhF(vec2 p) { return hhN(p) * .5 + hhN(p * 2.03 + 7.1) * .28 + hhN(p * 4.1 + 3.7) * .22; }`;
+#ifdef HH_SIMPLE
+float hhF(vec2 p) { return hhN(p) * .56 + hhN(p * 2.6 + 7.1) * .44; }
+#else
+float hhF(vec2 p) { return hhN(p) * .5 + hhN(p * 2.03 + 7.1) * .28 + hhN(p * 4.1 + 3.7) * .22; }
+#endif
+`;
 
 const HEAD = /* glsl */ `
 varying vec3 vHhP; varying vec3 vHhN;
@@ -28,6 +34,9 @@ Surf hhTake(sampler2D c, sampler2D n, vec2 uv) { vec3 k = texture2D(n, uv).rgb; 
 Surf hhMix(Surf a, Surf b, float t) { return Surf(mix(a.c, b.c, t), mix(a.n, b.n, t), mix(a.r, b.r, t)); }
 /** Two copies turned and shifted against each other, so the repeat does not show. */
 Surf hhVary(sampler2D c, sampler2D n, vec2 uv, float t) {
+  #ifdef HH_SIMPLE
+  return hhTake(c, n, uv);
+  #endif
   Surf a = hhTake(c, n, uv), b = hhTake(c, n, vec2(uv.y, -uv.x) * .83 + .37);
   b.n = vec2(-b.n.y, b.n.x);
   return hhMix(a, b, smoothstep(.35, .65, t));
@@ -47,7 +56,7 @@ float hhBand(float d, float w) { float e = max(fwidth(d), 1e-4); return clamp((w
  * A standard material whose look is decided per pixel from world position. `body` sees `p` (world position), `N` (world normal),
  * `hhPx`, and must fill the surface `s`; it may tilt the normal further through `s.n`.
  */
-export function worldMaterial(key: string, maps: Record<string, Surface>, body: string, opts: { metalness?: number; bump?: number; extra?: string } = {}): MeshStandardMaterial {
+export function worldMaterial(key: string, maps: Record<string, Surface>, body: string, opts: { metalness?: number; bump?: number; extra?: string; gloss?: boolean } = {}): MeshStandardMaterial {
   const m = new MeshStandardMaterial({ metalness: opts.metalness ?? 0 }), u: Record<string, IUniform<Texture>> = {};
   let decl = '';
   for (const [k, s] of Object.entries(maps)) { u[`${k}C`] = { value: s.c }; u[`${k}N`] = { value: s.n }; decl += `uniform sampler2D ${k}C; uniform sampler2D ${k}N;\n`; }
@@ -66,7 +75,7 @@ export function worldMaterial(key: string, maps: Record<string, Surface>, body: 
       .replace('#include <normal_fragment_maps>', `normal = normalize((viewMatrix * vec4(normalize(N + (T * s.n.x + B * s.n.y) * ${f(opts.bump ?? 1)}), 0.)).xyz);`);
   };
   m.customProgramCacheKey = () => `world-${key}`;
-  return m;
+  return canSimplify(m, !opts.gloss);
 }
 
 /** Cracks filled with tar: thin, dark, shiny, wandering lines. */
@@ -84,15 +93,20 @@ const ROAD = /* glsl */ `
   float side = p.x < 0. ? 1. : 2., inLane = step(0., l) * step(l, ${f(LANES)});
   float big = hhF(vec2(p.x * .35, p.z * .035) + side * 31.), mid = hhF(p.xz * vec2(1.1, .28)), fine = hhN(p.xz * 5.);
   s = hhVary(asphaltC, asphaltN, uv / 2.6, hhF(p.xz * .23));
+  s.n *= 1.5;
+  #ifndef HH_SIMPLE
   Surf wide = hhTake(asphaltC, asphaltN, uv.yx / 11.);
-  s.n = s.n * 1.5 + wide.n * .6;
+  s.n += wide.n * .6;
+  #endif
   // Years of sun and rubber turn black asphalt grey.
   float grey = (.118 + .050 * big + .030 * mid + .012 * fine) * (dot(s.c, vec3(.333)) / .068 * .75 + .25);
   s.c = grey * vec3(1., .985, .955); s.r = .80 + .10 * s.r;
+  #ifndef HH_SIMPLE
   // Bright stones and pits of the open surface, while they are big enough to see.
   float grit = hhN(uv * 95.), near = clamp(1. - hhPx * 45., 0., 1.);
   s.c *= 1. + near * ((grit - .5) * .55 + .6 * smoothstep(.86, 1., hhN(uv * 61. + 9.)));
   s.n += near * (vec2(hhN(uv * 95. + 3.), hhN(uv * 95. + 11.)) - .5) * .9;
+  #endif
   // Repaired stretches, one lane wide.
   float cell = floor(p.z / 47. + lane * .37 + side * 3.1), pr = hhH1(vec2(cell, lane + side * 7.));
   float pz = fract(p.z / 47. + lane * .37 + side * 3.1), pl = .25 + .6 * hhH1(vec2(cell, 3.));
@@ -104,9 +118,11 @@ const ROAD = /* glsl */ `
   float streak = hhF(vec2(p.x * 2.6, p.z * .05));
   s.c *= 1. - track * (.10 + .16 * streak) - oil * (.16 + .24 * hhF(vec2(p.x * 5., p.z * .11)));
   s.r -= track * .10 + oil * .06;
+  #ifndef HH_SIMPLE
   // Drips where cars have stood in jams.
   float dq = hhF(p.xz * vec2(3.4, 1.1)) * (.45 + .9 * hhN(p.xz * .19 + 5.));
   s.c *= 1. - .30 * smoothstep(.42, .75, dq) * inLane * (.4 + .6 * fine);
+  #endif
   // Old skid marks.
   float sk = floor(p.z / 83. + side * .5), sr = hhH1(vec2(sk, side)), sz = fract(p.z / 83. + side * .5);
   float sx = ${f(INNER_EDGE)} + (floor(sr * 3.) + .5) * ${f(LANE_WIDTH)} + (hhH1(vec2(sk, 5.)) - .5) * .9 + (hhH1(vec2(sk, 8.)) - .5) * 1.5 * sz * sz;
@@ -188,9 +204,13 @@ export const WOODS_EDGE = 'float hhWoods(vec2 q) { float e = 36. + 6. * sin(q.y 
 const TURF = /* glsl */ `
   float d = abs(p.x) - ${f(RAIL_X)}, big = hhF(p.xz * .021), mid = hhF(p.xz * .13 + 9.), fine = hhF(p.xz * .9);
   T = vec3(1., 0., 0.); B = vec3(0., 0., -1.); uv = vec2(p.x, -p.z);
+  #ifdef HH_SIMPLE
+  Surf g = hhTake(grassC, grassN, uv / 2.7), v = g; v.c = texture2D(vergeC, uv / 3.1 + .2).rgb;
+  #else
   float far = smoothstep(.02, .12, hhPx);
   Surf g = hhVary(grassC, grassN, uv / 2.7, fine), v = hhVary(vergeC, vergeN, uv / 3.1 + .2, mid);
   if (far > 0.) { g = hhMix(g, hhTake(grassC, grassN, uv.yx / 13.), far * .5); v = hhMix(v, hhTake(vergeC, vergeN, uv.yx / 14.), far * .5); }
+  #endif
   float dry = clamp(big * 1.5 - .5 + (mid - .5) * .8, 0., 1.);
   // Push the photographs toward mown summer verge: green in the hollows, straw on the dry parts.
   g.c = mix(g.c, dot(g.c, vec3(.3, .6, .1)) * vec3(1.0, 1.06, .56), .75); v.c = mix(v.c, dot(v.c, vec3(.3, .6, .1)) * vec3(1.16, 1.02, .68), .65);
@@ -199,7 +219,11 @@ const TURF = /* glsl */ `
   // Clumps of darker weeds.
   float weed = smoothstep(.55, .72, hhF(p.xz * .47 + 21.)) * smoothstep(1.5, 5., d); s.c *= mix(vec3(1.), vec3(.56, .70, .50), weed * .8); s.n *= 1.2;
   // Gravel where the shoulder ends.
+  #ifdef HH_SIMPLE
+  Surf k = Surf(vec3(.19) * (.7 + .6 * fine), vec2(0.), .9);
+  #else
   Surf k = hhTake(gravelC, gravelN, uv / 2.1);
+  #endif
   float gr = smoothstep(1.5, .25, d + (fine - .5) * 1.6);
   k.c = mix(k.c, vec3(dot(k.c, vec3(.3, .6, .1))), .6) * vec3(.68, .65, .60); s = hhMix(s, k, gr);
   // Leaf litter and shade under the trees.
@@ -217,7 +241,7 @@ export async function loadMaterials(): Promise<Materials> {
     deck: worldMaterial('deck', { asphalt }, DECK, { bump: 0.8, extra: TAR }),
     barrier: worldMaterial('barrier', cast, concrete(false)),
     bridge: worldMaterial('bridge', cast, concrete(true)),
-    steel: worldMaterial('steel', { steel }, STEEL, { metalness: 0.85 }),
+    steel: worldMaterial('steel', { steel }, STEEL, { metalness: 0.85, gloss: true }),
     turf: worldMaterial('turf', { grass, verge, gravel }, TURF, { extra: WOODS_EDGE }),
   };
 }

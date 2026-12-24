@@ -1,6 +1,6 @@
 import {
-  DepthTexture, HalfFloatType, LinearFilter, Mesh, NearestFilter, OrthographicCamera, PlaneGeometry, RedFormat, RGBAFormat, Scene, ShaderMaterial,
-  UnsignedByteType, UnsignedIntType, Vector2, WebGLRenderTarget, type Camera, type IUniform, type PerspectiveCamera, type WebGLRenderer,
+  DepthTexture, HalfFloatType, LinearFilter, Mesh, NearestFilter, OrthographicCamera, PlaneGeometry, RedFormat, RGBAFormat, RGBFormat, Scene, ShaderMaterial,
+  UnsignedByteType, UnsignedInt101111Type, UnsignedIntType, Vector2, WebGLRenderTarget, type Camera, type IUniform, type PerspectiveCamera, type WebGLRenderer,
 } from 'three';
 
 const VERT = 'varying vec2 vUv; void main() { vUv = uv; gl_Position = vec4(position.xy, 0., 1.); }';
@@ -9,7 +9,6 @@ const DEPTH = /* glsl */ `
   float eye(vec2 uv) { float z = texture2D(tDepth, uv).r * 2. - 1.; return 2. * uNearFar.x * uNearFar.y / (uNearFar.y + uNearFar.x - z * (uNearFar.y - uNearFar.x)); }
   vec3 viewPos(vec2 uv) { vec2 s = vec2(textureSize(tDepth, 0)); uv = (floor(uv * s) + .5) / s; float d = eye(uv); return vec3((uv * 2. - 1.) * uTan * d, -d); }
   float ign(vec2 p) { return fract(52.9829189 * fract(dot(p, vec2(.06711056, .00583715)))); }`;
-const BLOOM_LEVELS = 6;
 
 /** Draws the scene to a high-range picture, then finishes it: contact shading, glow, focus, film response. */
 export class Post {
@@ -19,7 +18,7 @@ export class Post {
   blur = 0.012;
   exposure = 1.7;
   ambientOcclusion = true;
-  private msaa = 4;
+  private msaa = 4; private plain = false;
   private main!: WebGLRenderTarget; private ao: WebGLRenderTarget[] = []; private glow: WebGLRenderTarget[] = [];
   private size = new Vector2();
   private quad = new Mesh(new PlaneGeometry(2, 2));
@@ -95,8 +94,8 @@ export class Post {
         if (uFocus.y > 0.) {
           float d = eye(vUv), coc = uFocus.y * clamp(abs(d - uFocus.x) / d, 0., 1.), a = ign(gl_FragCoord.xy) * 6.28, w = 1.;
           float reach = max(coc, uFocus.y * .5);
-          for (int i = 0; i < 28; i++) {
-            float k = sqrt((float(i) + .5) / 28.), th = a + float(i) * 2.39996;
+          for (int i = 0; i < TAPS; i++) {
+            float k = sqrt((float(i) + .5) / float(TAPS)), th = a + float(i) * 2.39996;
             vec2 q = vUv + vec2(cos(th) / uAspect, sin(th)) * k * reach;
             float e = eye(q), ce = uFocus.y * clamp(abs(e - uFocus.x) / e, 0., 1.);
             float take = smoothstep(0., .0015, (e > d ? min(coc, ce) : ce) - k * reach + .0008);
@@ -120,12 +119,20 @@ export class Post {
       }`, {
       ...shared, tMap: { value: null }, tAo: { value: null }, tGlow: { value: null }, uPx: { value: new Vector2() }, uFocus: { value: new Vector2() },
       uSeed: { value: 0 }, uAspect: { value: 1 }, toneMappingExposure: { value: 1 },
-    });
+    }, { defines: { TAPS: 28 } });
   }
 
   /** Edge smoothing: samples per pixel. */
   get samples(): number { return this.msaa; }
-  set samples(n: number) { if (n === this.msaa) return; this.msaa = n; this.main.samples = n; this.main.dispose(); }
+  set samples(n: number) { if (n === this.msaa) return; this.msaa = n; if (!this.size.x) return; this.main.samples = n; this.main.dispose(); }
+  /** For weak chips: half the memory traffic per pixel, a coarser glow and fewer looks around for soft focus. */
+  get simple(): boolean { return this.plain; }
+  set simple(on: boolean) {
+    if (on === this.plain) return;
+    this.plain = on;
+    this.out.defines.TAPS = on ? 12 : 28; this.out.needsUpdate = true;
+    this.allocate();
+  }
   /** The size drawn at, in real pixels. */
   get drawn(): { w: number; h: number } { return { w: this.size.x, h: this.size.y }; }
 
@@ -134,14 +141,21 @@ export class Post {
     w = Math.max(16, Math.round(w)); h = Math.max(16, Math.round(h));
     if (this.size.x === w && this.size.y === h) return;
     this.size.set(w, h);
+    this.allocate();
+  }
+
+  private allocate(): void {
+    const { x: w, y: h } = this.size;
+    if (!w) return;
     for (const t of [this.main, ...this.ao, ...this.glow]) { t?.depthTexture?.dispose(); t?.dispose(); }
+    const light = this.plain ? { type: UnsignedInt101111Type, format: RGBFormat } as const : { type: HalfFloatType, format: RGBAFormat } as const;
     const depthTexture = new DepthTexture(w, h, UnsignedIntType);
     depthTexture.minFilter = depthTexture.magFilter = NearestFilter;
-    this.main = new WebGLRenderTarget(w, h, { type: HalfFloatType, format: RGBAFormat, samples: this.msaa, depthTexture, minFilter: LinearFilter, magFilter: LinearFilter });
+    this.main = new WebGLRenderTarget(w, h, { ...light, samples: this.msaa, depthTexture, minFilter: LinearFilter, magFilter: LinearFilter });
     const half = () => new WebGLRenderTarget(w >> 1, h >> 1, { type: UnsignedByteType, format: RedFormat, depthBuffer: false });
     this.ao = [half(), half()];
     this.glow = [];
-    for (let i = 1; i <= BLOOM_LEVELS; i++) for (let k = 0; k < 2; k++) this.glow.push(new WebGLRenderTarget(Math.max(1, w >> i), Math.max(1, h >> i), { type: HalfFloatType, depthBuffer: false }));
+    for (let i = this.plain ? 2 : 1; i <= (this.plain ? 5 : 6); i++) for (let k = 0; k < 2; k++) this.glow.push(new WebGLRenderTarget(Math.max(1, w >> i), Math.max(1, h >> i), { ...light, depthBuffer: false }));
   }
 
   private pass(m: ShaderMaterial, to: WebGLRenderTarget | null): void {
@@ -166,15 +180,16 @@ export class Post {
       u.tAo.value = this.ao[0].texture; u.uDir.value.set(2 / w, 0); this.pass(this.aoBlur, this.ao[1]);
       u.tAo.value = this.ao[1].texture; u.uDir.value.set(0, 2 / h); this.pass(this.aoBlur, this.ao[0]);
     } else { r.setRenderTarget(this.ao[0]); r.setClearColor(0xffffff, 1); r.clear(); }
-    const d = this.down.uniforms, down = (i: number) => this.glow[i * 2], up = (i: number) => this.glow[i * 2 + 1];
-    for (let i = 0; i < BLOOM_LEVELS; i++) {
+    const d = this.down.uniforms, levels = this.glow.length / 2, down = (i: number) => this.glow[i * 2], up = (i: number) => this.glow[i * 2 + 1];
+    for (let i = 0; i < levels; i++) {
       const from = i ? down(i - 1) : this.main;
-      d.tMap.value = from.texture; d.uPx.value.set(1 / from.width, 1 / from.height); d.uFirst.value = i ? 0 : 1;
+      const wide = !i && this.plain ? 2 : 1; // the first step skips a size
+      d.tMap.value = from.texture; d.uPx.value.set(wide / from.width, wide / from.height); d.uFirst.value = i ? 0 : 1;
       this.pass(this.down, down(i));
     }
     const u = this.up.uniforms;
-    for (let i = BLOOM_LEVELS - 2; i >= 0; i--) {
-      const from = i === BLOOM_LEVELS - 2 ? down(i + 1) : up(i + 1);
+    for (let i = levels - 2; i >= 0; i--) {
+      const from = i === levels - 2 ? down(i + 1) : up(i + 1);
       u.tMap.value = from.texture; u.tBase.value = down(i).texture; u.uPx.value.set(1 / from.width, 1 / from.height);
       this.pass(this.up, up(i));
     }

@@ -5,6 +5,7 @@ import {
 } from 'three';
 import { mulberry, type GameContext } from '../core/context';
 import { SUN } from '../graphics/sky';
+import { canSimplify } from '../graphics/simple';
 import { loadSurface, loadTexture } from '../graphics/surfaces';
 import { quality } from '../graphics/quality';
 import { NOISE, NOISE_MAP, WOODS_EDGE } from './materials';
@@ -15,7 +16,7 @@ import { growTree, KINDS, type TreeModel } from './treeGen';
 const FULL = 60;
 const TILE = 512;
 
-interface Tree { x: number; y: number; z: number; kind: number; size: number; turn: number; tint: Color; far: number }
+interface Tree { x: number; y: number; z: number; kind: number; size: number; turn: number; tint: Color; far: number; deep: boolean }
 interface Lawn { group: Group; side: number; count: number; geometry: InstancedBufferGeometry }
 
 /** Same shape as WOODS_EDGE in materials.ts. */
@@ -60,8 +61,11 @@ export class Woods {
   private cards!: InstancedBufferGeometry; private far!: Mesh;
   private meadow!: Lawn; private lawn!: Lawn;
   private range = 0;
+  /** How many trees are drawn at all. */
+  private shown = 0;
   /** How many trees throw a shadow. */
   private shading = 0;
+  private wants = '';
   private seen = new Vector3(1e9, 0, 0);
   private grass = { uCam: { value: new Vector3() } };
 
@@ -87,7 +91,7 @@ export class Woods {
     for (const l of [this.meadow, this.lawn]) if (l.group.visible) this.lay(l, camera);
     this.time.value = time;
     this.grass.uCam.value.copy(camera);
-    if (camera.distanceToSquared(this.seen) > 16 || this.range !== quality.trees) this.arrange(camera);
+    if (camera.distanceToSquared(this.seen) > 16 || this.wants !== `${quality.trees} ${quality.shade} ${quality.deep}`) this.arrange(camera);
   }
 
   private plant(models: TreeModel[]): void {
@@ -96,7 +100,7 @@ export class Woods {
       for (let i = -1; i <= 1; i++) for (let j = -1; j <= 1; j++)
         for (const o of cells.get(key(x + i * 8, z + j * 8)) ?? []) if (Math.hypot(o.x - x, o.z - z) < gap) return;
       const t: Tree = {
-        x, y: terrainHeight(x, z) - 0.12 - sunk * size * models[kind].height, z, kind, size, turn: r() * 6.283, far: 0,
+        x, y: terrainHeight(x, z) - 0.12 - sunk * size * models[kind].height, z, kind, size, turn: r() * 6.283, far: 0, deep: woods(x, z) > 30,
         tint: new Color().setRGB(0.80 + r() * 0.34, 0.86 + r() * 0.22, 0.70 + r() * 0.35),
       };
       const k = key(x, z), c = cells.get(k); if (c) c.push(t); else cells.set(k, [t]);
@@ -148,6 +152,7 @@ export class Woods {
       mat.customProgramCacheKey = () => `tree-${leafy}`;
     };
     move(woodMat, false); move(leafMat, true);
+    canSimplify(woodMat, true); canSimplify(leafMat, true);
     const w = new InstancedMesh(m.wood, woodMat, FULL), l = new InstancedMesh(m.leaves, leafMat, FULL);
     // Their shadows come from the pictures, which cost two triangles a tree instead of thousands.
     for (const o of [w, l]) { o.receiveShadow = true; o.frustumCulled = false; this.group.add(o); }
@@ -216,6 +221,7 @@ export class Woods {
           #include <aomap_fragment>`);
     };
     m.customProgramCacheKey = () => 'tree-card';
+    canSimplify(m, true);
     const depth = new MeshDepthMaterial({ depthPacking: RGBADepthPacking, map: sheets[0].texture, alphaTest: 0.5, side: DoubleSide });
     depth.onBeforeCompile = (sh) => {
       Object.assign(sh.uniforms, uniforms);
@@ -227,7 +233,7 @@ export class Woods {
     mesh.customDepthMaterial = depth; mesh.castShadow = true; mesh.frustumCulled = false; mesh.renderOrder = 2;
     // The nearest come first; shadows end 250 m out, and in the woods nobody misses the last of them.
     mesh.onBeforeShadow = () => { g.instanceCount = this.shading; };
-    mesh.onAfterShadow = () => { g.instanceCount = this.trees.length; };
+    mesh.onAfterShadow = () => { g.instanceCount = this.shown; };
     this.group.add(mesh);
   }
 
@@ -235,17 +241,20 @@ export class Woods {
   private arrange(camera: Vector3): void {
     this.seen.copy(camera);
     const d = (t: Tree) => (t.x - camera.x) ** 2 + (t.z - camera.z) ** 2;
-    this.range = quality.trees;
+    this.range = quality.trees; this.wants = `${quality.trees} ${quality.shade} ${quality.deep}`;
     // Nearest first, so that what they hide is never shaded.
     for (const t of this.trees) t.far = d(t);
     this.trees.sort((a, b) => a.far - b.far);
-    this.shading = this.trees.filter((t) => t.far < 200 ** 2).length;
+    this.shading = this.trees.filter((t) => t.far < quality.shade ** 2).length;
     const n = KINDS.map(() => 0), near: Tree[] = [], { aAt, aLook, aOn } = this.cards.attributes as Record<string, BufferAttribute>;
-    this.trees.forEach((t, i) => {
+    let i = 0;
+    for (const t of this.trees) {
+      if (t.deep && t.far > quality.deep ** 2) continue;
       const full = t.far < this.range ** 2 && n[t.kind] < FULL;
       if (full) { near.push(t); n[t.kind]++; }
-      aAt.setXYZW(i, t.x, t.y, t.z, t.size); aLook.setXYZW(i, t.tint.r, t.tint.g, t.tint.b, t.kind + (t.turn > 3.14 ? 0.5 : 0)); aOn.setX(i, full ? 0 : 1);
-    });
+      aAt.setXYZW(i, t.x, t.y, t.z, t.size); aLook.setXYZW(i, t.tint.r, t.tint.g, t.tint.b, t.kind + (t.turn > 3.14 ? 0.5 : 0)); aOn.setX(i++, full ? 0 : 1);
+    }
+    this.shown = this.cards.instanceCount = i;
     for (const a of [aAt, aLook, aOn]) a.needsUpdate = true;
     n.fill(0);
     const M = new Matrix4(), q = new Quaternion(), up = new Vector3(0, 1, 0), p = new Vector3(), s = new Vector3();
@@ -321,6 +330,7 @@ export class Woods {
         .replace('#include <color_fragment>', 'diffuseColor.rgb = vBlade;').replace('#include <normal_fragment_begin>', '#include <normal_fragment_begin>\n normal = normalize(vNormal);')
         .replace('#include <lights_fragment_end>', THROUGH(0.5));
     };
+    canSimplify(m, true);
     g.boundingSphere = new Sphere(new Vector3(PATCH / 2, 0.3, PATCH / 2), PATCH * 0.9 + 1);
     const group = new Group();
     for (let i = 0; i < PATCHES ** 2; i++) {

@@ -58,6 +58,25 @@ export function patchChunks(): void {
       return n * (c > 0. ? -1. : 1.) * (.01 + pixel * (blur + 1.) * sqrt(max(0., 1. - c * c)));
     }
     float getSunShadow(`);
+  // One look at the shadow map instead of five. The card still blends its four nearest pixels.
+  const five = /shadow = \(\s*texture\([\s\S]*?\) \* 0\.2;/.exec(C.shadowmap_pars_fragment)?.[0];
+  if (!five) throw new Error("three's shadowmap_pars_fragment changed: the five taps were not found");
+  C.shadowmap_pars_fragment = swap('shadowmap_pars_fragment', five, `\n#ifdef HH_SIMPLE\n shadow = texture(shadowMap, shadowCoord.xyz);\n#else\n ${five}\n#endif\n`);
+  // Matte things on weak chips: sunlight, skylight, and a trace of sky in place of real reflections.
+  C.lights_physical_fragment = `#ifndef HH_MATTE\n${C.lights_physical_fragment}\n#endif`;
+  C.lights_fragment_begin = /* glsl */ `#ifdef HH_MATTE
+    vec3 geometryViewDir = normalize(vViewPosition);
+    IncidentLight directLight;
+    getSunLightInfo(sunLights[0], directLight);
+    #ifdef USE_SHADOWMAP
+      if (receiveShadow) directLight.color *= getSunShadow(sunShadowMap[0], sunLightShadows[0], 0);
+    #endif
+    vec3 hhSky = getIBLIrradiance(normal) * RECIPROCAL_PI;
+    reflectedLight.directDiffuse = diffuseColor.rgb * directLight.color * (saturate(dot(normal, directLight.direction)) * RECIPROCAL_PI);
+    reflectedLight.indirectDiffuse = diffuseColor.rgb * hhSky;
+    reflectedLight.indirectSpecular = hhSky * .04;
+  #else\n${C.lights_fragment_begin}\n#endif`;
+  for (const k of ['lights_fragment_maps', 'lights_fragment_end']) C[k] = `#ifndef HH_MATTE\n${C[k]}\n#endif`;
   // A mirror-like highlight can overflow the picture and turn black. Keep every pixel finite.
   C.opaque_fragment += '\n gl_FragColor.rgb = clamp(gl_FragColor.rgb, vec3(0.), vec3(90.)); if (gl_FragColor.r != gl_FragColor.r) gl_FragColor.rgb = vec3(90.);';
 }

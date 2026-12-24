@@ -5,6 +5,15 @@ const urls = import.meta.glob<string>('../assets/*.{jpg,webp}', { eager: true, q
 /** Colour in `c`; in `n`, normal x and y are red and green and roughness is blue. See scripts/bake-assets.py. */
 export interface Surface { c: Texture; n: Texture }
 
+const loaded: Texture[] = [];
+let slant = 8;
+/** How carefully surfaces seen at a slant are sampled, 1 to 16. The road is nearly always seen that way. */
+export function setSlant(n: number): void {
+  if (n === slant) return;
+  slant = n;
+  for (const t of loaded) { t.anisotropy = n; t.needsUpdate = true; }
+}
+
 /** Loads one picture from src/assets. A picture that fails to load comes back plain grey, so the game still runs. */
 export async function loadTexture(file: string, colorSpace: ColorSpace = SRGBColorSpace): Promise<Texture> {
   let t: Texture;
@@ -18,7 +27,8 @@ export async function loadTexture(file: string, colorSpace: ColorSpace = SRGBCol
   }
   t.colorSpace = colorSpace;
   t.wrapS = t.wrapT = RepeatWrapping;
-  t.anisotropy = 8;
+  t.anisotropy = slant;
+  loaded.push(t);
   return t;
 }
 
