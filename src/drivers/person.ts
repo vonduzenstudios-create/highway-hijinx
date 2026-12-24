@@ -182,6 +182,17 @@ export class Person {
     if (u >= 1) { this.enter('foot'); this.begin(ctx, scene, 'gather'); }
   }
 
+  /** Somebody pulls them out by the collar and throws them, or, without `throwAt`, leaves them standing beside the car. */
+  oust(ctx: GameContext, scene: Scene, throwAt: Vector3 | null): void {
+    const v = this.car;
+    this.brain.absent = true; this.leaveAt = Infinity;
+    v.toWorld(v.spec.width / 2 + 1, 0, v.spec.seat[2] - 0.7, this.position);
+    this.yaw = Math.atan2(v.forward.x, v.forward.z) + Math.PI / 2;
+    this.done = 1; // what happened to the car is no longer their first thought
+    if (throwAt) this.knock(ctx, throwAt, 1.2);
+    else { this.enter('foot'); this.begin(ctx, scene, 'rant'); }
+  }
+
   // ---- on foot
 
   private begin(ctx: GameContext, scene: Scene, act: Act): void {

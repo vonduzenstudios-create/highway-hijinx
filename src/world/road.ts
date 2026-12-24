@@ -9,6 +9,8 @@ export const LANES = 3;
 export const INNER_EDGE = 1.6;
 export const OUTER_EDGE = INNER_EDGE + LANES * LANE_WIDTH;
 export const SHOULDER = 3;
+/** Middle of the hard shoulder. */
+export const SHOULDER_X = OUTER_EDGE + SHOULDER / 2 + 0.15;
 export const RAIL_X = OUTER_EDGE + SHOULDER + 0.35;
 
 export const BRIDGE = { under: 5.5, deck: 6.7, halfWidth: 5, parapet: 1.02, reach: 34 };

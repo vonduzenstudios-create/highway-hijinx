@@ -1,7 +1,7 @@
 import { Vector3 } from 'three';
 import type { GameContext } from '../core/context';
 import type { Vehicle } from '../vehicles/vehicle';
-import { INNER_EDGE, LANE_WIDTH, LANES, laneX, OUTER_EDGE, RAIL_X, SHOULDER } from '../world/road';
+import { INNER_EDGE, LANE_WIDTH, LANES, laneX, RAIL_X, SHOULDER, SHOULDER_X } from '../world/road';
 
 /** What the driver's face and body should show. Read by the figure renderer. */
 export type Mood = 'calm' | 'alert' | 'panic' | 'brace' | 'stunned';
@@ -24,8 +24,6 @@ export interface Personality {
 /** What lies along one possible line down the road. */
 interface Path { gap: number; speed: number; clear: boolean }
 
-/** Middle of the hard shoulder. */
-const SHOULDER_X = OUTER_EDGE + SHOULDER / 2 + 0.15;
 /** Everywhere a car can aim for: lane centres, the lines between them, and the shoulder. */
 const LINES = [0, 1, 2, 0.5, 1.5, 2.5, 3] as const;
 /** Finer steps, tried by drivers who are stuck and hunting for a gap between wrecks. */
@@ -224,6 +222,7 @@ export class DriverBrain {
   think(ctx: GameContext, dt: number): void {
     const v = this.car, c = v.controls, t = ctx.time;
     this.feel(ctx, dt);
+    if (v.pilot !== 'traffic') return;
     if (this.absent) { c.throttle = 0; c.brake = 0.9; c.horn = false; c.hazards = true; return; }
     if (v.crashed) { this.afterCrash(ctx, dt); return; }
     const f = this.fright;

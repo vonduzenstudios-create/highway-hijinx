@@ -123,6 +123,8 @@ export class Vehicle {
   airbags = true;
   /** The driver's door cannot be opened from inside. */
   doorJammed = false;
+  /** Who has the wheel. DriverBrain writes `controls` only for 'traffic'. */
+  pilot: 'traffic' | 'player' | 'police' = 'traffic';
   /** Lane bookkeeping, owned by traffic. */
   lane = 0;
   dir: 1 | -1 = 1;

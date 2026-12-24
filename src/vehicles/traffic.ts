@@ -42,6 +42,17 @@ export class Traffic implements System {
     return v;
   }
 
+  /** Puts a clean car where a scene needs one. When the road is full, the car furthest from there leaves it. */
+  deliver(ctx: GameContext, x: number, z: number, dir: 1 | -1, spec = SPECS[0], color = spec.colors[Math.floor(ctx.random() * spec.colors.length)]): Vehicle {
+    while (ctx.vehicles.length >= MAX_CARS || this.fleet.full)
+      this.remove(ctx, ctx.vehicles.reduce((a, b) => (Math.abs(b.position.z - z) > Math.abs(a.position.z - z) ? b : a)));
+    const v = new Vehicle(spec, color);
+    v.lane = LANES - 1; v.dir = dir; v.dirt = 0.15; v.plate = Math.floor(ctx.random() * 32);
+    v.place(x, z, dir > 0 ? 0 : Math.PI, 0);
+    ctx.vehicles.push(v); ctx.physics.add(v.body); this.fleet.add(v);
+    return v;
+  }
+
   remove(ctx: GameContext, v: Vehicle): void {
     const i = ctx.vehicles.indexOf(v);
     if (i >= 0) ctx.vehicles.splice(i, 1);

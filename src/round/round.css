@@ -16,4 +16,5 @@
 .cinematic .rd-top, .cinematic .rd-hint, .cinematic #items, .cinematic #dot, .cinematic #bar, .cinematic #slow { opacity: 0; pointer-events: none; }
 .cinematic #items button { pointer-events: none; }
 .cinematic .rd-skip { opacity: .75; }
+.driving .rd-skip { opacity: 0; }
 .cinematic #view { cursor: default; }

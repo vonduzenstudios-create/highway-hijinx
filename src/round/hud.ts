@@ -50,6 +50,9 @@ export class RoundHud {
 
   cinematic(on: boolean): void { document.body.classList.toggle('cinematic', on); }
 
+  /** The player has the wheel: still none of the throwing display, but nothing to skip either. */
+  driving(on: boolean): void { document.body.classList.toggle('driving', on); }
+
   /** Names the replay angle on screen. Empty when there is no replay. */
   angle(name: string): void {
     this.tag.classList.toggle('on', !!name);

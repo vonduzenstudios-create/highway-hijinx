@@ -45,7 +45,7 @@ export class Game {
     this.gfx = new Graphics(canvas, opts);
     this.round = new RoundSystem({
       player: this.player, environment: this.environment, gfx: this.gfx, restart: () => this.reset(),
-      fleet: this.traffic.fleet, items: this.items, drivers: this.drivers, wreckage: this.damage, stage: this.stage,
+      traffic: this.traffic, fleet: this.traffic.fleet, items: this.items, drivers: this.drivers, wreckage: this.damage, stage: this.stage,
       wipe: () => { this.effects.clear(); this.audio.clear(); }, settle: (dt) => this.effects.render(this.ctx, dt),
     });
     this.systems = [this.environment, this.drivers, this.traffic, this.damage, this.items, this.player, this.round, this.effects, this.audio];

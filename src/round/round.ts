@@ -2,7 +2,9 @@ import { Vector3, type Object3D } from 'three';
 import type { GameContext, System } from '../core/context';
 import type { Crowd } from '../drivers/people/crowd';
 import type { Player } from '../throwing/player';
-import { BRIDGE } from '../world/road';
+import type { Vehicle } from '../vehicles/vehicle';
+import { BRIDGE, SHOULDER_X } from '../world/road';
+import type { Act, DriveAct } from './acts';
 import { Figure } from './figure';
 import { RoundHud } from './hud';
 import { Getaway, SUN } from './getaway';
@@ -11,10 +13,12 @@ import { Runner, type Trunk } from './runner';
 import { Witness } from './incident';
 import { planReplay, Replay, type Eyes } from './replay';
 import { revealShot, smooth, type Shot, type View } from './shots';
+import { sit } from './seat';
+import { Stance } from './stance';
 import { Tape, type Stage } from './tape';
 
 /** `aftermath` is the instant replay and the flight back to the bridge. */
-export type Phase = 'play' | 'aftermath' | 'getaway';
+export type Phase = 'play' | 'aftermath' | 'getaway' | 'drive' | 'arrest';
 
 /** What the round needs from the rest of the game. */
 export interface RoundHost extends Stage {
@@ -23,6 +27,8 @@ export interface RoundHost extends Stage {
   environment: { trunks?: Trunk[]; group: Object3D };
   /** The renderer's owner. Its depth of field is used when it has one. */
   gfx: object;
+  /** Puts a clean car where a scene needs one. */
+  traffic: { deliver(ctx: GameContext, x: number, z: number, dir: 1 | -1): Vehicle };
   /** Empties the road and fills it with fresh traffic. */
   restart(): void;
   /** Clears smoke, debris and sound, for a jump in time. */
@@ -30,6 +36,9 @@ export interface RoundHost extends Stage {
   /** Moves smoke and debris on without drawing them. */
   settle(dt: number): void;
 }
+
+/** What the hijack needs from the drivers. */
+interface Drivers { oust?(ctx: GameContext, car: Vehicle, throwAt?: Vector3 | null): void }
 
 const FADE = 0.7, DIP = 0.22;
 interface Lens { post?: { focus: number | null } }
@@ -63,7 +72,13 @@ export class RoundSystem implements System {
   private view: View = { pos: new Vector3(), look: new Vector3(), fov: 65 };
   private playFov = 65;
   private getaway: Getaway | null = null;
-  /** Set to decide the next getaways instead of leaving it to luck: true for a bust. */
+  /** The player at the wheel. Until there is one, the round ends with the getaway. */
+  drive: DriveAct | null = null;
+  /** What is on stage once the replay is over. */
+  private act: Act | null = null;
+  /** The police are after him this round. */
+  private pursued = false;
+  /** Set to decide the next getaways instead of leaving it to luck: true for the police. */
   fate: boolean | null = null;
 
   constructor(private host: RoundHost) { this.tape = new Tape(host); }
@@ -100,6 +115,7 @@ export class RoundSystem implements System {
 
   /** Straight to a fresh road. */
   next(ctx: GameContext): void {
+    this.act?.clear(); this.act = null; this.figure!.headless = this.figure!.unburdened = false;
     this.endReplay(ctx);
     this.host.restart();
     this.tape.clear(); this.witness.clear(); this.reveal = null;
@@ -111,7 +127,7 @@ export class RoundSystem implements System {
     this.figure!.group.visible = false;
     ctx.camera.fov = this.playFov; ctx.camera.updateProjectionMatrix();
     this.focus(null);
-    this.hud!.cinematic(false); this.hud!.report(null); this.hud!.say('');
+    this.hud!.cinematic(false); this.hud!.driving(false); this.hud!.report(null); this.hud!.say('');
     this.hud!.round(this.number, bustChance(this.number)); this.hud!.throws(this.rules.left);
     this.skipAsked = this.nextAsked = false;
   }
@@ -163,15 +179,43 @@ export class RoundSystem implements System {
   private flee(ctx: GameContext): void {
     this.set(ctx, 'getaway');
     this.hud!.report(null);
-    this.getaway!.start(this.fate ?? ctx.random() < bustChance(this.number));
+    this.pursued = this.fate ?? ctx.random() < bustChance(this.number);
+    this.act = this.getaway!;
+    this.getaway!.start(this.pursued && !this.drive);
   }
 
-  /** The end of the getaway, seen or skipped. A bust starts the count again. */
-  private finish(ctx: GameContext): void {
+  /** How this act ended for him, once it says so: true for busted. Null while the story goes on. */
+  private get verdict(): boolean | null {
+    if (!this.act?.told) return null;
+    if (this.phase !== 'drive') return this.drive ? null : this.getaway!.busted;
+    return this.drive!.outcome && this.drive!.outcome === 'caught';
+  }
+
+  /** The next act, or a fresh round after the last one. */
+  private follow(ctx: GameContext): void {
+    if (this.phase === 'getaway' && this.drive) {
+      this.act!.clear();
+      const dir = this.runner.pos.x > 0 ? -1 : 1, { runner } = this;
+      const car = this.host.traffic.deliver(ctx, -dir * SHOULDER_X, dir * 34, dir);
+      car.pilot = 'player';
+      (this.host.drivers as Drivers).oust?.(ctx, car);
+      runner.hold = sit(car, new Stance()); runner.held = 1; runner.downed = true;
+      this.figure!.unburdened = true;
+      this.set(ctx, 'drive');
+      this.hud!.driving(true);
+      this.act = this.drive;
+      this.drive.start(ctx, { car, dir, pursued: this.pursued, round: this.number, runner, figure: this.figure! });
+      return;
+    }
+    this.finish(ctx, this.phase === 'drive' ? this.drive!.outcome === 'caught' : this.getaway!.busted);
+  }
+
+  /** The end of the story, seen or skipped. A bust starts the count again. */
+  private finish(ctx: GameContext, busted: boolean): void {
     this.veil = 1;
-    const g = this.getaway!, unseen = g.busted && !g.told;
-    if (g.busted) this.number = 0;
-    g.clear();
+    const unseen = busted && !this.act!.told;
+    if (busted) this.number = 0;
+    this.act!.clear(); this.act = null;
     this.next(ctx);
     if (unseen) { this.hud!.say('Busted! Back to round 1.'); this.hintUntil = ctx.time + 3.5; }
   }
@@ -246,14 +290,16 @@ export class RoundSystem implements System {
   }
 
   private escape(ctx: GameContext, dt: number, skip: boolean): void {
-    const g = this.getaway!, was = g.told;
-    if (skip) { this.finish(ctx); return; }
-    g.update(ctx, dt, this.view);
-    if (g.told && !was) this.hud!.verdict(g.busted, this.number, bustChance(this.number), bustChance(g.busted ? 1 : this.number + 1));
-    if (g.done) { this.finish(ctx); return; }
-    this.apply(ctx, this.view, g.shake);
-    g.draw(ctx);
-    this.veil = Math.max(this.veil, g.dark);
+    // At the wheel, Space belongs to the player.
+    if (skip && this.phase !== 'drive') { this.follow(ctx); return; }
+    const a = this.act!, was = this.verdict;
+    a.update(ctx, dt, this.view);
+    const now = this.verdict;
+    if (now !== null && was === null) this.hud!.verdict(now, this.number, bustChance(this.number), bustChance(now ? 1 : this.number + 1));
+    if (a.done) { this.follow(ctx); return; }
+    this.apply(ctx, this.view, a.shake);
+    a.draw?.(ctx);
+    this.veil = this.phase === 'drive' ? a.dark : Math.max(this.veil, a.dark);
   }
 
   /** Points the real camera, with the small unsteadiness of someone holding it. */
