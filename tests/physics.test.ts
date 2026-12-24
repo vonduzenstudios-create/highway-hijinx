@@ -1,5 +1,8 @@
 import { describe, expect, it } from 'vitest';
+import { Quaternion, Vector3 } from 'three';
 import { H, PhysicsWorld } from '../src/physics/world';
+import { CATALOG, wheelDef } from '../src/throwing/catalog';
+import { Item } from '../src/throwing/item';
 import { SPECS } from '../src/vehicles/spec';
 import { Vehicle } from '../src/vehicles/vehicle';
 
@@ -107,5 +110,45 @@ describe('crashes', () => {
     console.log('8 crashing cars:', ms.toFixed(2), 'ms per 60 Hz frame');
     expect(cars.every(finite)).toBe(true);
     expect(ms).toBeLessThan(40);
+  });
+});
+
+describe('driving into junk', () => {
+  const drive = (id: string, x: number, y: number, vz: number, spec = sedan) => {
+    const c = new Vehicle(spec, 0), { w, run } = world(c), it = new Item(id === 'wheel' ? wheelDef(0.33) : CATALOG.find((d) => d.id === id)!);
+    c.place(0, 0, 0, 28);
+    it.launch(new Vector3(x, y, 5), new Quaternion(), new Vector3(0, 0, vz), new Vector3(vz / 0.33, 0, 0));
+    w.add(it.body);
+    let up = 0, fast = 0;
+    run(3, () => { up = Math.max(up, ...c.wheels.map((k) => k.pos.y - spec.wheelRadius)); it.sync(); fast = Math.max(fast, it.velocity.length()); });
+    return { c, up, fast };
+  };
+
+  it('throws a wheel into the air when it runs over something, and lands again', () => {
+    for (const [id, y] of [['cinder-block', 0.11], ['wheel', 0.33]] as const) {
+      const { c, up, fast } = drive(id, 0.78, y, 0);
+      expect(up, id).toBeGreaterThan(0.1);
+      expect(fast, id).toBeLessThan(60);
+      expect(finite(c)).toBe(true);
+    }
+  });
+
+  it('is launched by some loose wheels, and only shaken by others', () => {
+    const ups = [0.6, 0.68, 0.76, 0.84, -0.6, -0.68, -0.76, -0.84].map((x) => drive('wheel', x, 0.33, x > 0 ? 14 : 0, SPECS[1]).up);
+    expect(Math.max(...ups)).toBeGreaterThan(0.8);
+    expect(Math.min(...ups)).toBeLessThan(0.45);
+  });
+
+  it('does not gain energy when junk is crushed between a car and a wall', () => {
+    for (const x of [-0.6, 0.1, 0.7]) {
+      const c = new Vehicle(SPECS[1], 0), { w, run } = world(c), it = new Item(CATALOG.find((d) => d.id === 'washing-machine')!);
+      w.statics.push({ min: [-5, 0, 6], max: [5, 3, 7], friction: 0.6, material: 'concrete' });
+      c.place(0, 0, 0, 28);
+      it.launch(new Vector3(x, 0.45, 5.4), new Quaternion(), new Vector3(), new Vector3());
+      w.add(it.body);
+      run(2);
+      expect(finite(c)).toBe(true);
+      expect(c.body.crushEnergy).toBeLessThan(0.5 * SPECS[1].mass * 28 * 28 * 1.1);
+    }
   });
 });

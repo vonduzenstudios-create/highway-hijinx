@@ -25,7 +25,7 @@ function round() {
   const heard: { kind: string; t: number }[] = [], stage = { effects: new EventBus(), audio: new EventBus() };
   stage.audio.on('itemHitVehicle', () => heard.push({ kind: 'hit', t: ctx.time }));
   const fleet = { add: (v: Vehicle) => { v.slot = 1; }, remove: (v: Vehicle) => { v.slot = -1; } };
-  const tape = new Tape({ fleet, items: {}, drivers: {}, wreckage: {}, stage } as never), witness = new Witness();
+  const tape = new Tape({ fleet, items: {}, drivers: {}, wreckage: damage, stage } as never), witness = new Witness();
   tape.listen(ctx.events); witness.listen(ctx.events, () => ctx.time);
   const run = (sec: number) => {
     for (const end = ctx.time + sec; ctx.time < end; ctx.time += 16 * H) {
@@ -43,8 +43,11 @@ function round() {
   i.launch(p, new Quaternion(), new Vector3(0, -4, 0), new Vector3(1, 2, 0));
   ctx.items.push(i); ctx.physics.add(i.body);
   ctx.events.emit('itemThrown', { item: i } as never);
-  run(4);
-  return { ctx, run, tape, witness, car: v, item: i, heard };
+  run(1.5);
+  damage.panels.detach(ctx, v, v.parts.find((q) => q.name === 'hood')!, new Vector3(1, 3, 0));
+  run(2.5);
+  const lying = () => damage.panels.list.map((p) => [...p.matrix.elements, ...p.body.x]);
+  return { ctx, run, tape, witness, car: v, item: i, heard, damage, lying };
 }
 const state = (ctx: GameContext) => ctx.vehicles.map((v) => [...v.matrix.elements, ...v.body.x, v.speed, v.damage, v.dents.length, v.brokenGlass, v.fire, v.soot, v.parts.map((p) => [p.state, p.angle, p.buckle, p.rate])]);
 
@@ -54,13 +57,13 @@ describe('the instant replay', () => {
     const what = witness.pick(tape.start, tape.end)!;
     expect(what.strike.item).toBe(a.item);
     expect(what.strike.car).toBe(a.car);
-    const before = state(ctx), wrecked = a.car.damage;
+    const lay = a.lying(), before = state(ctx), wrecked = a.car.damage;
     expect(before).toEqual(state(b.ctx));
 
     tape.open(ctx);
     const plan = planReplay(what, tape, {}, new Vector3(0, 1, 0)), show = new Replay(plan, tape, {}, () => {});
     expect(plan.map((p) => p.name).slice(0, 3)).toEqual(['Going down', 'The driver', 'Roadside']);
-    let intact = false, seconds = 0;
+    let intact = false, moved = false, seconds = 0;
     const seen = new Set<string>();
     while (!show.done && seconds < 60) {
       show.step(ctx, 1 / 30); seconds += 1 / 30;
@@ -70,14 +73,18 @@ describe('the instant replay', () => {
       expect(view.pos.y).toBeGreaterThan(0.3);
       if (ctx.time < what.strike.t - 0.1) intact ||= a.car.damage < wrecked;
       seen.add(show.angle!.name);
+      if (a.lying().some((l, i) => l[12] !== lay[i][12])) moved = true;
     }
     expect(intact).toBe(true);
+    expect(lay.length).toBeGreaterThan(0);
+    expect(moved).toBe(true);
     expect(seconds).toBeLessThan(40);
     // Every one of the first three angles covers the blow, and it is heard each time.
     expect(a.heard.length).toBeGreaterThanOrEqual(3);
 
     tape.close(ctx);
     expect(state(ctx)).toEqual(before);
+    expect(a.lying()).toEqual(lay);
     a.run(2); b.run(2);
     expect(state(ctx)).toEqual(state(b.ctx));
   }, 60000);
