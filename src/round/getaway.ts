@@ -47,7 +47,7 @@ export class Getaway implements Act {
   start(ctx: GameContext, alone: boolean): void {
     this.clear();
     this.alone = alone;
-    this.away = findSpot(ctx, sideDir(this.runner.pos.x));
+    this.away = findSpot(ctx, sideDir(this.runner.pos.x), this.street.drivers.people.values());
     this.runner.gloat();
   }
   private away = 34;

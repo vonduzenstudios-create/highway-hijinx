@@ -13,7 +13,7 @@ import { smooth, type View } from './shots';
 import { ease, Stance } from './stance';
 
 /** What a hijack needs from the rest of the game. */
-export interface Street { traffic: Pick<Traffic, 'deliver' | 'remove' | 'closed'>; drivers: Pick<DriverSystem, 'oust' | 'bystanders' | 'driverOf' | 'brains'> }
+export interface Street { traffic: Pick<Traffic, 'deliver' | 'remove' | 'closed'>; drivers: Pick<DriverSystem, 'oust' | 'bystanders' | 'driverOf' | 'brains' | 'people'> }
 
 /** What comes along: a van's seat is too high to be thrown out of like this. */
 const CARS = SPECS.filter((s) => s.id === 'sedan' || s.id === 'suv' || s.id === 'pickup');
@@ -33,11 +33,12 @@ const A = new Vector3(), B = new Vector3(), SPARE = new Stance();
  * A stretch of hard shoulder with room for a car to pull up: metres from the bridge, the way the traffic goes.
  * Keeps clear of everything lying or standing there, as near to the bridge as it can.
  */
-export function findSpot(ctx: Pick<GameContext, 'vehicles' | 'items' | 'physics'>, dir: 1 | -1): number {
-  const x = -dir * SHOULDER_X;
+export function findSpot(ctx: Pick<GameContext, 'vehicles' | 'items' | 'physics'>, dir: 1 | -1, people: Iterable<{ out: boolean; position: Vector3 }> = []): number {
+  const x = -dir * SHOULDER_X, lying = [...people].filter((p) => p.out && Math.abs(p.position.x - x) < 2.2);
   let best = 34, least = Infinity;
   for (let z = 34; z <= 130; z += 4) {
     let bad = 0;
+    for (const p of lying) { const along = p.position.z * dir - z; if (along > -FROM - 2 && along < 20) bad++; }
     for (const b of ctx.physics.bodies) {
       const along = b.x[2] * dir - z, across = Math.abs(b.x[0] - x), v = ctx.vehicles.find((c) => c.body === b), wide = v ? 3.4 : 1.7;
       if (across > wide || along < (v ? -FROM - 5 : -FROM - 2) || along > (v ? 9 : 26)) continue;
@@ -144,6 +145,10 @@ export class Hijack {
         this.street.drivers.oust(ctx, car, A.set(2.9, 0.85, -0.7).transformDirection(car.matrix).multiplyScalar(4.3).clone(), HAUL);
       }
       if (now(PULL + HAUL)) shout('shout', r.joints.head.p, 125, 0.4, 9);
+      if (now(PULL + HAUL + 0.35)) {
+        const p = this.street.drivers.driverOf(car);
+        if (p) ctx.events.emit('bodyLanded', { vehicle: car, position: p.position.clone(), speed: 3.5 });
+      }
       if (t >= TURNED) { this.part = 'seat'; this.t = 0; this.figure.stow(car); }
     } else {
       // Down into the seat, the door shut behind him, both hands on the wheel.
