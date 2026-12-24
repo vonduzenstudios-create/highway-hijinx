@@ -88,6 +88,8 @@ export class Arrest implements Act {
       const along = (v.position.z - car.position.z) * car.dir;
       if (v !== car && v.pilot === 'traffic' && !v.crashed && v.position.x * car.position.x > 0 && along < 22 && (along > -25 || v.speed > 1)) this.traffic.remove(ctx, v);
     }
+    // Patrol cars that were still rolling up have arrived, so that none of them stops in front of the camera.
+    for (const v of ctx.vehicles) if (v.pilot === 'police' && v.driven && v.speed < 7 && v.position.distanceTo(car.position) < 40) v.place(v.position.x, v.position.z, Math.atan2(v.forward.x, v.forward.z), 0);
     this.posts = posts(car, ctx.vehicles);
     const route = bolt(car, this.posts), [a, b] = route.points;
     r.place(a.x, a.z, Math.atan2(b.x - a.x, b.z - a.z));
@@ -105,13 +107,15 @@ export class Arrest implements Act {
   /** Where the camera waits: to the side of where he will fall, with the car behind him and nothing in between. */
   private stand(car: Vehicle): void {
     const r = this.runner, mid = r.sample(NEAR + 1, new Vector3()), from = r.sample(0, new Vector3()), go = mid.clone().sub(from).setY(0).normalize();
+    // Everywhere he is seen from here, from the first skip to the fall.
+    const seen = [1, 4, NEAR + 1].map((m) => r.sample(m, new Vector3()));
     let top = -Infinity;
-    for (const l of [1, -1]) for (const ahead of [1, 3, 5]) for (const out of [4.2, 5.2]) {
+    for (const l of [1, -1]) for (const ahead of [-1, 1, 3, 5]) for (const out of [3.4, 4.2, 5.2]) {
       P.copy(mid).addScaledVector(go, ahead); P.x += go.z * l * out; P.z -= go.x * l * out;
       let score = P.dot(SUN) * 0.05 - (Math.abs(P.x) > RAIL_X - 0.4 ? 0.5 : 0) - (P.x * car.position.x < 0 ? 3 : 0) - Math.abs(ahead - 3) * 0.15;
       for (const t of this.posts) {
         if (Math.hypot(P.x - t.x, P.z - t.z) < t.r + 0.8) score -= 5;
-        for (let k = 0.2; k < 1; k += 0.2) if (Math.hypot(P.x + (mid.x - P.x) * k - t.x, P.z + (mid.z - P.z) * k - t.z) < t.r) score -= 1;
+        for (const s of seen) for (let k = 0.1; k < 0.95; k += 0.1) if (Math.hypot(P.x + (s.x - P.x) * k - t.x, P.z + (s.z - P.z) * k - t.z) < t.r + 0.2) score -= 0.5;
       }
       if (score > top) { top = score; this.lens.copy(P); }
     }
