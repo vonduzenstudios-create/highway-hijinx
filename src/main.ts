@@ -53,6 +53,7 @@ async function boot(): Promise<void> {
     return;
   }
 
+  if (params.has('drive')) round.takeWheel(ctx); // straight into the getaway car, to try it out
   run(game, menu, [tray, loot], () => slow);
   // One still picture of the road stands behind the menu.
   game.frame(0, false);
@@ -62,7 +63,7 @@ async function boot(): Promise<void> {
 
 /** Plays while the menu is closed, and draws nothing at all while it is open. */
 function run(game: Game, menu: Menu, trays: Tray[], slow: () => boolean): void {
-  const { ctx, gfx, player, round, audio } = game, view = gfx.renderer.domElement, pace = new Pace(), meter = $('meter');
+  const { ctx, gfx, player, round, drive, audio } = game, view = gfx.renderer.domElement, pace = new Pace(), meter = $('meter');
   let last = 0, drawn = 0, since = 0;
 
   const tick = (now: number) => {
@@ -84,7 +85,7 @@ function run(game: Game, menu: Menu, trays: Tray[], slow: () => boolean): void {
   const pause = () => {
     if (menu.open) return;
     gfx.renderer.setAnimationLoop(null);
-    player.letGo(); game.window.letGo(); audio.pause();
+    player.letGo(); drive.letGo(); game.window.letGo(); audio.pause();
     menu.pause();
     if (document.pointerLockElement) document.exitPointerLock();
   };

@@ -35,6 +35,9 @@ const SCENES = {
   // A patrol car, from the front and from behind.
   police: 'go(1); const v = patrol(); go(0.5); follow(v, 3.0, 1.5, 4.6)',
   policeBack: 'go(1); const v = patrol(); go(0.72); follow(v, -3.4, 1.9, -4.8)',
+  // At the wheel of the getaway car, ten seconds on, then a look back.
+  drive: 'drive(); press("KeyW"); go(10)',
+  'drive-back': 'drive(); press("KeyW"); go(8); press("KeyC"); go(1)',
   // Two patrol cars behind a car that speeds away, one of them with cake on its windscreen.
   chase: 'const q = chase(); go(3.2); const o = game.pursuit.officers[0].car; splash(o); go(0.4); follow(o, 1.4, 1.75, 6.4)',
   officer: 'const q = chase(); go(3.4); const o = game.pursuit.officers[0].car; follow(o, 1.0, 1.45, 2.3, 0.3, 1.05, 0)',
@@ -85,6 +88,9 @@ for (const name of want.length ? want : ['view']) {
     const throwNear = (v) => { const item = game.items.spawn(ctx, game.catalog.find((d) => d.id === 'bowling-ball'), v.position.clone().add(new V(0, 6, 5)), ctx.camera.quaternion.clone().identity(), v.velocity.clone(), new V()); ctx.events.emit('itemThrown', { item }); };
     const until = (f) => { for (let i = 0; i < 7200 && !f(); i++) go(1 / 60); };
     const hit = () => { game.round.enabled = true; go(2.5); drop('washing-machine', pick(), 0.9, 1.1, 0); go(5); game.round.aftermath(ctx); };
+    const drive = (pursued = false) => { game.round.enabled = true; game.round.fate = pursued; go(2); game.round.takeWheel(ctx); };
+    const press = (...codes) => { for (const code of codes) dispatchEvent(new KeyboardEvent('keydown', { code })); };
+    const lift = (...codes) => { for (const code of codes) dispatchEvent(new KeyboardEvent('keyup', { code })); };
     await eval(`(async () => { ${code} })()`);
     game.effects.render(ctx, 0); cam?.(); ctx.camera.updateMatrixWorld();
     if (cam) game.drivers.render(ctx, 0); // people out of sight of the last camera were left out

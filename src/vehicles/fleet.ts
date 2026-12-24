@@ -6,6 +6,7 @@ import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { buildBody, buildShade, LODS, type BodyGeometry } from './bodyMesh';
 import { quality } from '../graphics/quality';
 import { DENTS, makeCarMaterials, makeNodeTexture, MAX_VEHICLES, PARTS_AT, ROW, SPLATS, STATE, type CarMaterials } from './carMaterial';
+import { shiftX, shiftY } from '../world/bend';
 import { fitted, fittedShade, strobe } from './policeCar';
 import { lookOf, POLICE, SPECS, type VehicleSpec } from './spec';
 import { MAX_DENTS, MAX_SPLATS, type Vehicle } from './vehicle';
@@ -167,7 +168,8 @@ export class FleetRenderer {
     let close = 0;
     for (const { v, away } of seen) {
       const reach = v.spec.length * 0.6;
-      ball.center.copy(v.position).y += 0.7;
+      const { x, y, z } = v.position;
+      ball.center.set(x + shiftX(z), y + 0.7 + shiftY(z), z);
       // A shadow reaches a little further than the car that casts it.
       ball.radius = reach + 4;
       if (!view.intersectsSphere(ball)) continue;
