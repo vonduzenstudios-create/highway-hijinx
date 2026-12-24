@@ -28,6 +28,8 @@ export class Menu {
   private readonly go = el('button', 'mn-go', 'Pouring the asphalt…');
   private readonly note = el('p', 'mn-note');
   private rates!: HTMLElement;
+  /** What the big button says when it can be pressed. */
+  private word = 'Play';
 
   constructor(public settings: Settings) {
     this.root.id = 'menu';
@@ -51,13 +53,16 @@ export class Menu {
   }
 
   /** The game is loaded. */
-  ready(): void { this.go.disabled = false; this.go.textContent = 'Play'; this.go.focus({ preventScroll: true }); }
+  ready(): void { this.busy(false); this.go.focus({ preventScroll: true }); }
+
+  /** Holds Play back while a new graphics level gets ready. */
+  busy(on: boolean): void { this.go.disabled = on; this.go.textContent = on ? 'One moment…' : this.word; }
 
   fail(why: string): void { this.go.remove(); this.note.textContent = why; }
 
   pause(): void {
     this.open = true;
-    this.title.textContent = 'Paused'; this.go.textContent = 'Resume';
+    this.title.textContent = 'Paused'; this.word = 'Resume'; this.busy(false);
     this.root.hidden = false; document.body.classList.add('paused');
     this.go.focus({ preventScroll: true });
   }
