@@ -1,20 +1,22 @@
 import {
   BufferAttribute, Color, DoubleSide, Group, InstancedBufferAttribute, InstancedBufferGeometry, InstancedMesh, LinearFilter, LinearMipmapLinearFilter, Matrix4,
-  Mesh, MeshDepthMaterial, MeshStandardMaterial, OrthographicCamera, PlaneGeometry, Quaternion, RGBADepthPacking, Scene, ShaderMaterial, Vector3, Vector4,
-  WebGLRenderTarget, type BufferGeometry, type IUniform, type Texture, type WebGLRenderer,
+  Mesh, MeshDepthMaterial, MeshStandardMaterial, OrthographicCamera, PlaneGeometry, Quaternion, RGBADepthPacking, Scene, ShaderMaterial, Sphere, Vector3, Vector4,
+  WebGLRenderTarget, type BufferGeometry, type IUniform, type Object3D, type Texture, type WebGLRenderer,
 } from 'three';
 import { mulberry, type GameContext } from '../core/context';
 import { SUN } from '../graphics/sky';
 import { loadSurface, loadTexture } from '../graphics/surfaces';
-import { NOISE, WOODS_EDGE } from './materials';
+import { quality } from '../graphics/quality';
+import { NOISE, NOISE_MAP, WOODS_EDGE } from './materials';
 import { BRIDGE, groundHeight, RAIL_X } from './road';
 import { growTree, KINDS, type TreeModel } from './treeGen';
 
-/** Trees drawn in full: at most this many, no farther from the camera than this. */
-const FULL = 110, FULL_RANGE = 85;
+/** Most trees of one kind drawn in full at once. How near they must be is `quality.trees`. */
+const FULL = 60;
 const TILE = 512;
 
-interface Tree { x: number; y: number; z: number; kind: number; size: number; turn: number; tint: Color; full: boolean }
+interface Tree { x: number; y: number; z: number; kind: number; size: number; turn: number; tint: Color; far: number }
+interface Lawn { group: Group; side: number; count: number; geometry: InstancedBufferGeometry }
 
 /** Same shape as WOODS_EDGE in materials.ts. */
 function woods(x: number, z: number): number {
@@ -45,6 +47,9 @@ const THROUGH = (amount: number) => /* glsl */ `#include <lights_fragment_end>
   { float hhB = max(0., .35 - dot(normal, directLight.direction)) + .55 * pow(max(0., dot(geometryViewDir, -directLight.direction)), 3.);
     reflectedLight.directDiffuse += directLight.color * diffuseColor.rgb * vec3(1.15, 1.25, .45) * hhB * ${amount.toFixed(2)} * RECIPROCAL_PI; }`;
 
+/** Patches per side of a square of grass. Those behind the camera are not drawn. */
+const PATCHES = 8;
+
 /** The woods and the grass. Trees near the camera are full models, the rest are pictures of the same models. */
 export class Woods {
   readonly group = new Group();
@@ -52,8 +57,11 @@ export class Woods {
   private trees: Tree[] = [];
   private time: IUniform<number> = { value: 0 };
   private wood: InstancedMesh[] = []; private leaves: InstancedMesh[] = [];
-  private cards!: InstancedBufferGeometry;
-  private lawn!: Mesh;
+  private cards!: InstancedBufferGeometry; private far!: Mesh;
+  private meadow!: Lawn; private lawn!: Lawn;
+  private range = 0;
+  /** How many trees throw a shadow. */
+  private shading = 0;
   private seen = new Vector3(1e9, 0, 0);
   private grass = { uCam: { value: new Vector3() } };
 
@@ -63,17 +71,23 @@ export class Woods {
     this.plant(models);
     models.forEach((m, i) => this.model(m, bark.c, leaf[KINDS[i].leaf], KINDS[i].leaf));
     this.pictures(ctx.renderer, models, bark.c, KINDS.map((k) => leaf[k.leaf]));
-    this.sow(100, 60000, 6, 1);
+    this.meadow = this.sow(100, 60000, 6, 1);
     this.lawn = this.sow(26, 46000, 7, 0.4);
     this.arrange(ctx.camera.position);
   }
 
+  /** Named pieces, for `?measure`. */
+  get parts(): Record<string, Object3D[]> {
+    return { 'near trees': [...this.wood, ...this.leaves], 'tree pictures': [this.far], grass: [this.meadow.group, this.lawn.group] };
+  }
+
   update(camera: Vector3, time: number): void {
     // From up on the bridge the fine grass is too far off to see.
-    this.lawn.visible = Math.abs(camera.x) > RAIL_X - 12 && camera.y < terrainHeight(camera.x, camera.z) + 6;
+    this.lawn.group.visible = Math.abs(camera.x) > RAIL_X - 12 && camera.y < terrainHeight(camera.x, camera.z) + 6;
+    for (const l of [this.meadow, this.lawn]) if (l.group.visible) this.lay(l, camera);
     this.time.value = time;
     this.grass.uCam.value.copy(camera);
-    if (camera.distanceToSquared(this.seen) > 16) this.arrange(camera);
+    if (camera.distanceToSquared(this.seen) > 16 || this.range !== quality.trees) this.arrange(camera);
   }
 
   private plant(models: TreeModel[]): void {
@@ -82,7 +96,7 @@ export class Woods {
       for (let i = -1; i <= 1; i++) for (let j = -1; j <= 1; j++)
         for (const o of cells.get(key(x + i * 8, z + j * 8)) ?? []) if (Math.hypot(o.x - x, o.z - z) < gap) return;
       const t: Tree = {
-        x, y: terrainHeight(x, z) - 0.12 - sunk * size * models[kind].height, z, kind, size, turn: r() * 6.283, full: false,
+        x, y: terrainHeight(x, z) - 0.12 - sunk * size * models[kind].height, z, kind, size, turn: r() * 6.283, far: 0,
         tint: new Color().setRGB(0.80 + r() * 0.34, 0.86 + r() * 0.22, 0.70 + r() * 0.35),
       };
       const k = key(x, z), c = cells.get(k); if (c) c.push(t); else cells.set(k, [t]);
@@ -117,7 +131,7 @@ export class Woods {
     const woodMat = new MeshStandardMaterial({ map: bark, roughness: 0.95 });
     const leafMat = new MeshStandardMaterial({ map: leaf, roughness: 0.62, alphaTest: 0.5, alphaToCoverage: true, side: DoubleSide });
     leafMat.color.setRGB(...(kind === 'pine' ? [0.50, 0.52, 0.46] : [0.50, 0.46, 0.33]) as [number, number, number]);
-    const move = (mat: MeshStandardMaterial | MeshDepthMaterial, leafy: boolean) => {
+    const move = (mat: MeshStandardMaterial, leafy: boolean) => {
       mat.onBeforeCompile = (sh) => {
         sh.uniforms.uTime = this.time;
         sh.vertexShader = sh.vertexShader.replace('#include <common>', `#include <common>\n attribute float aShade; varying float vShade; ${SWAY}`)
@@ -129,20 +143,14 @@ export class Woods {
           .replace('#include <color_fragment>', '#include <color_fragment>\n diffuseColor.rgb *= .55 + .45 * vShade;')
           .replace('#include <normal_fragment_begin>', '#include <normal_fragment_begin>\n normal = normalize(vNormal);')
           .replace('#include <lights_fragment_end>', THROUGH(0.75))
-          .replace('#include <aomap_fragment>', 'reflectedLight.indirectDiffuse *= .45 + .55 * vShade; reflectedLight.indirectSpecular *= .05 + .30 * vShade; reflectedLight.directSpecular *= .6 * vShade;\n#include <aomap_fragment>');
+          .replace('#include <aomap_fragment>', 'reflectedLight.directDiffuse *= .3 + .7 * vShade * vShade; reflectedLight.indirectDiffuse *= .45 + .55 * vShade; reflectedLight.indirectSpecular *= .05 + .30 * vShade; reflectedLight.directSpecular *= .6 * vShade;\n#include <aomap_fragment>');
       };
       mat.customProgramCacheKey = () => `tree-${leafy}`;
     };
     move(woodMat, false); move(leafMat, true);
-    const depth = new MeshDepthMaterial({ depthPacking: RGBADepthPacking, map: leaf, alphaTest: 0.4, side: DoubleSide });
-    depth.onBeforeCompile = (sh) => {
-      sh.uniforms.uTime = this.time;
-      sh.vertexShader = sh.vertexShader.replace('#include <common>', `#include <common>\n${SWAY}`)
-        .replace('#include <begin_vertex>', 'vec3 transformed = position + hhSway(position, instanceMatrix[3].xyz, max(0., position.y) * .045);');
-    };
     const w = new InstancedMesh(m.wood, woodMat, FULL), l = new InstancedMesh(m.leaves, leafMat, FULL);
-    l.customDepthMaterial = depth;
-    for (const o of [w, l]) { o.castShadow = o.receiveShadow = true; o.frustumCulled = false; this.group.add(o); }
+    // Their shadows come from the pictures, which cost two triangles a tree instead of thousands.
+    for (const o of [w, l]) { o.receiveShadow = true; o.frustumCulled = false; this.group.add(o); }
     this.wood.push(w); this.leaves.push(l);
   }
 
@@ -177,18 +185,16 @@ export class Woods {
 
     const g = new InstancedBufferGeometry(), q = new PlaneGeometry(1, 1).translate(0, 0.5, 0);
     g.setIndex(q.index); g.setAttribute('position', q.attributes.position); g.setAttribute('normal', q.attributes.normal); g.setAttribute('uv', q.attributes.uv);
-    const at = new Float32Array(this.trees.length * 4), look = new Float32Array(this.trees.length * 4);
-    this.trees.forEach((t, i) => { at.set([t.x, t.y, t.z, t.size], i * 4); look.set([t.tint.r, t.tint.g, t.tint.b, t.kind + (t.turn > 3.14 ? 0.5 : 0)], i * 4); });
-    g.setAttribute('aAt', new InstancedBufferAttribute(at, 4)); g.setAttribute('aLook', new InstancedBufferAttribute(look, 4));
-    g.setAttribute('aOn', new InstancedBufferAttribute(new Float32Array(this.trees.length).fill(1), 1));
+    for (const [k, size] of [['aAt', 4], ['aLook', 4], ['aOn', 1]] as const) g.setAttribute(k, new InstancedBufferAttribute(new Float32Array(this.trees.length * size), size));
     g.instanceCount = this.trees.length;
     this.cards = g;
     const uniforms = { uBox: { value: box }, uSheet: { value: sheets[1].texture } };
-    // Pictures turn to face whoever looks: the camera, or the sun when drawing shadows.
-    const place = (face: string) => /* glsl */ `
+    // Pictures turn to face whoever looks: the camera, or the sun when drawing shadows. For shadows they stand halfway
+    // out toward the sun, so the leaves of a full model behind them are dappled by their own crown.
+    const place = (face: string, on: string) => /* glsl */ `
       int hhK = int(floor(aLook.w + .01)); vec2 hhBox = uBox[hhK].xy;
       vec3 hhD = ${face}; hhD.y = 0.; hhD = normalize(hhD + vec3(1e-5, 0., 0.)); vec3 hhRt = vec3(hhD.z, 0., -hhD.x);
-      vec3 transformed = aAt.xyz + (hhRt * position.x * 2. * hhBox.x + vec3(0., position.y * hhBox.y, 0.)) * aAt.w * aOn;`;
+      vec3 transformed = aAt.xyz + (hhRt * position.x * 2. * hhBox.x + vec3(0., position.y * hhBox.y, 0.)) * aAt.w * ${on};`;
     const attrs = `attribute vec4 aAt, aLook; attribute float aOn; uniform vec4 uBox[${n}]; varying vec2 vSheet; varying vec3 vRt;`;
     const sun = `vec3(${SUN.x.toFixed(4)}, 0., ${SUN.z.toFixed(4)})`;
     const sheetUv = `vSheet = vec2((float(hhK) + (fract(aLook.w) > .25 ? 1. - uv.x : uv.x) * .996 + .002) / ${n}., uv.y);`;
@@ -196,7 +202,7 @@ export class Woods {
     m.onBeforeCompile = (sh) => {
       Object.assign(sh.uniforms, uniforms);
       sh.vertexShader = sh.vertexShader.replace('#include <common>', `#include <common>\n${attrs} varying vec3 vTint; varying float vFlip;`)
-        .replace('#include <beginnormal_vertex>', `${place('cameraPosition - aAt.xyz')} vec3 objectNormal = hhD; vRt = hhRt; vTint = aLook.rgb; vFlip = fract(aLook.w) > .25 ? -1. : 1.; ${sheetUv}`)
+        .replace('#include <beginnormal_vertex>', `${place('cameraPosition - aAt.xyz', 'aOn')} vec3 objectNormal = hhD; vRt = hhRt; vTint = aLook.rgb; vFlip = fract(aLook.w) > .25 ? -1. : 1.; ${sheetUv}`)
         .replace('#include <begin_vertex>', '');
       sh.fragmentShader = sh.fragmentShader.replace('#include <common>', '#include <common>\n uniform sampler2D uSheet; varying vec2 vSheet; varying vec3 vRt; varying vec3 vTint; varying float vFlip;')
         .replace('#include <map_fragment>', `vec4 hhC = texture2D(map, vSheet), hhS = texture2D(uSheet, vSheet); vec3 hhT = hhC.rgb / max(hhC.a, .05); hhT *= hhT;
@@ -213,12 +219,15 @@ export class Woods {
     const depth = new MeshDepthMaterial({ depthPacking: RGBADepthPacking, map: sheets[0].texture, alphaTest: 0.5, side: DoubleSide });
     depth.onBeforeCompile = (sh) => {
       Object.assign(sh.uniforms, uniforms);
-      sh.vertexShader = sh.vertexShader.replace('#include <common>', `#include <common>\n${attrs}`).replace('#include <begin_vertex>', `${place(sun)} ${sheetUv}`);
+      sh.vertexShader = sh.vertexShader.replace('#include <common>', `#include <common>\n${attrs}`).replace('#include <begin_vertex>', `${place(sun, '1.')} transformed += hhD * hhBox.x * aAt.w * .5; ${sheetUv}`);
       sh.fragmentShader = sh.fragmentShader.replace('#include <common>', '#include <common>\n varying vec2 vSheet;').replace('#include <map_fragment>', 'diffuseColor.a *= texture2D(map, vSheet).a;');
     };
     depth.customProgramCacheKey = () => 'tree-card-depth';
-    const mesh = new Mesh(g, m);
-    mesh.customDepthMaterial = depth; mesh.castShadow = true; mesh.frustumCulled = false;
+    const mesh = this.far = new Mesh(g, m);
+    mesh.customDepthMaterial = depth; mesh.castShadow = true; mesh.frustumCulled = false; mesh.renderOrder = 2;
+    // The nearest come first; shadows end 250 m out, and in the woods nobody misses the last of them.
+    mesh.onBeforeShadow = () => { g.instanceCount = this.shading; };
+    mesh.onAfterShadow = () => { g.instanceCount = this.trees.length; };
     this.group.add(mesh);
   }
 
@@ -226,13 +235,20 @@ export class Woods {
   private arrange(camera: Vector3): void {
     this.seen.copy(camera);
     const d = (t: Tree) => (t.x - camera.x) ** 2 + (t.z - camera.z) ** 2;
-    const near = this.trees.filter((t) => d(t) < FULL_RANGE ** 2).sort((a, b) => d(a) - d(b)).slice(0, FULL);
-    for (const t of this.trees) t.full = false;
-    for (const t of near) t.full = true;
-    const on = this.cards.attributes.aOn as BufferAttribute;
-    this.trees.forEach((t, i) => on.setX(i, t.full ? 0 : 1));
-    on.needsUpdate = true;
-    const n = KINDS.map(() => 0), M = new Matrix4(), q = new Quaternion(), up = new Vector3(0, 1, 0), p = new Vector3(), s = new Vector3();
+    this.range = quality.trees;
+    // Nearest first, so that what they hide is never shaded.
+    for (const t of this.trees) t.far = d(t);
+    this.trees.sort((a, b) => a.far - b.far);
+    this.shading = this.trees.filter((t) => t.far < 200 ** 2).length;
+    const n = KINDS.map(() => 0), near: Tree[] = [], { aAt, aLook, aOn } = this.cards.attributes as Record<string, BufferAttribute>;
+    this.trees.forEach((t, i) => {
+      const full = t.far < this.range ** 2 && n[t.kind] < FULL;
+      if (full) { near.push(t); n[t.kind]++; }
+      aAt.setXYZW(i, t.x, t.y, t.z, t.size); aLook.setXYZW(i, t.tint.r, t.tint.g, t.tint.b, t.kind + (t.turn > 3.14 ? 0.5 : 0)); aOn.setX(i, full ? 0 : 1);
+    });
+    for (const a of [aAt, aLook, aOn]) a.needsUpdate = true;
+    n.fill(0);
+    const M = new Matrix4(), q = new Quaternion(), up = new Vector3(0, 1, 0), p = new Vector3(), s = new Vector3();
     for (const t of near) {
       M.compose(p.set(t.x, t.y, t.z), q.setFromAxisAngle(up, t.turn), s.setScalar(t.size));
       const i = n[t.kind]++;
@@ -244,9 +260,20 @@ export class Woods {
     });
   }
 
+  /** Puts the patches of a lawn around the camera, each on a fixed place in the world. */
+  private lay(l: Lawn, camera: Vector3): void {
+    const size = l.side / PATCHES, x0 = Math.floor(camera.x / size - PATCHES / 2 + 0.5), z0 = Math.floor(camera.z / size - PATCHES / 2 + 0.5);
+    l.geometry.instanceCount = Math.round(l.count * quality.grass);
+    l.group.children.forEach((o, i) => {
+      const x = (x0 + (i % PATCHES)) * size, z = (z0 + Math.floor(i / PATCHES)) * size;
+      o.position.set(x, groundHeight(x + size / 2, z + size / 2), z);
+      o.visible = quality.grass > 0 && Math.max(Math.abs(x), Math.abs(x + size)) > RAIL_X;
+    });
+  }
+
   /** Grass grows in a square that follows the camera; every tuft has a fixed place in the world. */
-  private sow(SIDE: number, COUNT: number, blades: number, thick: number): Mesh {
-    const r = mulberry(COUNT), pos: number[] = [], tip: number[] = [], idx: number[] = [];
+  private sow(SIDE: number, TOTAL: number, blades: number, thick: number): Lawn {
+    const PATCH = SIDE / PATCHES, COUNT = Math.round(TOTAL / PATCHES ** 2), r = mulberry(TOTAL), pos: number[] = [], tip: number[] = [], idx: number[] = [];
     for (let b = 0; b < blades; b++) {
       const a = r() * 6.283, o = [Math.cos(r() * 6.28) * r() * 0.16, Math.sin(r() * 6.28) * r() * 0.16], h = 0.55 + r() * 0.5, w = (0.011 + r() * 0.008) * thick, lean = 0.1 + r() * 0.5;
       const c = Math.cos(a), s = Math.sin(a), i = pos.length / 3;
@@ -263,7 +290,7 @@ export class Woods {
     const m = new MeshStandardMaterial({ roughness: 0.75, side: DoubleSide });
     m.customProgramCacheKey = () => `grass-${SIDE}`;
     m.onBeforeCompile = (sh) => {
-      Object.assign(sh.uniforms, this.grass, { uTime: this.time });
+      Object.assign(sh.uniforms, this.grass, { uTime: this.time, hhNoiseMap: NOISE_MAP });
       sh.vertexShader = sh.vertexShader.replace('#include <common>', /* glsl */ `#include <common>
         attribute float aTip; attribute vec4 aSeed; uniform vec3 uCam; uniform float uTime; varying vec3 vBlade;
         ${NOISE} ${WOODS_EDGE}
@@ -275,7 +302,10 @@ export class Woods {
           return max(hills, ${(BRIDGE.deck - 0.06).toFixed(3)} * up * up * (3. - 2. * up) * exp(-(o * o) / 60.));
         }`)
         .replace('#include <begin_vertex>', /* glsl */ `
-          vec2 hhQ = aSeed.xy * ${SIDE}.; hhQ += ${SIDE}. * floor((uCam.xz - hhQ) / ${SIDE}. + .5);
+          // Every patch has the same tufts, so turn it by its place to hide that.
+          vec2 hhO = modelMatrix[3].xz, hhS = aSeed.xy; float hhR = floor(hhH1(floor(hhO / ${PATCH.toFixed(4)} + .5)) * 8.);
+          if (mod(hhR, 2.) > .5) hhS = hhS.yx; if (mod(hhR, 4.) > 1.5) hhS.x = 1. - hhS.x; if (hhR > 3.5) hhS.y = 1. - hhS.y;
+          vec2 hhQ = hhO + hhS * ${PATCH.toFixed(4)};
           float hhEdge = abs(hhQ.x) - ${(RAIL_X + 0.35).toFixed(3)}, hhW = hhWoods(hhQ), hhPatch = hhF(hhQ * .35), hhDry = clamp(hhF(hhQ * .021) * 1.5 - .5 + (hhF(hhQ * .13 + 9.) - .5) * .8, 0., 1.);
           float hhFoot = smoothstep(1.6, .3, hhEdge) * step(.5, hhN(hhQ * .8));
           float hhH = (.07 + .16 * aSeed.z * hhPatch + .50 * hhFoot * aSeed.z + .26 * smoothstep(3., 9., hhEdge) * hhPatch * aSeed.w * aSeed.z) * step(0., hhEdge);
@@ -284,16 +314,20 @@ export class Woods {
           float hhA = aSeed.w * 6.283, hhCs = cos(hhA), hhSn = sin(hhA);
           vec3 transformed = vec3(position.x * hhCs - position.z * hhSn, position.y, position.x * hhSn + position.z * hhCs) * vec3(1.25, 1., 1.25) * vec3(.35 + hhH, hhH, .35 + hhH);
           transformed.xz += vec2(sin(uTime * 1.7 + hhQ.x * .4 + hhQ.y * .25), cos(uTime * 1.3 + hhQ.y * .5)) * .10 * hhH * aTip * aTip;
-          transformed += vec3(hhQ.x, hhGround(hhQ) - .02, hhQ.y);
+          transformed += vec3(hhQ.x, hhGround(hhQ) - .02, hhQ.y) - modelMatrix[3].xyz;
           if (hhH < .02) transformed = vec3(0., -50., 0.);
           vBlade = mix(vec3(.085, .105, .036), vec3(.27, .225, .125), clamp(hhDry * .85 + (aSeed.z - .5) * .5 + hhFoot * .35, 0., 1.)) * (.62 + .62 * aTip) * (.8 + .4 * aSeed.w);`);
       sh.fragmentShader = sh.fragmentShader.replace('#include <common>', '#include <common>\n varying vec3 vBlade;')
         .replace('#include <color_fragment>', 'diffuseColor.rgb = vBlade;').replace('#include <normal_fragment_begin>', '#include <normal_fragment_begin>\n normal = normalize(vNormal);')
         .replace('#include <lights_fragment_end>', THROUGH(0.5));
     };
-    const mesh = new Mesh(g as BufferGeometry, m);
-    mesh.frustumCulled = false; mesh.receiveShadow = true;
-    this.group.add(mesh);
-    return mesh;
+    g.boundingSphere = new Sphere(new Vector3(PATCH / 2, 0.3, PATCH / 2), PATCH * 0.9 + 1);
+    const group = new Group();
+    for (let i = 0; i < PATCHES ** 2; i++) {
+      const o = new Mesh(g as BufferGeometry, m);
+      o.receiveShadow = true; group.add(o);
+    }
+    this.group.add(group);
+    return { group, side: SIDE, count: COUNT, geometry: g };
   }
 }

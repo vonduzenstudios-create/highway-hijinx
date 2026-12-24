@@ -29,6 +29,9 @@ export interface Wheel {
   comp: number;
   /** Sliding speed at the contact patch, m/s. 0 when gripping. */
   slip: number;
+  /** Height of the tyre above the road, and how fast it is changing: something is under it, or the car is in the air. */
+  rise: number;
+  riseV: number;
   /** World position of the hub. */
   readonly pos: Vector3;
   nodes: number[];
@@ -61,6 +64,10 @@ export interface VehicleFrame {
   /** Panels in the order of PARTS, or null while every one sits where it belongs. */
   parts: { state: Part['state']; angle: number; buckle: number; pivot: Vector3; axis: Vector3 }[] | null;
 }
+/** What a tyre meets on the road: half its width, its spring (N/m) until it bottoms out on the rim, grip on what it climbs, most force (N). */
+const TREAD = 0.1, TYRE = 240000, RIM = 1100000, BITE = 1.1, BLOW = 75000;
+/** Wheel, hub and brake, kg. */
+const UNSPRUNG = 34;
 const SAG = 0.075, DAMPER = 4200, GRIP = 0.95, SLIDE_GRIP = 0.72, GRAVITY = 9.81;
 
 export class Vehicle {
@@ -110,6 +117,8 @@ export class Vehicle {
   /** Road film, 0..1. Looks only. */
   dirt = 0;
   plate = 0;
+  /** Newer cars have airbags; older ones, which also look it, do not. */
+  airbags = true;
   /** The driver's door cannot be opened from inside. */
   doorJammed = false;
   /** Lane bookkeeping, owned by traffic. */
@@ -158,7 +167,7 @@ export class Vehicle {
       nodes.forEach((q, i) => { for (let a = 0; a < 3; a++) c[a] += rest[q * 3 + a] * weights[i]; });
       const x = side * track, y = spec.wheelRadius;
       return {
-        x, y, z, steered: z > 0, attached: true, spin: Math.random() * 6, spinRate: 0, comp: 0, slip: 0,
+        x, y, z, steered: z > 0, attached: true, spin: Math.random() * 6, spinRate: 0, comp: 0, slip: 0, rise: 0, riseV: 0,
         load: (spec.mass * GRAVITY * (z > 0 ? front : 1 - front)) / 2,
         pos: new Vector3(), nodes, weights, offset: [x - c[0], y - c[1], z - c[2]] as [number, number, number],
       };
@@ -287,7 +296,7 @@ export class Vehicle {
       if (!w.attached) continue;
       this.hub(w, w.pos);
       // Springs only droop so far once the body is lifted off the road.
-      if (!this.driven) w.pos.y += Math.max(-0.11, Math.min(0.1, w.comp));
+      if (!this.driven) w.pos.y += Math.max(-0.11, Math.min(0.15, w.comp));
     }
   }
 
@@ -423,6 +432,46 @@ export class Vehicle {
     this.up.set(r[3], r[4], r[5]);
   }
 
+  /**
+   * A wheel against the spheres of a loose object: the tyre squashes, climbs on it with its tread
+   * and presses it into the road. Adds the push on the wheel to `bump` and gives the object the opposite.
+   */
+  private runOver(w: Wheel, o: SoftBody, hub: Vector3, vx: number, vz: number, fx: number, fz: number, h: number): void {
+    if (o.mass < 1) return;
+    const R = this.spec.wheelRadius, cy = R + w.rise, { x, v } = o, soft = Math.min(1, o.mass / 8);
+    let touched = false, jx = 0, jy = 0, jz = 0;
+    // Tread meets tread across its full width, so a tyre that stands is squeezed, not tipped over.
+    const stands = o.round && standing(o);
+    for (let i = 0; i < o.n; i++) {
+      const k = i * 3, s = o.radius[i], dx = x[k] - hub.x, dy = x[k + 1] - cy, dz = x[k + 2] - hub.z;
+      if (Math.abs(dx) + Math.abs(dz) > 2 * (R + s)) continue;
+      // Forward and up lie in the wheel's plane; the rest is how far beside it the sphere is.
+      const f = dx * fx + dz * fz, beside = Math.max(0, Math.abs(dx * fz - dz * fx) - TREAD);
+      if (beside >= s) continue;
+      const d = Math.hypot(f, dy), pen = R + Math.sqrt(s * s - beside * beside) - d;
+      if (pen <= 0 || d < 0.05) continue;
+      const nf = -f / d, ny = -dy / d, tf = -ny, ty = nf;
+      const of = v[k] * fx + v[k + 2] * fz, vf = vx * fx + vz * fz - of, vu = w.riseV - v[k + 1];
+      const squeeze = Math.min(pen, 0.07) * TYRE + Math.max(0, pen - 0.07) * RIM;
+      const N = Math.max(0, Math.min(BLOW, (squeeze - (vf * nf + vu * ny) * 2600) * soft));
+      if (!N) continue;
+      // The tread runs past the object at the speed the wheel turns, and drags the car up and over it.
+      const slide = vf * tf + vu * ty + w.spinRate * R;
+      const T = -Math.sign(slide) * Math.min(BITE * N, Math.abs(slide) * o.mass * 90);
+      const Ff = N * nf + T * tf, Fy = N * ny + T * ty;
+      bump[0] += Ff * fx; bump[1] += Fy; bump[2] += Ff * fz;
+      if (w.rise > 0.02) w.spinRate -= Math.sign(w.spinRate) * Math.min(Math.abs(w.spinRate), (Math.abs(T) * R * h) / 1.6);
+      touched = true;
+      if (stands) { jx -= Ff * fx; jy -= Fy; jz -= Ff * fz; continue; }
+      const g = h * o.invMass[i];
+      v[k] -= Ff * fx * g; v[k + 1] -= Fy * g; v[k + 2] -= Ff * fz * g;
+    }
+    if (!touched) return;
+    if (stands) for (let k = 0, g = h / o.mass; k < v.length; k += 3) { v[k] += jx * g; v[k + 1] += jy * g; v[k + 2] += jz * g; }
+    else o.rigidify();
+    o.stillTime = 0;
+  }
+
   /** Suspension and tyres once the body is simulated. */
   private softForces(h: number): void {
     if (this.sub++ % 4 === 0) this.readFrame();
@@ -436,17 +485,28 @@ export class Vehicle {
         const k = w.nodes[i] * 3, f = w.weights[i];
         vx += v[k] * f; vy += v[k + 1] * f; vz += v[k + 2] * f;
       }
-      w.comp = this.spec.wheelRadius - p.y;
-      const squash = w.comp + SAG;
-      if (squash <= 0) { w.slip = 0; continue; }
-      let load = (w.load / SAG) * squash - DAMPER * vy;
-      if (w.comp > 0.14) load += (w.comp - 0.14) * 260000;
-      load = Math.max(0, Math.min(load, w.load * 6));
       const st = w.steered ? this.controls.steer : 0, cs = Math.cos(st), sn = Math.sin(st);
       let fx = r[6] * cs + r[0] * sn, fz = r[8] * cs + r[2] * sn;
       const l = Math.hypot(fx, fz) || 1; fx /= l; fz /= l;
-      this.tyre(w, vx, vz, fx, fz, load, share * 0.5, h);
-      const Fx = tyreOut[0], Fz = tyreOut[1], up = this.lift;
+      const R = this.spec.wheelRadius, hang = p.y - 0.11 - R;
+      bump.fill(0);
+      for (const o of this.body.near) this.runOver(w, o, p, vx, vz, fx, fz, h);
+      w.comp = R + w.rise - p.y;
+      const squash = w.comp + SAG, clear = w.rise > 0.004 || bump[1] > 0;
+      let load = squash <= 0 ? 0 : (w.load / SAG) * squash - DAMPER * (vy - Math.max(-1.5, Math.min(1.5, w.riseV)));
+      if (w.comp > 0.14) load += (w.comp - 0.14) * 260000;
+      load = Math.max(0, Math.min(load, w.load * (clear ? 7 : 6)));
+      if (clear) {
+        // Carried by what it runs over, or by nothing.
+        w.riseV += ((bump[1] - load) / UNSPRUNG - GRAVITY) * h;
+        w.rise += w.riseV * h;
+        if (w.rise <= 0) { w.rise = 0; w.riseV = 0; }
+      } else { w.rise = 0; w.riseV = 0; }
+      if (w.rise < hang) { w.rise = hang; w.riseV = vy; }
+      if (load <= 0 && !bump[0] && !bump[2]) { w.slip = 0; continue; }
+      tyreOut[0] = tyreOut[1] = w.slip = 0;
+      if (w.rise < 0.02) this.tyre(w, vx, vz, fx, fz, load, share * 0.5, h);
+      const Fx = tyreOut[0] + bump[0], Fz = tyreOut[1] + bump[2], up = this.lift;
       for (let i = 0; i < 4; i++) {
         const q = w.nodes[i], k = q * 3, a = w.weights[i] * h, g = a * invMass[q];
         v[k] += Fx * (1 + up) * g; v[k + 1] += load * g; v[k + 2] += Fz * (1 + up) * g;
@@ -457,7 +517,17 @@ export class Vehicle {
   }
 }
 
+/** Whether a ring of spheres is upright, going by three of them. */
+function standing({ x, n }: SoftBody): boolean {
+  const a = 0, b = Math.floor(n / 3) * 3, c = Math.floor((2 * n) / 3) * 3;
+  const ux = x[b] - x[a], uy = x[b + 1] - x[a + 1], uz = x[b + 2] - x[a + 2], wx = x[c] - x[a], wy = x[c + 1] - x[a + 1], wz = x[c + 2] - x[a + 2];
+  const X = uy * wz - uz * wy, Y = uz * wx - ux * wz, Z = ux * wy - uy * wx;
+  return Y * Y < 0.4 * (X * X + Z * Z);
+}
+
 const tyreOut = [0, 0];
+/** Push of whatever lies in a wheel's way, N. */
+const bump = [0, 0, 0];
 const tmp = new Vector3();
 function norm(a: number[]): void {
   const l = Math.hypot(a[0], a[1], a[2]) || 1;

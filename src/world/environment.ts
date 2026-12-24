@@ -1,6 +1,6 @@
 import {
   BackSide, BoxGeometry, BufferAttribute, BufferGeometry, CanvasTexture, CylinderGeometry, ExtrudeGeometry, Group, Mesh, MeshStandardMaterial,
-  PlaneGeometry, ShaderMaterial, Shape, SRGBColorSpace, Vector2, type Material,
+  PlaneGeometry, ShaderMaterial, Shape, SRGBColorSpace, Vector2, type Material, type Object3D,
 } from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import type { GameContext, System } from '../core/context';
@@ -39,10 +39,17 @@ export class Environment implements System {
     this.hills();
   }
 
+  /** Named pieces, for `?measure`. */
+  get parts(): Record<string, Object3D[]> {
+    return { 'road, ground, bridge': this.group.children.filter((o) => o !== this.woods.group), ...this.woods.parts };
+  }
+
   render(ctx: GameContext): void { this.woods.update(ctx.camera.position, ctx.time); }
 
   private put(g: BufferGeometry, m: Material, cast = true): Mesh {
-    const o = new Mesh(g, m); o.castShadow = cast; o.receiveShadow = true; this.group.add(o); return o;
+    const o = new Mesh(g, m); o.castShadow = cast; o.receiveShadow = true;
+    o.renderOrder = 1; // after the cars, so what they cover is never shaded
+    this.group.add(o); return o;
   }
 
   private barriers(m: Materials): void {
@@ -176,6 +183,6 @@ export class Environment implements System {
       vertexShader: 'attribute float aRing; varying float vR; varying vec3 vD; void main() { vR = aRing; vec4 w = modelMatrix * vec4(position, 1.); vD = w.xyz - cameraPosition; gl_Position = projectionMatrix * viewMatrix * w; }',
       fragmentShader: `varying float vR; varying vec3 vD; ${HAZE} void main() { vec3 d = normalize(vD); gl_FragColor = vec4(mix(vec3(.05, .075, .05), hhHaze(normalize(vec3(d.x, 0., d.z))), vR > .5 ? .90 : .80), 1.); }`,
     }));
-    m.frustumCulled = false; this.group.add(m);
+    m.frustumCulled = false; m.renderOrder = 9; this.group.add(m);
   }
 }

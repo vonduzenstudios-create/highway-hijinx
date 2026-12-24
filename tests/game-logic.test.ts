@@ -6,7 +6,7 @@ import { DriverBrain } from '../src/drivers/brain';
 import { H, PhysicsWorld } from '../src/physics/world';
 import { CATALOG } from '../src/throwing/catalog';
 import { Item } from '../src/throwing/item';
-import { launchPoint } from '../src/throwing/player';
+import { launchPoint, leanOut, throwSpeed, windUp } from '../src/throwing/player';
 import { DamageSystem } from '../src/vehicles/damage';
 import { SPECS } from '../src/vehicles/spec';
 import { Vehicle } from '../src/vehicles/vehicle';
@@ -127,13 +127,29 @@ describe('items', () => {
     }
   });
   it('clear the railing when thrown over it, however weakly', () => {
-    const eye = new Vector3(-6.4, BRIDGE.deck + 1.68, -BRIDGE.halfWidth + 0.55);
-    for (const d of CATALOG) for (const yaw of [-0.8, 0, 0.8]) for (const pitch of [-1.2, -0.5, 0.2]) {
+    // Upright, and leaning over the rail.
+    const eyes = [new Vector3(-6.4, BRIDGE.deck + 2.1, -BRIDGE.halfWidth + 0.55), new Vector3(-6.4, BRIDGE.deck + 1.98, -BRIDGE.halfWidth - 0.2)];
+    for (const eye of eyes) for (const d of CATALOG) for (const yaw of [-0.8, 0, 0.8]) for (const pitch of [-1.2, -0.5, 0.2]) {
       const w = new PhysicsWorld(), i = new Item(d), dir = new Vector3(0, 0, -1).applyEuler(new Euler(pitch, yaw, 0, 'YXZ'));
       addStatics(w);
       i.launch(launchPoint(eye, dir, d), new Quaternion(), dir.multiplyScalar(1.5), new Vector3(2, 0, 0)); w.add(i.body);
       for (let t = 0; t < 0.3; t += 16 * H) { w.step(16); expect(w.contacts.length, `${d.id} ${yaw} ${pitch}`).toBe(0); }
     }
+  });
+  it('fly fast without a full wind-up, and heavy ones slower', () => {
+    for (const { id, mass } of CATALOG) {
+      expect(throwSpeed(mass, 0.5) / throwSpeed(mass, 1), id).toBeGreaterThan(0.8);
+      expect(throwSpeed(mass, 0.12), id).toBeGreaterThan(3.5);
+      expect(windUp(mass) / 2, id).toBeLessThan(0.6);
+    }
+    expect(throwSpeed(64, 1)).toBeLessThan(throwSpeed(7, 1) / 2);
+  });
+  it('are thrown from further out when the player looks down over the railing', () => {
+    const at = new Vector3(0, BRIDGE.deck + 2.1, -BRIDGE.halfWidth + 0.55);
+    expect(leanOut(at, 0, -0.9)).toBeCloseTo(1);
+    expect(leanOut(at, 0, 0)).toBe(0);                    // looking ahead
+    expect(leanOut(at, Math.PI, -0.9)).toBe(0);           // looking back at the bridge
+    expect(leanOut(at.setZ(0), 0, -0.9)).toBe(0);         // in the middle of the bridge
   });
   it('fall asleep in a heap, and wake when something lands on it', () => {
     const w = new PhysicsWorld(), drop = (id: string, y: number) => { const i = new Item(CATALOG.find((c) => c.id === id)!); i.launch(new Vector3(0, y, 0), new Quaternion(), new Vector3(), new Vector3()); w.add(i.body); return i; };

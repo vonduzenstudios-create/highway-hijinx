@@ -40,6 +40,8 @@ Work is split across parallel threads. Stay in your folders. If you need a chang
 - A car is a grid of about 120 heavy nodes joined by 1,000 beams (`lattice.ts`), solved 960 times a second. A beam bends for good when its force passes `yield`. Tune crash feel with the yields and the cabin factor in `lattice.ts`, not with visual tricks.
 - The GPU bends the visible body: every vertex stores its place in the grid (`aLatt`), and node positions arrive in one float texture, a row per car. Any mesh in the car frame works if it has `aLatt` from `latticeCoords()`. On the CPU, `vehicle.deform(x, y, z)` gives the same answer.
 - Thrown objects are `rigid`: they answer contacts as a whole, all touching points solved together, so rebound equals `restitution`. Old overlap is eased out without adding speed.
+- Wheels touch loose objects in `Vehicle.runOver()`: the tyre squashes, climbs with its tread (`Wheel.rise`) and presses the thing into the road. `round` items (tyres) get past the `flimsy` skin at the front and are what launches cars. Measured at 24 to 30 m/s with a tyre in a wheel's path: about 1 in 5 cars rolls over, half only hop.
+- Contacts between a hard object and a car have no bounce of their own. Adding it pumps energy into pinned objects until positions become NaN.
 - Worked metal hardens (`HARDEN`), and the first half metre at each end is soft (`TIP`), so a narrow object bites in and a wall does not.
 - Small hits add a `Dent`, finer than the grid. Cracks, chipped paint, dirt, soot and splatter are drawn per pixel in `carMaterial.ts` from rest-pose position. `bend.ts` repeats what the vertex shader and `hhPane()` do there: change them together.
 - Game time moves in whole 1/960 s substeps, so slow motion is the same simulation, not a blend. More than 40 substeps in a frame slows the game instead of piling up.
@@ -51,6 +53,7 @@ Work is split across parallel threads. Stay in your folders. If you need a chang
 - `aInfo` on each vertex: part number, material (`Mat`), metres to the nearest gap or glass rim, extra. The texture row of a car holds nodes, then state, dents, parts and splats; offsets are at the top of `carMaterial.ts`.
 - `parts.ts` says how each panel hangs: hinge, lock, and the strain (`lockAt`, `tearAt`) or blow (`shock`) that opens it or tears it off. Parts go `fixed`, `loose`, `gone`. A torn panel becomes a rigid `Panel` that keeps its bent shape, chips and splatter.
 - `controls.door` (0 to 1) opens the driver's door unless `vehicle.doorJammed`.
+- `DamageSystem.snapshot()` and `restore()` put torn panels and fires on the replay's tape. `vehicle.airbags` is false on older cars.
 - `Fires` burn for a minute or two and raise `vehicle.soot`. A crushed engine catches fire 3 times in 10.
 - To throw something on the paint, push to `vehicle.splats` (at most `MAX_SPLATS`, car frame).
 
@@ -60,9 +63,12 @@ Work is split across parallel threads. Stay in your folders. If you need a chang
 - The first `draw()` photographs everything in `scene` marked `userData.scenery` into the reflection map. Moving things are left out.
 - `chunks.ts` changes three's own shaders for every material: haze by direction, less skylight under the bridge, no infinite pixels.
 - Road, concrete, steel and ground have no texture coordinates. `worldMaterial()` decides each pixel from world position. Lane paint, cracks and stains are in the `ROAD` shader.
-- Trees within 85 m of the camera are models, the rest are pictures taken of those models at start. Grass follows the camera. Tree trunks are listed in `environment.trunks`.
+- Trees within `quality.trees` metres (`quality.ts`) are models, the rest are pictures taken of those models at start. The pictures also throw the shadows of every tree. Grass is laid in patches around the camera, so what is behind it is skipped. Tree trunks are listed in `environment.trunks`.
 - Assets come from `scripts/bake-assets.py`; list new ones in `CREDITS.md`. Use CC0 or MIT only.
-- The game lowers its own resolution when frames take over 24 ms (`adaptive`), except with `?manual`.
+- Draw order (`renderOrder`): cars, then road and bridge, then tree pictures nearest first, then sky, so hidden pixels are not shaded. Keep it when adding large things.
+- `hhN()` and `hhF()` read a small noise texture. A shader that uses `NOISE` needs `NOISE_MAP` as `hhNoiseMap`.
+- On slow graphics cards `adapt()` gives things up in the order of `savings` in `graphics.ts`, to stay above 30 frames a second. Off with `?manual`.
+- `?measure` times the picture with each part left out, on the card at hand, and shows a table. Run it before and after changes that cost speed. Software rendering ranks costs differently from a real card.
 
 ## How items, effects and sound work
 - An item is rigid. `crush` (newtons) makes it soft metal: `Item.crumple()` turns the energy of a blow into a dent, in the model and in its collision spheres. `sheds` names model parts that fly off, `breakAt` and `breaks` split it with `fracture.ts`, `spill` is what leaks out. Pieces over about a kilo stay real physics items (`id: 'piece'`), lighter ones go to `Effects`.
@@ -71,6 +77,8 @@ Work is split across parallel threads. Stay in your folders. If you need a chang
 - `Effects` owns everything small: `Chunks` and `Shards` (`debris.ts`), `Smoke` and `Sparks` (`smoke.ts`), `Marks` on the road (`marks.ts`). Smoke is lit by the scene's sun, so give `color` as the colour of the stuff itself.
 - `GameAudio` layers short recordings (`src/fx/sounds`, sources in its `CREDITS.md`) with sound built in `synth.ts`. To give an event a sound, add a recipe in `audio.ts`.
 - Drivers cry out through the `voice` event, in made-up words (`src/fx/voices`, performed by `scripts/bake-voices.py`; never use words or recordings from other games). `voices.ts` plays them in game time without dropping the pitch in slow motion, and lands the scream of a `panic` on the impact. `GameAudio.cut()` silences everything when the picture jumps.
+- `throwSpeed()` and `leanOut()` in `player.ts` set how a throw feels: half a wind-up gives 84% of the speed, and the camera leans past the railing when the player looks down beside it.
+- `tackle` lands `TACKLE_LANDS` (0.35 s) after the event, so animation must match. `fart` is synthesised on the spot to the length asked for.
 
 ## How drivers work
 - `DriverBrain` drives. `Person` is the same human's body and will: in the seat, climbing out, on foot, knocked down (`Ragdoll`) or getting up. Both run without a DOM. `DriverFigures` turns a `Person` into a pose and draws it.

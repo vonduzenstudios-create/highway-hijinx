@@ -3,12 +3,14 @@ import type { GameContext, System } from '../core/context';
 import type { Contact } from '../physics/world';
 import { Item } from '../throwing/item';
 import { deform, paneAt } from './bend';
-import { Fires } from './fire';
-import { Panel, Panels } from './panels';
+import { Fires, type FireFrame } from './fire';
+import { Panel, Panels, type PanelFrame } from './panels';
 import { partCentre, placeHinge, strain, swing, tent, type Part } from './parts';
 import { Glass, Vehicle, type GlassPane } from './vehicle';
 
 const P = new Vector3(), N = new Vector3(), L = new Vector3(), D = new Vector3();
+
+interface WreckFrame { panels: PanelFrame; fires: FireFrame }
 
 /**
  * Turns raw contacts into car damage: dents, glass, lost wheels, dead engines. Also the one
@@ -25,6 +27,13 @@ export class DamageSystem implements System {
 
   /** Takes away the wreckage and puts out the fires, for a fresh road. */
   clear(ctx: GameContext): void { this.panels.clear(ctx); this.fires.clear(); }
+
+  /** What lies about and burns, for the instant replay. */
+  snapshot(): WreckFrame { return { panels: this.panels.snapshot(), fires: this.fires.snapshot() }; }
+  restore(ctx: GameContext, a: WreckFrame, b: WreckFrame, k: number): void {
+    this.panels.restore(ctx, a.panels, b.panels, k);
+    this.fires.restore(a.fires);
+  }
 
   render(ctx: GameContext, dt: number): void { this.fires.render(ctx, dt); }
 

@@ -225,6 +225,60 @@ export function soft(r: Rnd, puff: boolean): Float32Array {
   return finish(x, 1.3);
 }
 
+/** Seconds from the bodies meeting to both of them landing. The getaway's animation keeps to it. */
+export const TACKLE_LANDS = 0.35;
+
+/** One body into another at a run: the blow and the breath it knocks out, then both on the ground, sliding through grass. */
+export function tackle(b: Bank, r: Rnd): Float32Array {
+  const x = secs(1.5), down = TACKLE_LANDS;
+  thump(x, 0, 135, 62, 0.055, 1.1); hush(x, r, 0, 140, 1500, 0.002, 0.035, 1.6);
+  hush(x, r, 0.012, 500, 2300, 0.03, 0.055, 0.55); // breath
+  for (let i = 0; i < 5; i++) hush(x, r, 0.03 + i * between(r, 0.035, 0.06), 900, 5200, 0.012, 0.018, 0.4); // cloth
+  // Hips and shoulders first, then the other man on top, then arms and heels.
+  for (const [t, g] of [[0, 1.3], [0.05, 1], [0.13, 0.45], [0.19, 0.3]]) {
+    thump(x, down + t, 105, 44, 0.075, g); hush(x, r, down + t, 70, 900, 0.003, 0.05, g * 1.5);
+  }
+  for (let i = 0; i < 9; i++) lay(x, b[pick(r, GRAVEL)], down + 0.02 + r() * 0.4, between(r, 0.06, 0.2), between(r, 0.6, 1));
+  hush(x, r, down + 0.04, 1200, 6500, 0.05, 0.16, 0.5); // grass
+  return finish(x, 1.9);
+}
+
+/**
+ * Lips of flesh flapping in a stream of air: a train of uneven puffs, pitched by the pressure behind
+ * them, heard through a soft resonant body. Opens strongly, swells once more, and sputters out.
+ */
+export function fart(r: Rnd, seconds: number): Float32Array {
+  const len = Math.max(0.5, Math.min(3, seconds)), x = secs(len), low = between(r, 58, 72), swell = between(r, 0.42, 0.6), sputter = between(r, 0.72, 0.8);
+  let hiss = 0, wander = 0, at = 0;
+  while (at < len - 0.02) {
+    const u = at / len;
+    wander += (r() - 0.5 - wander) * 0.25;
+    const press = Math.min(1, at / 0.03) * (0.5 + 0.5 * Math.exp(-u * 7) + 0.42 * Math.exp(-(((u - swell) / 0.13) ** 2))) * (1 - 0.55 * u);
+    const hz = low * (0.55 + 1.55 * press) * (1 + wander * 0.5 + (r() - 0.5) * 0.1), n = Math.floor(RATE / hz), o = Math.floor(at * RATE);
+    // Every puff: shut, burst open, flutter shut.
+    const open = Math.floor(n * between(r, 0.5, 0.7)), g = press * between(r, 0.75, 1.1);
+    for (let i = 0; i < open && o + i < x.length; i++) {
+      const p = i / open, flow = Math.sin(Math.PI * Math.pow(p, 0.55)) ** 2;
+      hiss += (r() * 2 - 1 - hiss) * 0.35;
+      x[o + i] += g * flow * (1 + hiss * 1.5);
+    }
+    at += n / RATE;
+    // Near the end the pressure no longer holds the flow: puffs come in ones and twos.
+    if (u > sputter && r() < 0.35 + 0.4 * u) at += between(r, 0.012, 0.05);
+  }
+  // The body it comes out of: three soft resonances, and no steady push of air.
+  const y = secs(len);
+  for (const [f, q, g] of [[190, 3, 1], [430, 3.5, 0.85], [980, 3, 0.4], [2100, 2, 0.14]]) {
+    const w = (TAU * f * between(r, 0.92, 1.08)) / RATE, k = Math.sin(w) / (2 * q), c = Math.cos(w), a0 = 1 + k;
+    let x1 = 0, x2 = 0, y1 = 0, y2 = 0;
+    for (let i = 0; i < x.length; i++) {
+      const v = (k * (x[i] - x2) + 2 * c * y1 - (1 - k) * y2) / a0;
+      x2 = x1; x1 = x[i]; y2 = y1; y1 = v; y[i] += v * g;
+    }
+  }
+  return finish(y, 1.7);
+}
+
 export function pop(b: Bank, r: Rnd): Float32Array {
   const x = secs(1.4);
   thump(x, 0, 260, 60, 0.07, 1); hush(x, r, 0, 200, 9000, 0.0005, 0.03, 2.4); hush(x, r, 0.02, 900, 9000, 0.02, 0.16, 0.7);

@@ -5,11 +5,12 @@ import { Tray } from './throwing/tray';
 const $ = <T extends HTMLElement>(id: string) => document.getElementById(id) as T;
 const params = new URLSearchParams(location.search);
 const manual = params.has('manual'); // tests step the clock themselves
+const measuring = params.has('measure'); // times the parts of the picture and shows a table
 
 const num = (k: string) => (params.has(k) ? Number(params.get(k)) : undefined);
 
 async function boot(): Promise<void> {
-  const game = new Game($<HTMLCanvasElement>('view'), { seed: num('seed'), pixelRatio: num('pr'), shadowSize: num('shadow'), adaptive: !manual });
+  const game = new Game($<HTMLCanvasElement>('view'), { seed: num('seed'), pixelRatio: num('pr'), shadowSize: num('shadow'), adaptive: !manual && !measuring });
   const { ctx, player, round } = game;
   round.enabled = !manual || params.has('rounds');
   await game.init();
@@ -27,6 +28,7 @@ async function boot(): Promise<void> {
   const fit = () => game.gfx.resize(innerWidth, innerHeight);
   addEventListener('resize', fit); fit();
   $('loading').remove();
+  if (measuring) { $('intro').remove(); Object.assign(window, { measured: await (await import('./graphics/measure')).measure(game) }); return; }
   if (manual) { Object.assign(window, { tray }); return; }
 
   let last = performance.now();

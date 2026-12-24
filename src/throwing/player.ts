@@ -5,7 +5,27 @@ import { CATALOG, type ItemDef } from './catalog';
 import type { ItemSystem } from './items';
 import { model } from './stock';
 
-const EYE = 1.68, FOV = 65, ZOOM = 27;
+/** Eye height over the deck. The kerb he stands on takes 0.16 of it. */
+const EYE = 2.1, FOV = 65, ZOOM = 27;
+const ease = (x: number) => { const t = Math.max(0, Math.min(1, x)); return t * t * (3 - 2 * t); };
+
+/** Seconds to wind up fully. A bottle is up in a moment, a washing machine takes a heave. */
+export const windUp = (mass: number) => 0.5 + Math.min(0.6, mass / 90);
+
+/**
+ * How fast a throw leaves the hands, m/s. An arm delivers roughly fixed energy, so heavy things go
+ * slower. Most of the speed comes early in the wind-up: half of it already gives 84%.
+ */
+export function throwSpeed(mass: number, charge: number): number {
+  const top = Math.min(23, Math.sqrt(2000 / (mass + 1.2)) + 3), rest = 1 - Math.max(0, Math.min(1, charge));
+  return top * (0.35 + 0.65 * (1 - rest * rest));
+}
+
+/** How far he leans out over the railing, 0..1: only when close to it, facing it and looking down. */
+export function leanOut(pos: Vector3, yaw: number, pitch: number): number {
+  const facing = -Math.cos(yaw) * Math.sign(pos.z), gap = BRIDGE.halfWidth - Math.abs(pos.z);
+  return ease((-pitch - 0.22) / 0.55) * ease((facing - 0.2) / 0.5) * ease((1.3 - gap) / 0.6);
+}
 
 /**
  * Where a throw leaves the hands. Leaning over the edge, that is just past the railing, where the
@@ -45,6 +65,7 @@ export class Player implements System {
   private zooming = false;
   /** 0..1 while the next thing is lifted into view. */
   private lift = 1;
+  private lean = 0;
   onSelect?: (i: number) => void;
   onSlow?: () => void;
   onReset?: () => void;
@@ -96,19 +117,24 @@ export class Player implements System {
     this.charging = false; this.charge = 0;
   }
 
-  /** Throws the selected item where the player looks. power 0..1. */
+  /** Throws the selected item where the player looks. power 0..1 is how far the throw was wound up. */
   throw(ctx: GameContext, power: number): void {
     const def = CATALOG[this.selected];
-    // An arm delivers roughly fixed energy, so heavy things go slower.
-    const top = Math.min(17, Math.sqrt((2 * 420) / (def.mass + 1.2)) + 2);
     const dir = new Vector3(0, 0, -1).applyQuaternion(ctx.camera.quaternion);
     dir.y += 0.08; dir.normalize();
-    const p = launchPoint(this.pos, dir, def);
+    const p = launchPoint(this.eye(new Vector3()), dir, def);
     const right = new Vector3(1, 0, 0).applyQuaternion(ctx.camera.quaternion);
     const spin = right.multiplyScalar(-(1.5 + 5 * power)).add(new Vector3(ctx.random() - 0.5, ctx.random() - 0.5, ctx.random() - 0.5));
-    const item = this.items.spawn(ctx, def, p, new Quaternion().setFromAxisAngle(new Vector3(0, 1, 0), this.yaw), dir.multiplyScalar(top * power), spin);
+    const item = this.items.spawn(ctx, def, p, new Quaternion().setFromAxisAngle(new Vector3(0, 1, 0), this.yaw), dir.multiplyScalar(throwSpeed(def.mass, power)), spin);
     this.kick = power; this.lift = 0;
     ctx.events.emit('itemThrown', { item });
+  }
+
+  /** Where he looks from, leaning included. */
+  private eye(out: Vector3): Vector3 {
+    out.copy(this.pos);
+    out.z += Math.sign(out.z) * this.lean * 0.75; out.y -= this.lean * 0.12;
+    return out;
   }
 
   render(ctx: GameContext, _dt: number, dt: number): void {
@@ -124,11 +150,11 @@ export class Player implements System {
     this.pos.z = Math.max(-lim, Math.min(lim, this.pos.z + this.vel.z * dt));
     this.bob += Math.hypot(this.vel.x, this.vel.z) * dt * 4.2;
     const { size, mass } = CATALOG[this.selected];
-    // A bottle is up in a moment, a washing machine takes a heave.
-    this.charge = this.charging ? Math.min(1, this.charge + dt / (0.6 + Math.min(0.9, mass / 65))) : 0;
+    this.charge = this.charging ? Math.min(1, this.charge + dt / windUp(mass)) : 0;
     this.kick *= Math.exp(-dt * 7);
     const c = ctx.camera;
-    c.position.copy(this.pos);
+    this.lean += (leanOut(this.pos, this.yaw, this.pitch) - this.lean) * Math.min(1, dt * 7);
+    this.eye(c.position);
     c.position.y += Math.sin(this.bob) * 0.022;
     c.rotation.set(this.pitch - this.kick * 0.035 + this.charge * 0.02, this.yaw, 0, 'YXZ');
     const fov = c.fov + ((this.zooming ? ZOOM : FOV) - c.fov) * Math.min(1, dt * 11);
