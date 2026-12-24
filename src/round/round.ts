@@ -32,6 +32,8 @@ export interface RoundHost extends Stage {
 }
 
 const FADE = 0.7, DIP = 0.22;
+/** Seconds of old collisions kept for the replay beyond what the tape holds anyway. */
+const HELD = 20;
 interface Lens { post?: { focus: number | null } }
 const P = new Vector3(), Q = new Vector3();
 
@@ -57,6 +59,7 @@ export class RoundSystem implements System {
   private clock = 0;
   private veil = 0;
   private skipAsked = false;
+  private stepAsked = false;
   private nextAsked = false;
   private hintUntil = 0;
   private lift = 0;
@@ -84,6 +87,7 @@ export class RoundSystem implements System {
     ctx.scene.add(this.getaway.group);
     this.hud.round(1, bustChance(1)); this.hud.throws(r.left);
     this.tape.listen(e); this.witness.listen(e, () => ctx.time);
+    e.on('driverEjected', () => this.tape.pin(ctx.time - 1.2, ctx.time + 11));
     e.on('itemThrown', () => { if (playing()) { r.thrown(ctx.time); this.hud!.throws(r.left); } });
     // Counted through the aftermath too: the pile-up may still be growing.
     e.on('vehicleCrashed', ({ speed }) => { if (this.enabled) r.crashed(ctx.time, speed); });
@@ -92,7 +96,9 @@ export class RoundSystem implements System {
     e.on('wheelDetached', () => { r.tally.wheels++; });
     addEventListener('keydown', (k) => {
       if (k.repeat) return;
-      if (this.cinematic && (k.code === 'Space' || k.code === 'Enter')) this.skipAsked = true;
+      // In the replay Space goes to the next shot and Enter past all of them.
+      if (this.cinematic && k.code === 'Space' && this.show) this.stepAsked = true;
+      else if (this.cinematic && (k.code === 'Space' || k.code === 'Enter')) this.skipAsked = true;
       if (!this.cinematic && k.code === 'KeyE') this.nextAsked = true;
     });
     return this.getaway.load();
@@ -113,7 +119,7 @@ export class RoundSystem implements System {
     this.focus(null);
     this.hud!.cinematic(false); this.hud!.report(null); this.hud!.say('');
     this.hud!.round(this.number, bustChance(this.number)); this.hud!.throws(this.rules.left);
-    this.skipAsked = this.nextAsked = false;
+    this.skipAsked = this.stepAsked = this.nextAsked = false;
   }
 
   /** Stops the world and shows what the player did, from several angles. */
@@ -122,12 +128,12 @@ export class RoundSystem implements System {
     this.playFov = ctx.camera.fov;
     player.enabled = false;
     this.set(ctx, 'aftermath');
-    this.clock = this.lift = 0; this.reveal = null;
+    this.clock = this.lift = 0; this.reveal = null; this.stepAsked = false;
     // The character stays at the rail, watching, where the player stood.
     this.runner.stand(player.pos.x, player.pos.z, player.pos.z > 0 ? 0 : Math.PI);
     this.figure!.follow(this.runner);
     this.hud!.cinematic(true); this.hud!.say('');
-    const what = this.witness.pick(this.tape.start, this.tape.end);
+    const what = this.witness.pick(this.tape.start, this.tape.end, undefined, (a, b) => this.tape.has(a, b));
     if (!what) return;
     const people = this.host.drivers as Eyes;
     this.tape.open(ctx);
@@ -139,9 +145,10 @@ export class RoundSystem implements System {
   replay(ctx: GameContext, realDt: number): number {
     const show = this.show!, dt = Math.min(0.1, realDt), before = show.angle;
     if (this.skipAsked) { this.skipAsked = false; this.endReplay(ctx); return 0; }
+    if (this.stepAsked) { this.stepAsked = false; show.skip(); }
     const step = show.step(ctx, dt);
     if (show.done) { this.endReplay(ctx); return 0; }
-    if (show.angle !== before) this.hud!.angle(show.angle!.name);
+    if (show.angle !== before) this.hud!.angle(show.angle!.name, show.number, show.angles.length);
     return step;
   }
 
@@ -188,7 +195,11 @@ export class RoundSystem implements System {
     if (this.phase === 'play') this.play(ctx, dt, ask);
     else if (this.phase === 'aftermath') this.tour(ctx, dt, skip);
     else this.escape(ctx, dt, skip);
-    if (this.phase === 'play') this.tape.record(ctx);
+    if (this.phase === 'play') {
+      this.tape.record(ctx);
+      this.witness.watch(ctx.time, (v, p) => (this.host.drivers as Eyes).body?.(v, p) ?? false);
+      this.witness.worth(ctx.time, (from, to) => { if (this.tape.held < HELD) this.tape.pin(from, to); });
+    }
     this.hud!.fade(this.veil);
   }
 
@@ -200,7 +211,10 @@ export class RoundSystem implements System {
     if (verdict === 'missed') {
       r.refill(); this.hud!.throws(r.left);
       this.hud!.say('Clean miss. Grab some more.'); this.hintUntil = t + 3.5;
-    } else if ((verdict === 'aftermath' && p.charge === 0) || (ask && seen)) { this.aftermath(ctx); return; }
+    } else if ((verdict === 'aftermath' && p.charge === 0) || (ask && seen)) {
+      // Someone is still flying: see it out first.
+      if (this.witness.waiting(t)) { this.nextAsked = ask; return; }
+      this.aftermath(ctx); return; }
     if (t > this.hintUntil) this.hud!.say(seen && r.throws >= 1 ? 'E for the replay' : '');
   }
 

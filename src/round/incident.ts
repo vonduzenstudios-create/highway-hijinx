@@ -11,14 +11,24 @@ export interface Smash { t: number; car: Vehicle; other: Vehicle | null; at: Vec
 /** An airbag going off. */
 export interface Bang { t: number; car: Vehicle; /** The driver lost their glasses to it. */ glasses: boolean }
 
-/** What the replay is about: who was hit first, the worst of what followed, and the airbags. */
-export interface Incident { strike: Strike; smashes: Smash[]; bangs: Bang[] }
+/** Someone thrown out of their car: the way the middle of the body went, from the glass until it lay still. */
+export interface Flight { t: number; car: Vehicle; path: { t: number; p: Vector3 }[]; landed: number | null; rest: number | null }
+
+/** What the replay is about: who was hit first, the worst of what followed, the airbags, and who was thrown out. */
+export interface Incident { strike: Strike; smashes: Smash[]; bangs: Bang[]; flights: Flight[] }
+
+/** Most collisions in one replay, and how hard they must be to follow the first two (see `weight`), N s. */
+const SHOWN = 8;
+export const WORTH = 3500;
+/** Longest a body is followed, seconds. */
+const LONGEST = 8;
 
 /** Keeps notes while the player throws, and picks out what is worth seeing again. */
 export class Witness {
   readonly strikes: Strike[] = [];
   readonly smashes: Smash[] = [];
   readonly bangs: Bang[] = [];
+  readonly flights: Flight[] = [];
   private crashes: { t: number; car: Vehicle; at: Vector3 }[] = [];
   private throws = new Map<Item, number>();
 
@@ -34,6 +44,8 @@ export class Witness {
     events.on('vehicleCrashed', ({ vehicle, point }) => { this.crashes.push({ t: now(), car: vehicle, at: point.clone() }); });
     events.on('airbagFired', ({ vehicle }) => { this.bangs.push({ t: now(), car: vehicle, glasses: false }); });
     events.on('airbagHitFace', ({ vehicle, glasses }) => { const b = this.bangs.find((q) => q.car === vehicle); if (b) b.glasses ||= glasses; });
+    events.on('driverEjected', ({ vehicle, position }) => { this.flights.push({ t: now(), car: vehicle, path: [{ t: now(), p: position.clone() }], landed: null, rest: null }); });
+    events.on('bodyLanded', ({ vehicle }) => { const f = this.flights.find((q) => q.car === vehicle); if (f) f.landed ??= now(); });
     events.on('vehicleHit', ({ vehicle, other, point, impulse, speed, surface }) => {
       if (impulse < 1200 || speed < 2.5 || surface === 'asphalt' || surface === 'grass') return;
       const same = this.smashes.find((s) => now() - s.t < 1.2 && ((s.car === vehicle && s.other === other) || (s.car === other && s.other === vehicle)));
@@ -43,12 +55,47 @@ export class Witness {
     });
   }
 
-  clear(): void { this.strikes.length = this.smashes.length = this.bangs.length = this.crashes.length = 0; this.throws.clear(); }
+  /** Notes where everyone is who has been thrown out. Call once a frame, after the simulation. */
+  watch(t: number, body: (v: Vehicle, out: Vector3) => boolean): void {
+    for (const f of this.flights) {
+      if (f.rest !== null) continue;
+      const last = f.path[f.path.length - 1], p = new Vector3();
+      if (t <= last.t) continue;
+      if (t - f.t > LONGEST || !body(f.car, p)) { f.rest = last.t; continue; }
+      f.path.push({ t, p });
+      // Still for half a second is at rest, and it has been so since then.
+      const was = f.path.filter((q) => q.t <= t - 0.5).pop();
+      if (was && t - f.t > 0.8 && was.p.distanceTo(p) < 0.1) f.rest = was.t;
+    }
+  }
 
-  /** The throw that did the most, and up to `max` of the hardest smashes. Only what lies between `from` and `to`. */
-  pick(from: number, to: number, max = 2): Incident | null {
+  /** Hands over the seconds around whatever proved worth keeping, a little after it happened. */
+  worth(t: number, keep: (from: number, to: number) => void): void {
+    for (; this.sure.strikes < this.strikes.length; this.sure.strikes++) {
+      const s = this.strikes[this.sure.strikes];
+      if (t < s.t + 3) break;
+      if (this.crashes.some((c) => c.t >= s.t - 0.05 && c.t < s.t + 3)) keep(s.t - 1.6, s.t + 3);
+    }
+    for (; this.sure.smashes < this.smashes.length; this.sure.smashes++) {
+      const s = this.smashes[this.sure.smashes];
+      if (t < s.t + 2.2) break;
+      if (weight(s) >= WORTH) keep(s.t - 1.1, s.t + 2.2);
+    }
+  }
+  private sure = { strikes: 0, smashes: 0 };
+
+  /** True while a thrown body is still on its way, and for a moment after it stopped. */
+  waiting(t: number): boolean { return this.flights.some((f) => f.rest === null || t < f.rest + 1); }
+
+  clear(): void { this.sure.strikes = this.sure.smashes = 0; this.strikes.length = this.smashes.length = this.bangs.length = this.flights.length = this.crashes.length = 0; this.throws.clear(); }
+
+  /**
+   * The throw that did the most, and up to `max` of the hardest smashes, in the order they happened. The throw lies
+   * between `from` and `to`; the rest may be older when `kept` says the tape still has it.
+   */
+  pick(from: number, to: number, max = SHOWN, kept = (a: number, _b: number) => a >= from): Incident | null {
     const inside = (t: number) => t >= from + 0.5 && t <= to;
-    const smashes = this.smashes.filter((s) => inside(s.t)), strikes = this.strikes.filter((s) => inside(s.t));
+    const smashes = this.smashes.filter((s) => s.t <= to - 0.3 && kept(s.t - 0.5, s.t + 0.3)), strikes = this.strikes.filter((s) => s.t <= to && kept(s.t - 0.5, s.t + 0.3));
     let best: Strike | null = null, top = -Infinity;
     for (const s of strikes) {
       // What came of it: everything that crashed in the next seconds, most of all the car itself.
@@ -62,20 +109,20 @@ export class Witness {
     }
     if (!best) {
       // Nothing touched a car directly: it bounced, burst or was dodged. Start from the first crash.
-      const c = this.crashes.find((q) => inside(q.t));
+      const c = this.crashes.find((q) => q.t <= to && kept(q.t - 0.5, q.t + 0.3));
       if (!c) return null;
       const item = [...this.throws].filter(([, t]) => t < c.t).pop();
       best = { t: c.t, item: item?.[0] ?? null, car: c.car, at: c.at, impulse: 0, thrown: item?.[1] ?? c.t - 1.5 };
     }
     const strike = best, worst: Smash[] = [];
     for (const s of [...smashes].sort((a, b) => weight(b) - weight(a))) {
-      if (worst.length >= max) break;
-      if (s.t < strike.t - 0.2) continue;
+      // The two hardest always, more of them while they are worth a look.
+      if (worst.length >= max || (worst.length >= 2 && weight(s) < WORTH)) break;
       if (worst.every((o) => Math.abs(o.t - s.t) > 0.9 || o.at.distanceTo(s.at) > 14)) worst.push(s);
     }
-    return { strike, smashes: worst.sort((a, b) => a.t - b.t), bangs: this.bangs.filter((b) => inside(b.t) && b.t > strike.t - 0.2) };
+    return { strike, smashes: worst.sort((a, b) => a.t - b.t), bangs: this.bangs.filter((b) => inside(b.t) && b.t > strike.t - 0.2), flights: this.flights.filter((f) => f.path.length > 2 && kept(f.t - 0.1, f.t + 0.5)) };
   }
 }
 
 /** Cars into cars come first. */
-const weight = (s: Smash) => s.impulse * (s.other ? 2.5 : 1);
+export const weight = (s: Smash) => s.impulse * (s.other ? 2.5 : 1);
