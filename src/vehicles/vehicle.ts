@@ -48,6 +48,19 @@ export interface Splat { x: number; y: number; z: number; radius: number; color:
 
 export const MAX_DENTS = 12;
 export const MAX_SPLATS = 6;
+/** Matrix, velocity, acceleration, speed and pedals, then six numbers a wheel. */
+const FRAME = 26 + 4 * 6;
+/** A car's looks at one moment. */
+export interface VehicleFrame {
+  f: Float32Array | Float64Array;
+  /** Node places, or null while the body is still rigid and the matrix says it all. */
+  nodes: Float32Array | Float64Array | null;
+  dents: Dent[]; depth: number;
+  cracked: number; broken: number; lamps: number; damage: number; flags: number; off: boolean[];
+  splats: Splat[]; hit: Vector3; hole: number; fire: number; soot: number; door: number;
+  /** Panels in the order of PARTS, or null while every one sits where it belongs. */
+  parts: { state: Part['state']; angle: number; buckle: number; pivot: Vector3; axis: Vector3 }[] | null;
+}
 const SAG = 0.075, DAMPER = 4200, GRIP = 0.95, SLIDE_GRIP = 0.72, GRAVITY = 9.81;
 
 export class Vehicle {
@@ -196,6 +209,55 @@ export class Vehicle {
     }
     this.dents.push(d);
   }
+
+  /**
+   * Copies everything about the car that shows, for the instant replay. Anything new that is drawn
+   * and changes over time belongs here and in `restore`. `before` is the last copy, to share what stood still.
+   * `exact` keeps full precision, for handing the car back to the solver.
+   */
+  snapshot(before?: VehicleFrame, exact = false): VehicleFrame {
+    const c = this.controls, f = exact ? new Float64Array(FRAME) : new Float32Array(FRAME), m = this.matrix.elements, { x } = this.body;
+    f.set(m); this.velocity.toArray(f, 16); this.accel.toArray(f, 19);
+    f.set([this.speed, c.throttle, c.brake, c.steer], 22);
+    this.wheels.forEach((w, i) => f.set([w.pos.x, w.pos.y, w.pos.z, w.spin, w.spinRate, w.slip], 26 + i * 6));
+    const depth = this.dents.reduce((s, d) => s + d.depth + d.radius, 0);
+    const still = before && this.body.mode === 'asleep' && before.nodes && before.nodes[0] === Math.fround(x[0]) && before.nodes[1] === Math.fround(x[1]);
+    return {
+      f, nodes: this.driven ? null : still ? before.nodes : exact ? x.slice() : Float32Array.from(x),
+      dents: before && before.dents.length === this.dents.length && before.depth === depth ? before.dents : this.dents.map((d) => ({ ...d })), depth,
+      cracked: this.crackedGlass, broken: this.brokenGlass, lamps: this.brokenLamps, damage: this.damage,
+      flags: +this.crashed | (+this.engineAlive << 1) | (+c.hazards << 2) | (+c.horn << 3), off: this.wheels.map((w) => !w.attached),
+      splats: this.splats.map((q) => ({ ...q })), hit: this.glassHit.clone(), hole: this.glassHole, fire: this.fire, soot: this.soot, door: c.door,
+      parts: !exact && this.parts.every((p) => p.state === 'fixed' && !p.angle && !p.buckle) ? null
+        : this.parts.map((p) => ({ state: p.state, angle: p.angle, buckle: p.buckle, pivot: p.pivot.clone(), axis: p.axis.clone() })),
+    };
+  }
+
+  /** Shows the car as it was between two copies, `k` 0..1. For drawing only: the solver's own state is not touched. */
+  restore(a: VehicleFrame, b: VehicleFrame, k: number): void {
+    const f = this.mix, c = this.controls, { x, rest, n } = this.body, near = k < 0.5 ? a : b;
+    for (let i = 0; i < FRAME; i++) f[i] = a.f[i] + (b.f[i] - a.f[i]) * k;
+    this.matrix.fromArray(f); this.position.set(f[12], f[13], f[14]);
+    this.up.set(f[4], f[5], f[6]); this.forward.set(f[8], f[9], f[10]);
+    this.velocity.fromArray(f, 16); this.accel.fromArray(f, 19);
+    [this.speed, c.throttle, c.brake, c.steer] = [f[22], f[23], f[24], f[25]];
+    this.wheels.forEach((w, i) => { const o = 26 + i * 6; w.pos.fromArray(f, o); w.spin = f[o + 3]; w.spinRate = f[o + 4]; w.slip = f[o + 5]; w.attached = !near.off[i]; });
+    if (a.nodes && b.nodes) for (let i = 0; i < x.length; i++) x[i] = a.nodes[i] + (b.nodes[i] - a.nodes[i]) * k;
+    else if (near.nodes) x.set(near.nodes);
+    else for (let i = 0; i < n * 3; i += 3) for (let r = 0; r < 3; r++) x[i + r] = f[r] * rest[i] + f[4 + r] * rest[i + 1] + f[8 + r] * rest[i + 2] + f[12 + r];
+    this.dents = near.dents; this.damage = near.damage;
+    this.crackedGlass = near.cracked; this.brokenGlass = near.broken; this.brokenLamps = near.lamps;
+    this.crashed = !!(near.flags & 1); this.engineAlive = !!(near.flags & 2); c.hazards = !!(near.flags & 4); c.horn = !!(near.flags & 8);
+    this.splats = near.splats; this.glassHit.copy(near.hit); this.glassHole = near.hole; c.door = near.door;
+    this.fire = a.fire + (b.fire - a.fire) * k; this.soot = a.soot + (b.soot - a.soot) * k;
+    this.parts.forEach((p, i) => {
+      const q = near.parts?.[i], u = a.parts?.[i], w = b.parts?.[i];
+      p.state = q?.state ?? 'fixed'; p.angle = q?.angle ?? 0; p.buckle = q?.buckle ?? 0;
+      if (q) { p.pivot.copy(q.pivot); p.axis.copy(q.axis); }
+      if (u && w && u.state === w.state) { p.pivot.lerpVectors(u.pivot, w.pivot, k); p.angle = u.angle + (w.angle - u.angle) * k; }
+    });
+  }
+  private mix = new Float64Array(FRAME);
 
   /** Runs before the physics step. Moves the car while nothing has touched it. */
   preStep(dt: number): void {

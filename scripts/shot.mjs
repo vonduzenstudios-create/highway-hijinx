@@ -19,9 +19,10 @@ const SCENES = {
   washer: 'go(1); const v = pick(); drop("washing-machine", v, 0.9); go(0.25); follow(v, 3.2, 2.4, 4.6)',
   traffic: 'go(1); const v = pick(); go(0.4); v.place(v.position.x, v.position.z, 0.5, 26); go(4.5)',
   pileup: 'go(1); const v = pick(); v.controls.brake = 1; drop("washing-machine", v, 0.6); go(4); follow(v, 7, 4, 9)',
-  // The camera's tour of a pile-up, and the character on the run.
-  aftermath: 'go(1); const v = pick(); v.place(v.position.x, v.position.z, 0.9, 26); go(5); game.round.enabled = true; game.round.aftermath(ctx); go(6.2)',
-  getaway: 'go(1); const v = pick(); v.place(v.position.x, v.position.z, 0.9, 26); go(5); game.round.enabled = true; game.round.aftermath(ctx); while (game.round.phase === "aftermath") go(0.1); go(5)',
+  // The instant replay of a washing machine on a bonnet: from the driver's seat, then all of it up to the bridge, then the dab.
+  replay: 'hit(); while (game.round.show?.angle?.name !== "The driver") go(1 / 30); go(5)',
+  dab: 'hit(); while (game.round.phase === "aftermath") go(1 / 30); go(1.2)',
+  getaway: 'hit(); while (game.round.phase === "aftermath") go(1 / 30); go(10.8)',
   // A minute of throwing everything at the road: looks for blow-ups.
   soak: 'for (let i = 0; i < 60; i++) { game.player.select(i % game.catalog.length); game.player.yaw = Math.sin(i) * 0.35; game.player.pitch = -0.35 - (i % 5) * 0.08; ctx.camera.rotation.set(game.player.pitch, game.player.yaw, 0, "YXZ"); ctx.camera.updateMatrixWorld(); game.player.throw(ctx, 0.6 + (i % 4) * 0.13); go(1); }',
   wall: 'go(1); const v = pick(); go(0.2); v.place(-10, v.position.z, 0.9, 27); go(1.2); follow(v, 3.6, 2.2, 4.6)',
@@ -56,8 +57,10 @@ for (const name of want.length ? want : ['view']) {
     const follow = (v, x, y, z, tx = 0, ty = 0.7, tz = 0.4) => { cam = () => { const l = v.toWorld(tx, ty, tz); ctx.camera.position.copy(v.position).add(new V(x, y, z).applyMatrix4(v.matrix.clone().setPosition(0, 0, 0))); ctx.camera.position.y = Math.max(0.4, ctx.camera.position.y); ctx.camera.lookAt(l); ctx.camera.children.forEach((c) => (c.visible = false)); }; };
     const drop = (id, v, ahead) => {
       const def = game.catalog.find((d) => d.id === id), t = 0.3, p = v.toWorld(0.2, 0, ahead).addScaledVector(v.velocity, t);
-      p.y = 1.3 + 4 * t + 4.9 * t * t; game.items.spawn(ctx, def, p, ctx.camera.quaternion.clone().identity(), new V(0, -4, 0), new V(1, 2, 0)); go(t);
+      p.y = 1.3 + 4 * t + 4.9 * t * t; const item = game.items.spawn(ctx, def, p, ctx.camera.quaternion.clone().identity(), new V(0, -4, 0), new V(1, 2, 0));
+      ctx.events.emit('itemThrown', { item }); go(t);
     };
+    const hit = () => { game.round.enabled = true; go(2.5); drop('washing-machine', pick(), 0.9); go(5); game.round.aftermath(ctx); };
     await eval(`(async () => { ${code} })()`);
     game.effects.render(ctx, 0); cam?.(); ctx.camera.updateMatrixWorld();
     game.gfx.draw();

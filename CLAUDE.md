@@ -17,7 +17,7 @@ Work is split across parallel threads. Stay in your folders. If you need a chang
 | Vehicles, damage, crash physics | `src/physics`, `src/vehicles` | `PhysicsWorld`, `SoftBody`, `Vehicle`, `DamageSystem`, `shape.ts`, `carMaterial.ts` |
 | Drivers | `src/drivers` | `DriverBrain.think()`, `Person`, `DriverFigures`, `people/` |
 | Throwing, items, effects, sound, HUD | `src/throwing`, `src/fx`, `src/main.ts`, `src/style.css` | `CATALOG`, `ItemSystem`, `Player`, `Effects`, `GameAudio` |
-| Rounds, aftermath camera, getaway | `src/round` | `RoundSystem`, `rules.ts` (pacing), `shots.ts` (camera moves), `Runner`, `Figure` |
+| Rounds, instant replay, getaway | `src/round` | `RoundSystem`, `rules.ts` (pacing), `shots.ts` (camera moves), `Runner`, `Figure` |
 | Shared | `src/core`, `src/game.ts`, `src/world/road.ts` | `GameContext`, `System`, `GameEvents` |
 
 ## How modules talk
@@ -83,6 +83,9 @@ Work is split across parallel threads. Stay in your folders. If you need a chang
 - `RoundRules` counts throws (5) and crashes and decides when the pile-up has settled. Then `RoundSystem` moves through `play`, `aftermath` and `getaway`, and announces each with the `roundPhase` event.
 - In the last two it sets `player.enabled = false` and owns the camera. `player.armed` is false once the throws are used up.
 - A round ends in `Game.reset()`: every car and item is removed, traffic is refilled and `DamageSystem.clear()` and `Effects.clear()` run. Anything new that lingers on the road must be cleared there too.
+- `aftermath` is an instant replay. While playing, `Tape` copies every car and item each frame (`Vehicle.snapshot()`, `Item.snapshot()`) and notes every sight and sound event. During the replay the simulation stands still: the tape puts old copies back into the same objects, the usual renderers draw them, and the events go again to `Effects` and `GameAudio` only. At the end the exact present is put back, so nobody else needs to know it happened.
+- Anything new that is drawn on a car or item and changes over time must be added to its `snapshot` and `restore`. A new sight or sound event must be added to `CUES` in `tape.ts`.
+- `Witness` picks the throw and the smashes worth showing, `planReplay()` in `replay.ts` lists the angles. The laughs on the bridge and the moves that go with them are timed in `gloat.ts`.
 - The character is built from distance fields in `figure.ts` and posed by `Runner`, which plants each foot on the ground and solves the legs from that.
 
 ## Known gaps
