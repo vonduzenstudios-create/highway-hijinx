@@ -1,6 +1,7 @@
 import { Matrix4, Mesh, Vector3, type BufferAttribute, type Object3D, type Quaternion } from 'three';
 import { SoftBody, type BeamDef } from '../physics/softbody';
 import type { ItemDef } from './catalog';
+import { model } from './stock';
 
 /** A place where the object has been knocked in, in its own frame. */
 interface Crush { p: Vector3; n: Vector3; depth: number; r: number }
@@ -47,7 +48,7 @@ export class Item {
     });
     this.first = rest;
     this.cov = [0, 1, 2].map((a) => rest.reduce((s, v, i) => (i % 3 === a ? s + v * v : s), 0) || 1);
-    this.object = def.build();
+    this.object = def.id === 'piece' ? def.build() : model(def);
   }
 
   launch(p: Vector3, q: Quaternion, v: Vector3, spin: Vector3): void {
