@@ -172,7 +172,7 @@ export class Getaway {
       const head = b.head(new Vector3()), trunks = this.environment.trunks ?? [];
       const score = (l: number) => { b.place(2.4, l * 3.1, 0, P); return Math.sign(P.sub(head).setY(0).dot(SUN)) - trunks.reduce((s, t) => s + (Math.hypot(head.x + P.x / 2 - t.x, head.z + P.z / 2 - t.z) < 1.9 ? 3 : 0), 0); };
       const l = (b.lens = score(1) >= score(-1) ? 1 : -1), pos = b.place(3.75, l * 2.9, 0, new Vector3());
-      pos.y = Math.max(pos.y, head.y - 0.1) + 0.85;
+      pos.y = Math.max(pos.y, head.y - 0.1) + 1.3; // over the grass
       this.close = { pos, look: head.clone() };
     }
     const { pos, look } = this.close, near = smooth((b.t - 3.2) / 3.4);

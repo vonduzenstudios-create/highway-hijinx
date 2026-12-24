@@ -51,10 +51,6 @@ export interface GameEvents {
    * act on it, 'hit' the moment they are struck. `source` is what they are looking at or hit by.
    */
   driverReacted: { vehicle: Vehicle; kind: 'startle' | 'brake' | 'swerve' | 'brace' | 'horn' | 'notice' | 'panic' | 'hit'; source?: Vector3 };
-  /** A body thrown into another at a run. Both land 0.35 s later. */
-  tackle: { position: Vector3 };
-  /** Someone breaks wind, for `seconds`. */
-  fart: { position: Vector3; seconds: number };
   /** The round moved on: throwing, the camera's look at the damage, the character's escape. */
   roundPhase: { phase: 'play' | 'aftermath' | 'getaway'; round: number };
 }

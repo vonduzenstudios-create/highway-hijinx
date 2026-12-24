@@ -27,12 +27,12 @@ function key(t: number, ks: Keys, n = 1): number {
 const HIPS: Keys = [
   [-0.25, -1.0, 0.86, 0.35, 0.5, 0.6, 0.1], [0, -0.62, 0.8, 0.95, 1.1, 1.2, 0.75], [0.35, -0.74, 0.33, 1.42, 1.42, 1.35, 0.85], [1.0, -0.74, 0.32, 1.4, 1.35, 1.2, 0.6],
   [1.55, -0.5, 0.6, 1.0, 0.95, 0.8, 0.3], [2.15, 0.12, 0.88, 0.5, 0.55, 0.5, 0.45], [2.75, 0.66, 0.93, 0.12, 0.16, 0.18, 0.55], [3.05, 0.68, 0.93, 0.08, 0.05, 0.0, 0.0],
-  [3.55, 0.6, 0.47, 0.42, 0.55, 0.6, 0.15], [3.95, 0.6, 0.46, 0.5, 0.66, 0.72, 0.3], [4.25, 0.6, 0.47, 0.38, 0.4, 0.36, -0.2], [5.7, 0.6, 0.46, 0.4, 0.45, 0.42, -0.1],
-  [6.4, 0.6, 0.48, 0.42, 0.5, 0.5, 0.1], [7.2, 0.6, 0.47, 0.35, 0.35, 0.3, 0.0],
+  [3.55, 0.68, 0.43, 0.3, 0.45, 0.5, 0.15], [3.95, 0.68, 0.42, 0.4, 0.6, 0.68, 0.3], [4.25, 0.68, 0.43, 0.25, 0.28, 0.26, -0.2], [5.7, 0.68, 0.42, 0.28, 0.36, 0.34, -0.1],
+  [6.4, 0.68, 0.44, 0.3, 0.4, 0.42, 0.1], [7.2, 0.68, 0.43, 0.22, 0.24, 0.2, 0.0],
 ];
 /** Where he plants each foot: [from, until down, ahead of the hips under him, out to the side]. */
 const STEPS = [
-  [[1.05, 1.4, -0.32, 0.34], [1.8, 2.15, 0.56, 0.36]], [[1.4, 1.8, 0.12, 0.34], [2.15, 2.55, 0.56, 0.36]],
+  [[1.05, 1.4, -0.32, 0.34], [1.8, 2.15, 0.7, 0.36]], [[1.4, 1.8, 0.12, 0.34], [2.15, 2.55, 0.7, 0.36]],
 ] as const;
 
 const E = new Euler(), Y = new Quaternion(), P = new Vector3(), UP = new Vector3(0, 1, 0), OUT = new Vector3();
@@ -50,7 +50,10 @@ export function ambush(sample: (metres: number) => Vector3, from: number, to: nu
       for (let d = -13; d <= 4; d += 0.5) {
         const px = at.x + x * d, pz = at.z + z * d;
         for (const t of trunks) { const gap = Math.hypot(px - t.x, pz - t.z) - t.r; if (gap < 0.9) score -= (0.9 - gap) * (d > -2 ? 6 : 3); }
-        if (Math.hypot(px - lens.x, pz - lens.z) < 0.8) score -= 2;
+        const lx = px - lens.x, lz = pz - lens.z, l = Math.hypot(lx, lz);
+        if (l < 0.8) score -= 2;
+        // Out of nowhere: the camera should not see him coming.
+        if (d < -3 && (lx * (at.x - lens.x) + lz * (at.z - lens.z)) / (l * Math.hypot(at.x - lens.x, at.z - lens.z) || 1) > 0.75) score -= 0.4;
       }
       score -= 3 * Math.abs(height(at.x + x * 3.2, at.z + z * 3.2) - height(at.x + x * 1.2, at.z + z * 1.2));
       if (score > top) { top = score; best = { along, yaw }; }
@@ -151,7 +154,7 @@ export class Bust {
     const lens = this.lens, look = ease((t - 4.5) / 0.35) * (1 - ease((t - 5.9) / 0.3)) + ease((t - 6.75) / 0.3), back = ease((t - 2.4) / 0.3) * (1 - ease((t - 3.0) / 0.3));
     bent(s.pelvis, yaw, key(t, H, 3), quake * 4, -0.3 * encore * lens); bent(s.spine, yaw, key(t, H, 4) - 0.05 * cheer, 0, -0.1 * encore * lens);
     bent(s.chest, yaw, key(t, H, 5) - 0.1 * cheer, 0.18 * look * lens, 0.1 * encore * lens);
-    bent(s.head, yaw, key(t, H, 6) + 0.1 * back - 0.12 * cheer + 0.12 * gas, (1.05 * look - 0.7 * back) * lens, 0.12 * look * lens);
+    bent(s.head, yaw, key(t, H, 6) + 0.1 * back - 0.12 * cheer - 0.3 * look, (1.05 * look - 0.7 * back) * lens, 0.12 * look * lens);
 
     for (const i of [0, 1]) {
       const l = i ? -1 : 1, foot = s.ends[2 + i], sole = s.soles[i], [a, b] = STEPS[i], rest = SLID;
@@ -174,7 +177,7 @@ export class Bust {
       const push = ease((t - 0.95) / 0.3), free = ease((t - 1.75) / 0.35), knees = ease((t - 3.15) / 0.35);
       grab.lerp(this.place(rest + 0.2, l * 0.2, 0.36, OUT), push);
       grab.lerp(this.place(ahead + 0.12 + 0.12 * l * Math.sin(t * 6), l * 0.42, Math.max(0.5, hips - 0.12), OUT), free);
-      grab.lerp(this.place(rest + 0.56 + 0.26, l * 0.4, 0.62, OUT), knees);
+      grab.lerp(this.place(rest + 0.7 + 0.3, l * 0.4, 0.55, OUT), knees);
       this.dir(-0.6, l, -0.1 + 0.4 * sits, s.poles[i]);
       this.dir(t < 0.9 ? 0.3 : 0.5 * (1 - free) + 0.5 * knees, -l * (t < 0.9 ? 1 : 0.25), t < 0.9 ? 0 : -0.9, cop.fingers[i]).normalize();
       cop.fist[i] = t < 0.9 ? 0.7 : 0.3 + 0.15 * knees;

@@ -168,9 +168,11 @@ export class RoundSystem implements System {
   /** The end of the getaway, seen or skipped. A bust starts the count again. */
   private finish(ctx: GameContext): void {
     this.veil = 1;
-    if (this.getaway!.busted) this.number = 0;
-    this.getaway!.clear();
+    const g = this.getaway!, unseen = g.busted && !g.told;
+    if (g.busted) this.number = 0;
+    g.clear();
     this.next(ctx);
+    if (unseen) { this.hud!.say('Busted! Back to round 1.'); this.hintUntil = ctx.time + 3.5; }
   }
 
   private set(ctx: GameContext, phase: Phase): void {
@@ -247,10 +249,10 @@ export class RoundSystem implements System {
     if (skip) { this.finish(ctx); return; }
     g.update(ctx, dt, this.view);
     if (g.told && !was) this.hud!.verdict(g.busted, this.number, bustChance(this.number), bustChance(g.busted ? 1 : this.number + 1));
+    if (g.done) { this.finish(ctx); return; }
     this.apply(ctx, this.view, g.shake);
     g.draw(ctx);
     this.veil = Math.max(this.veil, g.dark);
-    if (g.done) this.finish(ctx);
   }
 
   /** Points the real camera, with the small unsteadiness of someone holding it. */

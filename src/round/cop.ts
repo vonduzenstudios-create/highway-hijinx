@@ -20,7 +20,7 @@ const crown: Field = (x, y, z0) => {
 };
 const peak: Field = (x, y, z0) => {
   const z = z0 - BACK, out = Math.hypot(x / 0.094, (z - 0.066) / 0.112);
-  return Math.max((out - 1) * 0.09, Math.abs(y - (EYES + 0.052 - Math.max(0, z - 0.08) * 0.55 - x * x * 2.6)) - 0.003, 0.085 - z - Math.abs(x) * 0.12);
+  return Math.max((out - 1) * 0.09, Math.abs(y - (EYES + 0.052 - Math.max(0, z - 0.08) * 0.42 - x * x * 2.6)) - 0.0055, 0.085 - z - Math.abs(x) * 0.12);
 };
 const belt: Field = (x, y, z0) => {
   const z = z0 - 0.032, ring = Math.abs((Math.hypot(x / 0.196, z / 0.152) - 1) * 0.17) - 0.006;
@@ -39,16 +39,26 @@ const moustache: Field = (x0, y, z) => {
   const x = Math.abs(x0), hair = 0.0016 * Math.sin(x0 * 900 + y * 260);
   return join(limb(x, y, z, [0.004, 1.663, 0.17], [0.026, 1.659, 0.161], 0.0085, 0.0095), limb(x, y, z, [0.026, 1.659, 0.161], [0.043, 1.645, 0.147], 0.0085, 0.0035), 0.006) + hair;
 };
+/** Front of the shirt at the middle, from the throat down: height, distance. */
+const FRONT = [[1.56, 0.106], [1.53, 0.11], [1.5, 0.122], [1.48, 0.133], [1.45, 0.153], [1.42, 0.165], [1.38, 0.176], [1.3, 0.183], [1.2, 0.188], [1.08, 0.186]];
+const front = (y: number) => { let i = 0; while (i < FRONT.length - 2 && y < FRONT[i + 1][0]) i++; const [a, p] = FRONT[i], [b, q] = FRONT[i + 1]; return p + ((q - p) * (y - a)) / (b - a); };
+const collar: Field = (x, y, z) => Math.max(Math.abs(z - front(y) + 0.009 + x * x * 2) - 0.007, Math.abs(x) - 0.05, y - 1.555, 1.42 - y);
+const tie: Field = (x, y, z) => {
+  const wide = 0.012 + 0.02 * Math.min(1, Math.max(0, (1.53 - y) / 0.3)), blade = Math.max(Math.abs(z - front(y) - 0.003 + x * x * 2) - 0.006, (Math.abs(x) - wide) * 0.9, y - 1.54, 1.1 + Math.abs(x) - y);
+  return join(blade, egg(x, y, z, [0, 1.535, 0.117], [0.02, 0.02, 0.013]), 0.006);
+};
 const radio: Field = (x, y, z) => Math.min(box(x, y, z, [-0.135, 1.455, 0.135], [0.02, 0.03, 0.013], 0.007), limb(x, y, z, [-0.135, 1.43, 0.135], [-0.15, 1.2, 0.17], 0.0035, 0.0035));
 
 const GEAR: Gear[] = [
-  { bone: 'head', field: crown, min: [-0.15, 1.72, -0.12], max: [0.15, 1.88, 0.23], h: 0.0065, color: 0x141b2e, roughness: 0.9 },
-  { bone: 'head', field: peak, min: [-0.11, 1.66, 0.09], max: [0.11, 1.79, 0.25], h: 0.0045, color: 0x08090b, roughness: 0.22 },
+  { bone: 'head', field: crown, min: [-0.15, 1.72, -0.12], max: [0.15, 1.88, 0.23], h: 0.009, color: 0x141b2e, roughness: 0.9 },
+  { bone: 'head', field: peak, min: [-0.11, 1.66, 0.09], max: [0.11, 1.79, 0.25], h: 0.005, color: 0x08090b, roughness: 0.22 },
   { bone: 'head', field: star(0, EYES + 0.082, BACK + 0.131, 0.024), min: [-0.04, 1.75, 0.16], max: [0.04, 1.84, 0.21], h: 0.003, color: 0xc79a3e, roughness: 0.32, metalness: 0.9 },
   { bone: 'head', field: moustache, min: [-0.06, 1.625, 0.12], max: [0.06, 1.685, 0.19], h: 0.0032, color: 0x3a2718, roughness: 0.85 },
-  { bone: 'hips', field: belt, min: [-0.26, 0.89, -0.15], max: [0.26, 1.14, 0.22], h: 0.007, color: 0x0b0b0d, roughness: 0.5 },
+  { bone: 'hips', field: belt, min: [-0.26, 0.89, -0.15], max: [0.26, 1.14, 0.22], h: 0.0095, color: 0x0b0b0d, roughness: 0.5 },
   { bone: 'chest', field: metal, min: [-0.04, 1.36, 0.14], max: [0.15, 1.45, 0.18], h: 0.003, color: 0xc79a3e, roughness: 0.32, metalness: 0.9 },
   { bone: 'hips', field: buckle, min: [-0.04, 1.01, 0.17], max: [0.04, 1.08, 0.21], h: 0.004, color: 0xb5b0a4, roughness: 0.3, metalness: 0.9 },
+  { bone: 'chest', field: collar, min: [-0.06, 1.41, 0.08], max: [0.06, 1.565, 0.175], h: 0.005, color: 0x141b2e, roughness: 0.9 },
+  { bone: 'chest', field: tie, min: [-0.045, 1.08, 0.09], max: [0.045, 1.565, 0.205], h: 0.005, color: 0x07080b, roughness: 0.7 },
   { bone: 'chest', field: radio, min: [-0.18, 1.18, 0.11], max: [-0.1, 1.5, 0.19], h: 0.0045, color: 0x0b0b0d, roughness: 0.6 },
 ];
 
