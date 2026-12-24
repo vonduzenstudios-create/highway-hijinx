@@ -144,6 +144,7 @@ export class Effects implements System {
       for (const c of [this.glass, this.bits, this.wet, this.shards]) c.update(dt, this.surfaces);
       this.sparks.update(dt); this.marks.update(dt, ctx.vehicles);
     }
+    this.items?.rubble.sync();
     this.smoke.update(dt, ctx.time, ctx.camera, ctx.scene);
   }
 

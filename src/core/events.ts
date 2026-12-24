@@ -35,8 +35,9 @@ export interface GameEvents {
    * Someone cries out, in a language nobody speaks. `pitch` is their speaking voice, Hz: about 110 for a man, 210 for a woman.
    * For 'panic' (words that break into a scream) `seconds` is the time until impact, and the scream peaks then.
    * With `vehicle` the voice rides along, and a new cry from that car cuts off the last. The same `seed` gives the same words.
+   * A 'laugh' lasts about `seconds`, five "ha"s a second from the start; count the seed up to vary it.
    */
-  voice: { kind: 'gasp' | 'panic' | 'scream' | 'shout' | 'groan'; position: Vector3; pitch: number; seconds: number; vehicle?: Vehicle; seed?: number };
+  voice: { kind: 'gasp' | 'panic' | 'scream' | 'shout' | 'groan' | 'laugh'; position: Vector3; pitch: number; seconds: number; vehicle?: Vehicle; seed?: number };
   driverReacted: { vehicle: Vehicle; kind: 'startle' | 'brake' | 'swerve' | 'brace' | 'horn' };
   /** The round moved on: throwing, the camera's look at the damage, the character's escape. */
   roundPhase: { phase: 'play' | 'aftermath' | 'getaway'; round: number };
