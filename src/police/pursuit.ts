@@ -15,11 +15,15 @@ const SIGHT = 135, PATIENCE = 6;
 /** Seconds in which nobody gives up yet: a car stuck behind traffic is replaced by another. */
 const GRACE = 25;
 /** Standing within this many metres of a policeman for this long is an arrest. */
-const REACH = 15, ARREST = 2.4;
+const REACH = 15, ARREST = 4.5;
+/** Below this speed, m/s, a car that is hemmed in is as good as stopped, only it takes them longer: this much of the pace. */
+const CRAWL = 8, HEMMED = 0.35;
 /** Seconds with nobody near a car that has stopped before a patrol car turns up anyway. */
 const FOUND = 9;
 /** The fastest they drive at first, how much of that goes every second, and what is left at the end, m/s. */
-const TOP = 55, TIRE = 0.17, SLOWEST = 38;
+const TOP = 58, TIRE = 0.25, SLOWEST = 36;
+/** Whoever has fallen behind puts the foot down: metres of gap at which that begins, and m/s for each metre more, up to a limit that is gone after so many seconds. */
+const BEHIND = 45, HURRY = 0.1, RUSH = 8, SPENT = 90;
 
 /**
  * The police chase during the getaway drive. Sends the cars, shares out who does what, and decides how it ends.
@@ -61,7 +65,7 @@ export class Pursuit {
       }),
       ctx.events.on('glassBroke', (e) => { if (e.pane === 'windshield') mine(e.vehicle)?.windscreen(ctx); }),
     ];
-    this.send(ctx);
+    if (this.send(ctx)) this.nextCar = 1;
   }
 
   /** Everybody goes home. Takes the patrol cars off the road. */
@@ -79,10 +83,11 @@ export class Pursuit {
     const q = this.quarry!, side = Math.sign(q.position.x) || 1;
     let best = 0, room = -1, back = 0;
     // The emptiest lane, some way back, out of the way of whoever is there.
-    for (const far of [85, 100, 115]) for (let lane = 0; lane < LANES; lane++) {
+    for (const far of [70, 82, 95, 110]) for (let lane = 0; lane < LANES; lane++) {
       const x = side * (INNER_EDGE + (lane + 0.5) * LANE_WIDTH), z = q.position.z - this.way * far;
       let free = 60;
-      for (const v of ctx.vehicles) if (Math.abs(v.position.x - x) < 2.6) free = Math.min(free, Math.abs(v.position.z - z));
+      // Slow cars ahead matter from further away than those behind.
+      for (const v of ctx.vehicles) if (Math.abs(v.position.x - x) < 2.6) { const d = (v.position.z - z) * this.way; free = Math.min(free, d > 0 && d < 100 ? d * 0.6 : Math.abs(d)); }
       if (free > room + 4) { room = free; best = x; back = far; }
     }
     if (room < 9) return false;
@@ -115,11 +120,11 @@ export class Pursuit {
     able.forEach((o, i) => { o.rank = i; });
     if (chasing) this.dispatch(ctx, dt, able, stopped);
     if (this.state === 'chase') this.direct(ctx, q, able, stopped);
-    const top = Math.max(SLOWEST, TOP - TIRE * this.clock);
+    const top = Math.max(SLOWEST, TOP - TIRE * this.clock), rush = RUSH * Math.max(0, 1 - this.clock / SPENT);
     for (const o of this.officers) {
       o.face ??= this.faces?.get(o.car) ?? null;
       if (this.state === 'escaped') { o.car.police!.siren = 0; o.move = 'close'; }
-      o.think(ctx, this.officers, dt, this.state === 'escaped' ? 24 : top);
+      o.think(ctx, this.officers, dt, this.state === 'escaped' ? 24 : top + Math.min(rush, Math.max(0, (Math.min(o.gap, 999) - BEHIND) * HURRY)));
       const near = Math.abs(o.gap) < 28;
       if (this.state === 'chase') o.car.police!.siren = o.out ? 0 : near ? 2 : 1;
       else o.car.police!.siren = 0;
@@ -128,7 +133,8 @@ export class Pursuit {
 
   /** Reinforcements, giving up and arrests. */
   private dispatch(ctx: GameContext, dt: number, able: Officer[], stopped: boolean): void {
-    const seen = able.some((o) => o.gap < SIGHT), near = able.some((o) => o.gap < REACH && o.car.speed < 9);
+    const seen = able.some((o) => o.gap < SIGHT), near = able.some((o) => Math.abs(o.gap) < REACH && o.car.speed < CRAWL + 2);
+    const slow = this.quarry!.speed < CRAWL;
     const wanted = JOIN.reduce((n, t) => n + +(this.clock >= t), 0);
     if (this.clock > this.nextCar && able.filter((o) => o.gap < SIGHT).length < wanted && this.sent < FLEET && (seen || this.clock < GRACE)) {
       this.nextCar = this.clock + (this.send(ctx) ? 9 : 0.5);
@@ -136,8 +142,8 @@ export class Pursuit {
     this.still = stopped ? this.still + dt : 0;
     // A car that has given up is found sooner or later.
     if (this.still > FOUND && !seen && this.clock > this.nextCar) this.nextCar = this.clock + (this.send(ctx) ? 9 : 0.5);
-    this.hold = Math.min(1, Math.max(0, this.hold + (stopped && near ? dt / ARREST : -dt / 1.2)));
-    if (this.still > FOUND + 14) this.hold = 1; // everyone who could come is stuck: the net closes all the same
+    this.hold = Math.min(1, Math.max(0, this.hold + (near && slow ? (dt / ARREST) * (stopped ? 1 : HEMMED) : -dt / 1.2)));
+    if (this.still > FOUND + 8) this.hold = 1; // everyone who could come is stuck: the net closes all the same
     this.lost = seen || stopped || this.clock < GRACE ? Math.max(0, this.lost - dt / 2) : Math.min(1, this.lost + dt / PATIENCE);
     if (this.hold >= 1) this.end(ctx, 'caught');
     else if (this.lost >= 1) this.end(ctx, 'escaped');

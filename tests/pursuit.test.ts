@@ -58,6 +58,35 @@ describe('police chase', () => {
     expect(Math.abs(v.position.x - x)).toBeGreaterThan(0.3);
   }, 60000);
 
+  it('loses an officer who has had three good hits', () => {
+    const c = chase(1, { speed: 34, weaves: false }, 1);
+    c.run(1); c.start(); c.run(10);
+    const o = c.pursuit.officers[0];
+    o.struck(c.ctx, 0.05, false);
+    expect(o.fed).toBeLessThan(0.5);
+    for (let i = 0; i < 4; i++) { o.struck(c.ctx, 0.3, true); c.run(4); }
+    expect(o.out).toBe(true);
+  }, 60000);
+
+  it('sends one car first, and closes in on someone who only creeps along', () => {
+    const c = chase(4, { speed: 6, weaves: false }, 1);
+    c.run(1); c.start(); c.run(5);
+    expect(c.log.sent).toBe(1);
+    c.run(40);
+    expect(c.pursuit.state).toBe('caught');
+  }, 60000);
+
+  it('backs up when it has gone too far', () => {
+    const c = chase(4, { speed: 6, weaves: false, stopsAt: 0 }, 1);
+    c.run(3); c.start(); c.run(1);
+    const o = c.pursuit.officers[0], { me, ctx, pursuit } = c, step = 16 / 960;
+    o.car.place(me.position.x + 0.3, me.position.z + 40, 0, 0);
+    (o as unknown as { last: { set(x: number, y: number, z: number): void } }).last.set(0, 0, 0); // put there, not crashed to a stop
+    for (let t = 0; t < 14; t += step) { pursuit.preStep(ctx, step); for (const v of ctx.vehicles) if (v.pilot !== 'traffic') v.preStep(step); ctx.physics.step(16); for (const v of ctx.vehicles) v.postStep(step); }
+    expect(o.car.position.z - me.position.z).toBeLessThan(15);
+    expect(o.car.speed).toBeLessThan(1);
+  }, 60000);
+
   it('makes the traffic move over for the siren', () => {
     const c = chase(2, { speed: 30, weaves: false }, 14), inner = () => c.ctx.vehicles.filter((v) => v.pilot === 'traffic' && v.lane === 0 && Math.abs(v.position.z - c.me.position.z) < 80).length;
     c.run(1);

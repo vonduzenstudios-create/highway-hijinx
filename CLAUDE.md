@@ -133,9 +133,9 @@ Work is split across parallel threads. Stay in your folders. If you need a chang
 ## How the police chase works
 - `POLICE` (`spec.ts`) is the sedan with a bigger engine. `policeCar.ts` adds light bar, push bumper, paint and lettering to the finished sedan body. `vehicle.police` marks a patrol car and holds lights and siren; the sound and `DriverBrain.heed()`, which moves traffic over, read it.
 - `game.pursuit` does nothing by itself: whoever owns the drive calls `start(ctx, car)`, `preStep` each step before the cars move, and `clear`. `state` says how it ended, `hold` and `lost` (0 to 1) how close it is.
-- `Pursuit` sends up to 5 cars, 3 at a time, deals out moves (`ram`, `pit`, `block`) and decides. Caught: standing still near a patrol car for 2.4 s. Escaped: nobody within 135 m for 6 s, or nobody left.
-- `Officer` drives one car. It sees the player late, picks a line 10 times a second (`look`), and is shaken by hits (`struck`). Food in `vehicle.splats` on the windscreen blinds it until the wipers have cleared it.
-- Balance with `tests/chase.ts`, a chase on an endless road without a screen. Its driver weaves like a decent player but never throws or dodges, lasts 30 to 100 s and gets away about 1 time in 4.
+- `Pursuit` sends up to 5 cars, 3 at a time, deals out moves (`ram`, `pit`, `block`) and decides. Caught: standing still near a patrol car for 4.5 s, or creeping along beside one for 13 s. Escaped: nobody within 135 m for 6 s, or nobody left.
+- `Officer` drives one car. It sees the player late, picks a line 10 times a second (`look`), and is shaken by hits (`struck`). Food in `vehicle.splats` on the windscreen blinds it until the wipers have cleared it. Hits add up (`fed`): each makes it slower for good, and after about three good ones it pulls over.
+- Police that fall behind speed up (`RUSH`) and everyone tires with time, so a chase rarely lasts longer than two minutes. `tests/chase.ts` runs one on an endless road without a screen. In the real drive, a simulated driver who looks ahead, scrapes walls and never throws gets away about 4 times in 10.
 
 ## How the drive works
 - `Drive` is the act `round.drive`: it starts from a `Handover`, owns the camera in the driver's seat, and sets `outcome`. Without police he is away after 1700 m, 100 s or a wreck. With them (`drive.chase`, the `Pursuit`) their `state` decides. `drive.window` is told each frame after the camera is placed. A new round calls `reset()`, which puts the road back.
