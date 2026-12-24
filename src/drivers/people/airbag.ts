@@ -102,7 +102,7 @@ if (vUnit.z < 0.) {
 }
 diffuseColor.rgb *= 1. - .3 * (1. - smoothstep(.0, .012 + hhW, abs(hhU - .985)));
 vec2 hhC = vUnit.xy * 420.; float hhF = clamp(1.5 - fwidth(hhC.x) * 1.2, 0., 1.);
-diffuseColor.rgb *= 1. - .07 * hhF * (sin(hhC.x) * sin(hhC.y) + 1.);
+diffuseColor.rgb *= 1. - .035 * hhF * (sin(hhC.x) * sin(hhC.y) + 1.);
 `;
 
 /** Draws every airbag that has gone off: a finely divided one near the camera, a coarse one further away. */
