@@ -94,9 +94,9 @@ describe('the instant replay', () => {
     const names = (i: typeof what) => planReplay(i, a.tape, {}, new Vector3(0, 1, 0)).map((p) => p.name);
     expect(names({ strike, smashes: [], bangs: [] })).not.toContain('Airbag');
     const at = new Vector3(-5, 0.5, 0), smashes = [t - 0.05, t + 1.5].map((s) => ({ t: s, car: strike.car, other: null, at, impulse: 9000 }));
-    expect(names({ strike, smashes, bangs: [{ t, car: strike.car }] }).slice(3)).toEqual(['Into the barrier', 'Airbag', 'Into the barrier']);
+    expect(names({ strike, smashes, bangs: [{ t, car: strike.car, glasses: true }] }).slice(3)).toEqual(['Into the barrier', 'Airbag', 'Into the barrier']);
     // The camera stays inside the car, level with the face.
-    const shot = planReplay({ strike, smashes, bangs: [{ t, car: strike.car }] }, a.tape, {}, new Vector3(0, 1, 0)).find((p) => p.name === 'Airbag')!;
+    const shot = planReplay({ strike, smashes, bangs: [{ t, car: strike.car, glasses: true }] }, a.tape, {}, new Vector3(0, 1, 0)).find((p) => p.name === 'Airbag')!;
     a.tape.open(a.ctx); a.tape.seek(a.ctx, t);
     const view = { pos: new Vector3(), look: new Vector3(), fov: 0 }; shot.look(t, 0, view);
     const p = strike.car.toLocal(view.pos, new Vector3()), s = strike.car.spec;

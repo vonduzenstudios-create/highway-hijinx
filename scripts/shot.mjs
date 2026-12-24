@@ -22,7 +22,7 @@ const SCENES = {
   // The instant replay of a washing machine on a bonnet: from the driver's seat, then all of it up to the bridge, then the dab.
   replay: 'hit(); while (game.round.show?.angle?.name !== "The driver") go(1 / 30); go(5)',
   // A car runs into the barrier, and the bag meets the driver's face.
-  airbag: 'game.round.enabled = true; go(2); const v = pick(); throwNear(v); go(0.6); v.place(-1.9, v.position.z, 0.9, 24); go(4); game.round.aftermath(ctx); while (game.round.show && game.round.show.angle?.name !== "Airbag") go(1 / 30); go(3.2)',
+  airbag: 'game.round.enabled = true; go(2); const v = pick(); throwNear(v); go(0.6); v.place(-1.9, v.position.z, 0.9, 24); go(4); game.round.aftermath(ctx); while (game.round.show && game.round.show.angle?.name !== "Airbag") go(1 / 30); go(4.6)',
   dab: 'hit(); while (game.round.phase === "aftermath") go(1 / 30); go(1.2)',
   getaway: 'hit(); while (game.round.phase === "aftermath") go(1 / 30); go(10.8)',
   // A minute of throwing everything at the road: looks for blow-ups.

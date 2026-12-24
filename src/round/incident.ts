@@ -9,7 +9,7 @@ export interface Strike { t: number; item: Item | null; car: Vehicle; at: Vector
 export interface Smash { t: number; car: Vehicle; other: Vehicle | null; at: Vector3; impulse: number }
 
 /** An airbag going off. */
-export interface Bang { t: number; car: Vehicle }
+export interface Bang { t: number; car: Vehicle; /** The driver lost their glasses to it. */ glasses: boolean }
 
 /** What the replay is about: who was hit first, the worst of what followed, and the airbags. */
 export interface Incident { strike: Strike; smashes: Smash[]; bangs: Bang[] }
@@ -32,7 +32,8 @@ export class Witness {
       this.strikes.push({ t: now(), item, car: vehicle, at: point.clone(), impulse, thrown });
     });
     events.on('vehicleCrashed', ({ vehicle, point }) => { this.crashes.push({ t: now(), car: vehicle, at: point.clone() }); });
-    events.on('airbagFired', ({ vehicle }) => { this.bangs.push({ t: now(), car: vehicle }); });
+    events.on('airbagFired', ({ vehicle }) => { this.bangs.push({ t: now(), car: vehicle, glasses: false }); });
+    events.on('airbagHitFace', ({ vehicle, glasses }) => { const b = this.bangs.find((q) => q.car === vehicle); if (b) b.glasses ||= glasses; });
     events.on('vehicleHit', ({ vehicle, other, point, impulse, speed, surface }) => {
       if (impulse < 1200 || speed < 2.5 || surface === 'asphalt' || surface === 'grass') return;
       const same = this.smashes.find((s) => now() - s.t < 1.2 && ((s.car === vehicle && s.other === other) || (s.car === other && s.other === vehicle)));
