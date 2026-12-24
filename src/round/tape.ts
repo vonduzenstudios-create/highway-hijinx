@@ -147,6 +147,11 @@ export class Tape {
     return undefined;
   }
 
+  /** When something of this kind first happened between two moments. */
+  when<K extends keyof GameEvents>(kind: K, from: number, to: number, which: (e: GameEvents[K]) => boolean): number | undefined {
+    return this.cues.find((c) => c.kind === kind && c.t >= from && c.t <= to && which(c.data as GameEvents[K]))?.t;
+  }
+
   /** Where a car was, without drawing it. */
   place(v: Vehicle, t: number, out = new Vector3()): Vector3 | null {
     const f = this.moments[this.index(t)]?.cars.get(v)?.f;

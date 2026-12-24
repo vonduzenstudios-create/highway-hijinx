@@ -8,13 +8,17 @@ export interface Strike { t: number; item: Item | null; car: Vehicle; at: Vector
 /** Two cars, or a car and something solid, meeting hard. */
 export interface Smash { t: number; car: Vehicle; other: Vehicle | null; at: Vector3; impulse: number }
 
-/** What the replay is about: who was hit first, and the worst of what followed. */
-export interface Incident { strike: Strike; smashes: Smash[] }
+/** An airbag going off. */
+export interface Bang { t: number; car: Vehicle }
+
+/** What the replay is about: who was hit first, the worst of what followed, and the airbags. */
+export interface Incident { strike: Strike; smashes: Smash[]; bangs: Bang[] }
 
 /** Keeps notes while the player throws, and picks out what is worth seeing again. */
 export class Witness {
   readonly strikes: Strike[] = [];
   readonly smashes: Smash[] = [];
+  readonly bangs: Bang[] = [];
   private crashes: { t: number; car: Vehicle; at: Vector3 }[] = [];
   private throws = new Map<Item, number>();
 
@@ -28,6 +32,7 @@ export class Witness {
       this.strikes.push({ t: now(), item, car: vehicle, at: point.clone(), impulse, thrown });
     });
     events.on('vehicleCrashed', ({ vehicle, point }) => { this.crashes.push({ t: now(), car: vehicle, at: point.clone() }); });
+    events.on('airbagFired', ({ vehicle }) => { this.bangs.push({ t: now(), car: vehicle }); });
     events.on('vehicleHit', ({ vehicle, other, point, impulse, speed, surface }) => {
       if (impulse < 1200 || speed < 2.5 || surface === 'asphalt' || surface === 'grass') return;
       const same = this.smashes.find((s) => now() - s.t < 1.2 && ((s.car === vehicle && s.other === other) || (s.car === other && s.other === vehicle)));
@@ -37,7 +42,7 @@ export class Witness {
     });
   }
 
-  clear(): void { this.strikes.length = this.smashes.length = this.crashes.length = 0; this.throws.clear(); }
+  clear(): void { this.strikes.length = this.smashes.length = this.bangs.length = this.crashes.length = 0; this.throws.clear(); }
 
   /** The throw that did the most, and up to `max` of the hardest smashes. Only what lies between `from` and `to`. */
   pick(from: number, to: number, max = 2): Incident | null {
@@ -67,7 +72,7 @@ export class Witness {
       if (s.t < strike.t - 0.2) continue;
       if (worst.every((o) => Math.abs(o.t - s.t) > 0.9 || o.at.distanceTo(s.at) > 14)) worst.push(s);
     }
-    return { strike, smashes: worst.sort((a, b) => a.t - b.t) };
+    return { strike, smashes: worst.sort((a, b) => a.t - b.t), bangs: this.bangs.filter((b) => inside(b.t) && b.t > strike.t - 0.2) };
   }
 }
 

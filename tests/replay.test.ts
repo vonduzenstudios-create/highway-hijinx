@@ -89,6 +89,21 @@ describe('the instant replay', () => {
     expect(state(ctx)).toEqual(state(b.ctx));
   }, 60000);
 
+  it('shows an airbag from beside the driver, right after the crash that fired it', () => {
+    const a = round(), what = a.witness.pick(a.tape.start, a.tape.end)!, { strike } = what, t = strike.t + 1;
+    const names = (i: typeof what) => planReplay(i, a.tape, {}, new Vector3(0, 1, 0)).map((p) => p.name);
+    expect(names({ strike, smashes: [], bangs: [] })).not.toContain('Airbag');
+    const at = new Vector3(-5, 0.5, 0), smashes = [t - 0.05, t + 1.5].map((s) => ({ t: s, car: strike.car, other: null, at, impulse: 9000 }));
+    expect(names({ strike, smashes, bangs: [{ t, car: strike.car }] }).slice(3)).toEqual(['Into the barrier', 'Airbag', 'Into the barrier']);
+    // The camera stays inside the car, level with the face.
+    const shot = planReplay({ strike, smashes, bangs: [{ t, car: strike.car }] }, a.tape, {}, new Vector3(0, 1, 0)).find((p) => p.name === 'Airbag')!;
+    a.tape.open(a.ctx); a.tape.seek(a.ctx, t);
+    const view = { pos: new Vector3(), look: new Vector3(), fov: 0 }; shot.look(t, 0, view);
+    const p = strike.car.toLocal(view.pos, new Vector3()), s = strike.car.spec;
+    expect(Math.abs(p.x)).toBeLessThan(s.width / 2 - 0.15); expect(p.y).toBeLessThan(s.height); expect(p.y).toBeGreaterThan(s.beltY - 0.1);
+    a.tape.close(a.ctx);
+  }, 60000);
+
   it('finds nothing to show when nothing was hit', () => {
     expect(new Witness().pick(0, 30)).toBe(null);
   });

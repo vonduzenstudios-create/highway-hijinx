@@ -18,6 +18,9 @@ function offLine(c: Vector3, a: Vector3, b: Vector3): number {
   return t < 0 || t > 0.95 ? Infinity : Math.hypot(a.x + dx * t - c.x, a.z + dz * t - c.z);
 }
 
+/** The nearest lamp post on the median, as `Environment.lamps()` puts them. */
+const lamp = (z: number) => Math.round((z + 1010) / 58) * 58 - 1010;
+
 /** How well a camera at `p` sees `target`: 0 is a clear view, less is worse. `times` holds every car at a few moments. */
 function clearness(p: Vector3, target: Vector3, subjects: readonly Vehicle[], times: readonly Map<Vehicle, Vector3>[]): number {
   let score = 0;
@@ -26,6 +29,8 @@ function clearness(p: Vector3, target: Vector3, subjects: readonly Vehicle[], ti
     if (near < 3.4) score -= subjects.includes(v) ? 2 : 3;
     else if (!subjects.includes(v) && p.y < 4 && offLine(at, p, target) < 1.7) score -= 1.2;
   }
+  // On the median, lamp posts stand every 58 m and the bridge's middle columns are in the way.
+  if (Math.abs(p.x) < 1.5 && (Math.abs(p.z - lamp(p.z)) < 7 || Math.abs(p.z) < BRIDGE.halfWidth + 9)) score -= 3;
   if (p.x * target.x < 0 && p.y < 3) score -= 1.5; // the median barrier is in the way
   if (Math.abs(p.z) < BRIDGE.halfWidth + 2 && p.y > 3.5) score -= 20; // inside the bridge
   if (p.y < 4 && (p.z > 0) !== (target.z > 0) && Math.abs(target.z) > BRIDGE.halfWidth) score -= 0.6;
