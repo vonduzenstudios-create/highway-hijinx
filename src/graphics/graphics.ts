@@ -6,7 +6,7 @@ import { SunLight } from 'three/addons/lights/SunLight.js';
 import { patchChunks } from './chunks';
 import { Post } from './post';
 import { CardClock } from './cardClock';
-import { quality } from './quality';
+import { levelFor, LEVELS, quality, type Level } from './quality';
 import { makeSky, SUN } from './sky';
 import { loadTexture } from './surfaces';
 
@@ -17,6 +17,8 @@ export interface GraphicsOptions {
   shadowSize?: number;
   /** Lowers the drawing resolution when frames come too slowly. Off for scripts that step the clock. */
   adaptive?: boolean;
+  /** How beautiful and how costly. Left out, the graphics card decides. */
+  level?: Level;
 }
 
 /** Owns the renderer, sky, sun and the final image. Post effects live in Post. */
@@ -35,27 +37,32 @@ export class Graphics {
   private scale = 1;
   private last = 0; private times: number[] = []; private warm = 12;
   private readonly clock: CardClock;
+  /** What the graphics card calls itself. Empty when the browser keeps it secret. */
+  readonly card: string;
+  /** Shortest time in milliseconds between two frames, when someone holds them back. Waiting is not slowness. */
+  period = 0;
 
   constructor(canvas: HTMLCanvasElement, private opts: GraphicsOptions = {}) {
     patchChunks();
     // Edges are smoothed in Post, so the canvas itself needs neither that nor depth.
     const r = (this.renderer = new WebGLRenderer({ canvas, antialias: false, depth: false, stencil: false, powerPreference: 'high-performance' }));
-    r.setPixelRatio(opts.pixelRatio ?? Math.min(devicePixelRatio, 1.5));
     r.toneMapping = NoToneMapping;
     r.shadowMap.enabled = true;
     r.shadowMap.type = PCFShadowMap;
     this.post = new Post(r);
-    this.clock = new CardClock(r.getContext() as WebGL2RenderingContext);
+    const gl = r.getContext() as WebGL2RenderingContext, ext = gl.getExtension('WEBGL_debug_renderer_info');
+    this.clock = new CardClock(gl);
+    this.card = String((ext && gl.getParameter(ext.UNMASKED_RENDERER_WEBGL)) ?? '');
     this.scene.fog = new FogExp2(0xffffff, 0.0007); // the colour comes from hhHaze
 
-    const s = this.sun, size = opts.shadowSize ?? 4096;
+    const s = this.sun;
     s.color.setRGB(5.7, 5.05, 4.05);
     s.position.copy(SUN);
     s.castShadow = true;
-    s.shadow.mapSize.set(size, size);
     s.shadow.camera.near = 1; s.shadow.camera.far = 250;
     s.shadow.bias = -0.0001; s.shadow.normalBias = 0; /* see hhShadowLift */ s.shadow.radius = 1.6;
     this.scene.add(s);
+    this.level = opts.level ?? levelFor(this.card);
   }
 
   /** Loads the sky. Runs before the other modules start. */
@@ -96,10 +103,13 @@ export class Graphics {
 
   resize(w: number, h: number): void {
     this.css = { w, h };
+    const { ratio, pixels } = LEVELS[quality.level];
+    const base = this.opts.pixelRatio ?? Math.min(devicePixelRatio, ratio, Math.sqrt(pixels / Math.max(1, w * h)));
+    this.renderer.setPixelRatio(base);
     this.renderer.setSize(w, h, false);
     this.camera.aspect = w / h;
     this.camera.updateProjectionMatrix();
-    const p = this.renderer.getPixelRatio() * this.scale;
+    const p = base * this.scale;
     this.post.resize(w * p, h * p);
   }
 
@@ -111,23 +121,44 @@ export class Graphics {
     s.mapSize.set(n, n); s.map?.dispose(); s.map = null;
   }
 
+  /** How beautiful and how costly the picture is. Can change at any moment. */
+  get level(): Level { return quality.level; }
+  set level(l: Level) {
+    const q = LEVELS[l];
+    quality.level = l; quality.trees = q.trees; quality.grass = q.grass;
+    this.rescale(1);
+    this.shadowSize = this.opts.shadowSize ?? q.shadows;
+    this.post.samples = q.samples; this.post.ambientOcclusion = q.corners;
+    this.savings = this.sacrifices(); this.warm = 12; this.times.length = 0; this.clock.forget();
+  }
+
+  /** Milliseconds the graphics card works on a frame. null while unknown. */
+  get work(): number | null { return this.clock.ms; }
+
   /** Draws at this share of the full resolution. */
   private rescale(share: number): void { this.scale = share; this.resize(this.css.w, this.css.h); }
 
+  private savings: [number, () => void][] = [];
+
   /**
    * What to give up on slower graphics cards, least missed first, and the frame time in milliseconds that calls for it.
-   * Above 30 frames a second only the first few are used.
+   * Above 30 frames a second only the first few are used. The low level has already given up all but sharpness.
    */
-  private readonly savings: [number, () => void][] = [
-    [22, () => { this.shadowSize = Math.min(this.shadowSize, 2048); }],
-    [22, () => this.rescale(0.87)],
-    [31, () => { quality.trees = 32; quality.grass = 0.6; this.post.samples = 2; }],
-    [31, () => this.rescale(0.77)],
-    [31, () => { quality.trees = 20; quality.grass = 0.3; this.post.ambientOcclusion = false; }],
-    [31, () => this.rescale(0.67)],
-    [31, () => { this.shadowSize = Math.min(this.shadowSize, 1024); this.rescale(0.58); }],
-    [36, () => this.rescale(0.5)],
-  ];
+  private sacrifices(): [number, () => void][] {
+    if (quality.level === 'low') return [0.9, 0.8, 0.7, 0.6].map((share) => [22, () => this.rescale(share)]);
+    const shadows = (n: number) => { this.shadowSize = Math.min(this.shadowSize, n); };
+    const scenery = (trees: number, grass: number) => { quality.trees = Math.min(quality.trees, trees); quality.grass = Math.min(quality.grass, grass); };
+    return [
+      [22, () => shadows(2048)],
+      [22, () => this.rescale(0.87)],
+      [31, () => { scenery(32, 0.6); this.post.samples = Math.min(this.post.samples, 2); }],
+      [31, () => this.rescale(0.77)],
+      [31, () => { scenery(20, 0.3); this.post.ambientOcclusion = false; }],
+      [31, () => this.rescale(0.67)],
+      [31, () => { shadows(1024); this.rescale(0.58); }],
+      [36, () => this.rescale(0.5)],
+    ];
+  }
 
   /**
    * Keeps the game moving on weaker graphics cards. Every half second it looks at the typical frame and gives up
@@ -139,15 +170,18 @@ export class Graphics {
     if (dt > 1000 || this.warm-- > 0) { this.times.length = 0; return; } // a hidden tab, or shaders still being prepared
     this.times.push(dt);
     if (this.times.length < 6 || this.times.reduce((a, b) => a + b) < 500) return;
-    const typical = this.times.sort((a, b) => a - b)[this.times.length >> 1], ms = this.clock.ms === null ? typical : Math.min(typical, this.clock.ms);
+    // Held back to a steady pace, only frames that come later than asked say that something is slow.
+    const middle = this.times.sort((a, b) => a - b)[this.times.length >> 1], { work } = LEVELS[quality.level];
+    const slow = this.clock.ms !== null ? Math.min(middle, this.clock.ms) : middle > this.period * 1.2 ? middle : 0;
     this.times.length = 0;
-    let steps = Math.max(1, Math.round(Math.log2(ms / 30) * 2));
-    while (steps-- > 0 && this.savings.length && ms > this.savings[0][0]) { this.savings.shift()![1](); this.warm = 6; this.clock.forget(); }
+    let steps = Math.max(1, Math.round(Math.log2(slow / Math.min(30, work)) * 2));
+    while (steps-- > 0 && this.savings.length && slow > Math.min(work, this.savings[0][0])) { this.savings.shift()![1](); this.warm = 6; this.clock.forget(); }
   }
 
-  draw(): void {
+  /** Draws the picture. `alone` is for a single one while the game stands still, which says nothing about speed. */
+  draw(alone = false): void {
     if (!this.envDone) { this.envDone = true; this.captureSurroundings(); }
-    if (!this.opts.adaptive) { this.post.render(this.scene, this.camera); return; }
+    if (alone || !this.opts.adaptive) { this.post.render(this.scene, this.camera); return; }
     this.adapt();
     this.clock.around(() => this.post.render(this.scene, this.camera));
   }

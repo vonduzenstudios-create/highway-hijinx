@@ -102,8 +102,11 @@ export class Player implements System {
       if (e.code === 'KeyR') this.onReset?.();
     });
     addEventListener('keyup', (e) => { this.keys.delete(e.code); if (e.code === 'Space') this.release(ctx); });
-    addEventListener('blur', () => { this.keys.clear(); this.charging = this.zooming = false; });
+    addEventListener('blur', () => this.letGo());
   }
+
+  /** Forgets every key and button held down, without throwing. */
+  letGo(): void { this.keys.clear(); this.charging = this.zooming = false; this.charge = 0; }
 
   select(i: number): void {
     this.selected = (i + CATALOG.length) % CATALOG.length;

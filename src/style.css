@@ -14,8 +14,4 @@ html, body { margin: 0; height: 100%; overflow: hidden; background: #aebfcc; col
 body .rd-hint { bottom: 132px; }
 @media (prefers-reduced-motion: reduce) { #items .row, #items button { transition: none; } }
 #slow { position: fixed; top: 18px; left: 0; right: 0; text-align: center; text-shadow: 0 1px 4px #000a; pointer-events: none; }
-#intro { position: fixed; left: 0; right: 0; top: 12%; text-align: center; text-shadow: 0 2px 14px #000b; pointer-events: none; transition: opacity .6s; padding: 0 16px; }
-#intro.gone { opacity: 0; }
-#intro h1 { font-size: clamp(38px, 7vw, 76px); line-height: 1; margin: 0 0 14px; font-weight: 700; letter-spacing: -.01em; }
-#intro p { margin: 4px 0; font-size: 17px; }
 #loading { position: fixed; inset: 0; display: grid; place-items: center; background: #1b2229; font-size: 18px; padding: 20px; text-align: center; }

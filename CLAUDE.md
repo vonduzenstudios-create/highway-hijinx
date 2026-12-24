@@ -4,9 +4,9 @@ Three.js + TypeScript + Vite, WebGL 2. The goal is photoreal looks, realistic cr
 
 ## Commands
 - `npm run check` runs types, tests and the build. CI runs the same on every PR.
-- `npm run build && npm run shot shots close wall` saves pictures of named scenes (`SCENES` in `scripts/shot.mjs`), or pass your own code as the scene. It fails on shader errors, page errors or NaN positions. Look at the pictures after any visual change. It uses software rendering, so ignore its draw speed.
+- `npm run build && npm run shot shots close wall` saves pictures of named scenes (`SCENES` in `scripts/shot.mjs`), or pass your own code as the scene. It fails on shader errors, page errors or NaN positions. Look at the pictures after any visual change. `LEVEL=low` in front draws at that graphics level. It uses software rendering, so ignore its draw speed.
 - Every merge to `main` is checked and published to https://vonduzenstudios-create.github.io/highway-hijinx/ by `.github/workflows/pages.yml`. The site sits in a subfolder, so load files by relative path.
-- Page options: `?seed=7` replays the same traffic, `?pr=1` sets pixel ratio, `?manual` stops the clock so scripts step it, and turns rounds off unless you add `?rounds`. `window.game` is the running game.
+- Page options: `?seed=7` replays the same traffic, `?pr=1` sets pixel ratio, `?manual` stops the clock so scripts step it, and turns rounds off unless you add `?rounds`. `?level=low` picks a graphics level; `?manual` and `?measure` use high unless told. `window.game` is the running game.
 
 ## Who owns what
 Work is split across parallel threads. Stay in your folders. If you need a change elsewhere, keep it small and additive.
@@ -16,8 +16,9 @@ Work is split across parallel threads. Stay in your folders. If you need a chang
 | Graphics and environment | `src/graphics`, `src/world`, `src/assets` | `Graphics`, `Post` (`post.ts`), `Environment`, `worldMaterial()` (`materials.ts`), `Woods` |
 | Vehicles, damage, crash physics | `src/physics`, `src/vehicles` | `PhysicsWorld`, `SoftBody`, `Vehicle`, `DamageSystem`, `shape.ts`, `carMaterial.ts` |
 | Drivers | `src/drivers` | `DriverBrain.think()`, `Person`, `DriverFigures`, `people/` |
-| Throwing, items, effects, sound, HUD | `src/throwing`, `src/fx`, `src/main.ts`, `src/style.css` | `CATALOG`, `ItemSystem`, `Player`, `Effects`, `GameAudio` |
+| Throwing, items, effects, sound, HUD | `src/throwing`, `src/fx`, `src/style.css` | `CATALOG`, `ItemSystem`, `Player`, `Effects`, `GameAudio` |
 | Rounds, instant replay, getaway | `src/round` | `RoundSystem`, `rules.ts` (pacing, bust odds), `shots.ts` (camera moves), `Getaway`, `Bust`, `Runner`, `Figure`, `Cop` |
+| Menu, settings, main loop | `src/menu`, `src/main.ts` | `Menu`, `Settings`, `Pace` |
 | Shared | `src/core`, `src/game.ts`, `src/world/road.ts` | `GameContext`, `System`, `GameEvents` |
 
 ## How modules talk
@@ -69,8 +70,15 @@ Work is split across parallel threads. Stay in your folders. If you need a chang
 - Assets come from `scripts/bake-assets.py`; list new ones in `CREDITS.md`. Use CC0 or MIT only.
 - Draw order (`renderOrder`): cars, then road and bridge, then tree pictures nearest first, then sky, so hidden pixels are not shaded. Keep it when adding large things.
 - `hhN()` and `hhF()` read a small noise texture. A shader that uses `NOISE` needs `NOISE_MAP` as `hhNoiseMap`.
-- On slow graphics cards `adapt()` gives things up in the order of `savings` in `graphics.ts`, to stay above 30 frames a second. Off with `?manual`.
+- `LEVELS` in `quality.ts` says what low, medium and high draw. Assign `Graphics.level` to change it at any moment. `quality.level` is set before anything loads. `levelFor()` guesses the first level from the name of the graphics card, low when unsure. New costly work needs a cheap answer for low: Matthew's laptop has a built-in graphics chip and shuts off from heat.
+- On slow graphics cards `adapt()` goes below the level in the order of `sacrifices()` in `graphics.ts`, to stay above 30 frames a second, and on low to leave the card idle about half the time. Off with `?manual`.
 - `?measure` times the picture with each part left out, on the card at hand, and shows a table. Run it before and after changes that cost speed. Software rendering ranks costs differently from a real card.
+
+## How the menu and the main loop work
+- `main.ts` runs the loop only while the menu is closed. Opening it (Esc, losing the mouse, switching window or tab) stops drawing, simulation and sound altogether. One still picture stays behind it, redrawn only when a setting or the window size changes, with `gfx.draw(true)`.
+- `Pace` skips screen refreshes to hold the frame rate chosen. Everything done per frame gets rarer with it; crash physics keeps its 1/960 s steps. `gfx.period` tells `adapt()` that the waiting is on purpose.
+- While the menu is open it swallows keys, wheel and mouse at the window, so game code can listen there without asking whether the game is paused.
+- Settings are kept in the browser (`settings.ts`). A new one needs a line in `Settings`, `parse()` and `Menu`.
 
 ## How items, effects and sound work
 - An item is rigid. `crush` (newtons) makes it soft metal: `Item.crumple()` turns the energy of a blow into a dent, in the model and in its collision spheres. `sheds` names model parts that fly off, `breakAt` and `breaks` split it with `fracture.ts`, `spill` is what leaks out. Pieces over about a kilo stay real physics items (`id: 'piece'`), lighter ones go to `Effects`.

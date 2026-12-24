@@ -1,0 +1,84 @@
+import './menu.css';
+import type { Level } from '../graphics/quality';
+import { rateFor, type Settings } from './settings';
+
+const LEVELS: [Level, string, string][] = [
+  ['low', 'Low', 'Runs coolest. Best for laptops without a graphics card of their own.'],
+  ['medium', 'Medium', 'Sharper, with softer shadows. Works a laptop harder.'],
+  ['high', 'High', 'Everything on. Needs a real graphics card, and will heat up a weak laptop.'],
+];
+const RATES: [number, string][] = [[30, '30 fps'], [60, '60 fps'], [0, 'No limit']];
+const HELP: [string, string][] = [
+  ['Left mouse', 'Hold to wind up, let go to throw. Five a round'], ['Right mouse', 'Zoom'], ['Scroll', 'Pick what to throw'], ['W A S D', 'Walk the bridge'],
+  ['Q', 'Slow motion'], ['E', 'Go to the replay'], ['R', 'New round'], ['Esc', 'Pause, and this menu'],
+];
+
+const el = <K extends keyof HTMLElementTagNameMap>(tag: K, cls = '', ...kids: (Node | string)[]): HTMLElementTagNameMap[K] => {
+  const e = document.createElement(tag); if (cls) e.className = cls; e.append(...kids); return e;
+};
+
+/** The road sign the game opens with, and pauses to. */
+export class Menu {
+  /** False while the game runs. */
+  open = true;
+  onPlay?: () => void;
+  onChange?: (s: Settings) => void;
+  private readonly root = el('div');
+  private readonly title = el('h1', '', 'Highway Hijinx');
+  private readonly go = el('button', 'mn-go', 'Pouring the asphalt…');
+  private readonly note = el('p', 'mn-note');
+  private rates!: HTMLElement;
+
+  constructor(public settings: Settings) {
+    this.root.id = 'menu';
+    this.go.type = 'button'; this.go.disabled = true;
+    this.go.addEventListener('click', () => this.onPlay?.());
+    this.note.setAttribute('aria-live', 'polite');
+    this.rates = this.choice('Frame rate', 'fps', RATES, () => this.settings.fps, (fps) => this.change({ fps }));
+    const levels = this.choice('Graphics', 'level', LEVELS, () => this.settings.level, (level) => this.change({ level, fps: rateFor(level) }));
+    const meter = el('input'); meter.type = 'checkbox'; meter.checked = this.settings.meter;
+    meter.addEventListener('change', () => this.change({ meter: meter.checked }));
+    const help = el('dl');
+    for (const [k, v] of HELP) help.append(el('dt', '', k), el('dd', '', v));
+    const sign = el('main', 'mn-sign', this.title, this.go, levels, this.note, this.rates, el('label', 'mn-tick', meter, 'Show frame rate while playing'), help);
+    this.root.append(sign);
+    document.body.append(this.root);
+    document.body.classList.add('paused');
+    this.show();
+
+    // Nothing pressed in here may reach the game. The keys still work the buttons, which needs no listener.
+    for (const t of ['keydown', 'pointerdown', 'pointermove', 'wheel'] as const) addEventListener(t, (e) => { if (this.open) e.stopImmediatePropagation(); }, { capture: true });
+  }
+
+  /** The game is loaded. */
+  ready(): void { this.go.disabled = false; this.go.textContent = 'Play'; this.go.focus({ preventScroll: true }); }
+
+  fail(why: string): void { this.go.remove(); this.note.textContent = why; }
+
+  pause(): void {
+    this.open = true;
+    this.title.textContent = 'Paused'; this.go.textContent = 'Resume';
+    this.root.hidden = false; document.body.classList.add('paused');
+    this.go.focus({ preventScroll: true });
+  }
+
+  close(): void { this.open = false; this.root.hidden = true; document.body.classList.remove('paused'); }
+
+  private change(s: Partial<Settings>): void { this.settings = { ...this.settings, ...s }; this.show(); this.onChange?.(this.settings); }
+
+  private show(): void {
+    this.note.textContent = LEVELS.find(([l]) => l === this.settings.level)![2];
+    for (const i of this.rates.querySelectorAll('input')) i.checked = i.value === String(this.settings.fps);
+  }
+
+  /** A row of choices, one of them picked. */
+  private choice<T extends string | number>(name: string, key: string, list: [T, string, string?][], now: () => T, pick: (v: T) => void): HTMLElement {
+    const row = el('div', 'mn-row');
+    for (const [v, text] of list) {
+      const i = el('input'); i.type = 'radio'; i.name = key; i.value = String(v); i.checked = now() === v;
+      i.addEventListener('change', () => pick(v));
+      row.append(el('label', '', i, el('span', '', text)));
+    }
+    return el('fieldset', '', el('legend', '', name), row);
+  }
+}

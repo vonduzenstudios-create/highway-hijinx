@@ -1,0 +1,43 @@
+import { describe, expect, it } from 'vitest';
+import { levelFor } from '../src/graphics/quality';
+import { Pace } from '../src/menu/pace';
+import { parse } from '../src/menu/settings';
+
+describe('frame rate cap', () => {
+  const drawn = (fps: number, hz: number, slip = 0) => {
+    const p = new Pace(fps); let n = 0;
+    for (let i = 0; i < hz * 10; i++) if (p.ready((i * 1000) / hz + (i % 2 ? slip : -slip))) n++;
+    return n / 10;
+  };
+  it('holds 30 and 60 on any screen', () => {
+    for (const hz of [60, 75, 120, 144, 165]) {
+      expect(drawn(30, hz, 0.8)).toBeCloseTo(30, 0);
+      expect(drawn(60, hz, 0.8)).toBeCloseTo(60, 0);
+      expect(drawn(0, hz)).toBe(hz);
+    }
+  });
+  it('draws at once after a long pause, and only one frame', () => {
+    const p = new Pace(30);
+    p.ready(0);
+    expect([60000, 60010, 60033.4].map((t) => p.ready(t))).toEqual([true, false, true]);
+  });
+});
+
+describe('graphics level for a card', () => {
+  const card = (name: string) => levelFor(`ANGLE (Vendor, ${name} (0x00001638) Direct3D11 vs_5_0 ps_5_0, D3D11)`);
+  it('starts chips built into the processor, and unknown ones, on low', () => {
+    for (const n of ['AMD Radeon(TM) Graphics', 'AMD Radeon Graphics', 'AMD Radeon RX Vega 11 Graphics', 'AMD Radeon 780M Graphics', 'Intel(R) Iris(R) Xe Graphics', 'Intel(R) Arc(TM) 140V GPU', 'SwiftShader', 'NVIDIA GeForce MX450'])
+      expect(card(n), n).toBe('low');
+    expect(levelFor('')).toBe('low');
+  });
+  it('gives real cards more', () => {
+    for (const n of ['NVIDIA GeForce RTX 3060', 'AMD Radeon RX 6700 XT']) expect(card(n), n).toBe('high');
+    for (const n of ['NVIDIA GeForce RTX 3060 Laptop GPU', 'AMD Radeon RX 6600M', 'NVIDIA GeForce GTX 1660', 'Intel(R) Arc(TM) A770 Graphics', 'Apple M2']) expect(card(n), n).toBe('medium');
+  });
+});
+
+it('keeps only sensible saved settings', () => {
+  expect(parse('{"level":"low","fps":30,"meter":true}')).toEqual({ level: 'low', fps: 30, meter: true });
+  expect(parse('{"level":"ultra","fps":7}')).toEqual({});
+  for (const t of [null, '', '5', 'null', '{']) expect(parse(t)).toEqual({});
+});

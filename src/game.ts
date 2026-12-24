@@ -3,7 +3,7 @@ import { mulberry, type GameContext, type System } from './core/context';
 import { DriverSystem } from './drivers/drivers';
 import { GameAudio } from './fx/audio';
 import { Effects } from './fx/effects';
-import { Graphics } from './graphics/graphics';
+import { Graphics, type GraphicsOptions } from './graphics/graphics';
 import { H, PhysicsWorld } from './physics/world';
 import { RoundSystem } from './round/round';
 import { CATALOG } from './throwing/catalog';
@@ -16,7 +16,7 @@ import { Environment } from './world/environment';
 /** Most substeps in one frame. Past this the game slows down instead of stuttering. */
 const MAX_SUBSTEPS = 40;
 
-export interface GameOptions { seed?: number; pixelRatio?: number; shadowSize?: number; adaptive?: boolean }
+export interface GameOptions extends GraphicsOptions { seed?: number }
 
 /** Wires the modules together and runs the clock. */
 export class Game {
