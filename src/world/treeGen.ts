@@ -67,6 +67,7 @@ export function growTree(k: TreeKind): TreeModel {
   const queue: Branch[] = [{ p: new Vector3(), q: new Quaternion(), length: k.length[0], r: k.radius[0], level: 0, sections: k.sections[0], segments: k.segments[0] }];
 
   const twig = (p: Vector3, q: Quaternion) => {
+    if (p.y * k.scale < 3.4) return; // people walk under these
     const s = k.twigs.size * (1 + between(-k.twigs.vary, k.twigs.vary));
     for (const turn of [0, Math.PI / 2]) {
       const qq = q.clone().multiply(new Quaternion().setFromAxisAngle(UP, turn)), n = new Vector3(0, 0, 1).applyQuaternion(qq), i = leaves.pos.length / 3;

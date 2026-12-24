@@ -101,6 +101,7 @@ export class Woods {
     for (let i = 0; i < 5200; i++) {
       const s = r() < 0.5 ? -1 : 1, x = s * (30 + r() * 62), z = -620 + r() * 1000, e = woods(x, z);
       if (Math.abs(z) < 12 || e < -3 || (e > 9 && r() < 0.72)) continue;
+      if (Math.abs(z) < 85 && (e > 0 || r() < 0.4)) continue; // the getaway runs through here
       add(x, z, 1.7, 0.13 + r() * 0.17, Math.floor(r() * 3), 0.33);
     }
     // A few on their own out on the verge.
@@ -128,7 +129,7 @@ export class Woods {
           .replace('#include <color_fragment>', '#include <color_fragment>\n diffuseColor.rgb *= .55 + .45 * vShade;')
           .replace('#include <normal_fragment_begin>', '#include <normal_fragment_begin>\n normal = normalize(vNormal);')
           .replace('#include <lights_fragment_end>', THROUGH(0.75))
-          .replace('#include <aomap_fragment>', 'reflectedLight.indirectDiffuse *= .45 + .55 * vShade; reflectedLight.indirectSpecular *= .15 + .45 * vShade; reflectedLight.directSpecular *= .6 * vShade;\n#include <aomap_fragment>');
+          .replace('#include <aomap_fragment>', 'reflectedLight.indirectDiffuse *= .45 + .55 * vShade; reflectedLight.indirectSpecular *= .05 + .30 * vShade; reflectedLight.directSpecular *= .6 * vShade;\n#include <aomap_fragment>');
       };
       mat.customProgramCacheKey = () => `tree-${leafy}`;
     };

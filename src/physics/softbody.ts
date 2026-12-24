@@ -43,6 +43,9 @@ export interface SoftBodyDef {
   owner?: unknown;
 }
 
+/** Yield force gained per unit of strain a beam has been through. */
+const HARDEN = 2;
+
 let nextId = 1;
 const scratch = new Float64Array(6);
 
@@ -70,6 +73,8 @@ export class SoftBody {
   readonly beamLen0: Float64Array;
   readonly beamYield: Float64Array;
   readonly beamBreak: Float64Array;
+  /** Metres each beam has been bent in total, back and forth. Worked metal hardens. */
+  readonly beamWork: Float64Array;
 
   readonly rigid: boolean;
   readonly skin: Int32Array;
@@ -117,6 +122,7 @@ export class SoftBody {
     this.beamLen0 = new Float64Array(nb);
     this.beamYield = new Float64Array(nb);
     this.beamBreak = new Float64Array(nb);
+    this.beamWork = new Float64Array(nb);
     def.beams.forEach((b, i) => {
       this.beamA[i] = b.a;
       this.beamB[i] = b.b;
@@ -206,9 +212,7 @@ export class SoftBody {
     for (let i = 0; i < n; i++) {
       const k = i * 3, m = 1 / invMass[i], X = x[k] - c[0], Y = x[k + 1] - c[1], Z = x[k + 2] - c[2];
       const a = v[k] - c[3], b = v[k + 1] - c[4], d = v[k + 2] - c[5];
-      // Each sphere's own spin inertia keeps long thin shapes well behaved.
-      const s = 0.4 * this.radius[i] * this.radius[i];
-      xx += m * (Y * Y + Z * Z + s); yy += m * (X * X + Z * Z + s); zz += m * (X * X + Y * Y + s);
+      xx += m * (Y * Y + Z * Z); yy += m * (X * X + Z * Z); zz += m * (X * X + Y * Y);
       xy -= m * X * Y; xz -= m * X * Z; yz -= m * Y * Z;
       lx += m * (Y * d - Z * b); ly += m * (Z * a - X * d); lz += m * (X * b - Y * a);
     }
@@ -220,6 +224,58 @@ export class SoftBody {
       const k = i * 3, X = x[k] - c[0], Y = x[k + 1] - c[1], Z = x[k + 2] - c[2];
       v[k] = c[3] + wy * Z - wz * Y; v[k + 1] = c[4] + wz * X - wx * Z; v[k + 2] = c[5] + wx * Y - wy * X;
     }
+  }
+
+  /** Centre and inverse inertia of a rigid body's current pose. Call before pushing it about. */
+  private rc = new Float64Array(3);
+  private ri = new Float64Array(6);
+  readPose(): void {
+    const { x, invMass, n, rc, ri } = this;
+    let cx = 0, cy = 0, cz = 0;
+    for (let i = 0; i < n; i++) { const k = i * 3, m = 1 / invMass[i]; cx += x[k] * m; cy += x[k + 1] * m; cz += x[k + 2] * m; }
+    cx /= this.mass; cy /= this.mass; cz /= this.mass;
+    let xx = 0, yy = 0, zz = 0, xy = 0, xz = 0, yz = 0;
+    for (let i = 0; i < n; i++) {
+      const k = i * 3, m = 1 / invMass[i], X = x[k] - cx, Y = x[k + 1] - cy, Z = x[k + 2] - cz;
+      xx += m * (Y * Y + Z * Z); yy += m * (X * X + Z * Z); zz += m * (X * X + Y * Y);
+      xy -= m * X * Y; xz -= m * X * Z; yz -= m * Y * Z;
+    }
+    const A = yy * zz - yz * yz, B = xz * yz - xy * zz, C = xy * yz - xz * yy, det = xx * A + xy * B + xz * C;
+    rc[0] = cx; rc[1] = cy; rc[2] = cz;
+    ri[0] = A / det; ri[1] = (xx * zz - xz * xz) / det; ri[2] = (xx * yy - xy * xy) / det;
+    ri[3] = B / det; ri[4] = C / det; ri[5] = (xy * xz - xx * yz) / det;
+  }
+
+  /** How easily node i moves along a unit direction: 1/kg. A rigid body answers as a whole. */
+  mobility(i: number, nx: number, ny: number, nz: number): number {
+    if (!this.rigid) return this.invMass[i];
+    const { x, rc, ri } = this, k = i * 3, X = x[k] - rc[0], Y = x[k + 1] - rc[1], Z = x[k + 2] - rc[2];
+    const a = Y * nz - Z * ny, b = Z * nx - X * nz, c = X * ny - Y * nx;
+    return 1 / this.mass + a * a * ri[0] + b * b * ri[1] + c * c * ri[2] + 2 * (a * b * ri[3] + a * c * ri[4] + b * c * ri[5]);
+  }
+
+  /**
+   * Pushes node i by j (kg·m). With `shift` the start of the substep moves along, so the push
+   * changes where the body is but not how fast it goes.
+   */
+  push(i: number, jx: number, jy: number, jz: number, shift: boolean): void {
+    const { x, xp } = this;
+    if (!this.rigid) {
+      const k = i * 3, w = this.invMass[i];
+      x[k] += jx * w; x[k + 1] += jy * w; x[k + 2] += jz * w;
+      if (shift) { xp[k] += jx * w; xp[k + 1] += jy * w; xp[k + 2] += jz * w; }
+      return;
+    }
+    const { rc, ri } = this, q = i * 3, X = x[q] - rc[0], Y = x[q + 1] - rc[1], Z = x[q + 2] - rc[2];
+    const a = Y * jz - Z * jy, b = Z * jx - X * jz, c = X * jy - Y * jx;
+    const wx = ri[0] * a + ri[3] * b + ri[4] * c, wy = ri[3] * a + ri[1] * b + ri[5] * c, wz = ri[4] * a + ri[5] * b + ri[2] * c, im = 1 / this.mass;
+    for (let k = 0; k < x.length; k += 3) {
+      const px = x[k] - rc[0], py = x[k + 1] - rc[1], pz = x[k + 2] - rc[2];
+      const dx = jx * im + wy * pz - wz * py, dy = jy * im + wz * px - wx * pz, dz = jz * im + wx * py - wy * px;
+      x[k] += dx; x[k + 1] += dy; x[k + 2] += dz;
+      if (shift) { xp[k] += dx; xp[k + 1] += dy; xp[k + 2] += dz; }
+    }
+    rc[0] += jx * im; rc[1] += jy * im; rc[2] += jz * im;
   }
 
   updateBounds(dt: number): void {
@@ -239,7 +295,7 @@ export class SoftBody {
   }
 
   solveBeams(h: number): void {
-    const { x, invMass, beamA, beamB, beamLen, beamLen0, beamYield, beamBreak } = this;
+    const { x, invMass, beamA, beamB, beamLen, beamLen0, beamYield, beamBreak, beamWork } = this;
     const h2 = h * h;
     let yielded = false;
     for (let i = 0; i < beamA.length; i++) {
@@ -252,7 +308,7 @@ export class SoftBody {
       const wa = invMass[a], wb = invMass[b];
       let lambda = (d - L) / (wa + wb);
       const L0 = beamLen0[i], ratio = d / L0;
-      let fy = beamYield[i];
+      let fy = beamYield[i] * (1 + (HARDEN * beamWork[i]) / L0);
       // Squashed metal bottoms out; stretched metal is stronger than buckling metal.
       if (d < L) { if (ratio < 0.55) { const q = (0.55 - ratio) * 6; fy *= 1 + q * q * 6; } }
       else fy *= 3 + (ratio > 1.15 ? (ratio - 1.15) * 60 : 0);
@@ -264,6 +320,7 @@ export class SoftBody {
         const slip = (full - lambda) * (wa + wb);
         beamLen[i] = Math.max(L + slip, L0 * 0.12);
         this.crushEnergy += Math.abs(slip) * fy;
+        beamWork[i] += Math.abs(slip);
         yielded = true;
         if (ratio - 1 > beamBreak[i]) { beamLen[i] = -1; continue; }
       }

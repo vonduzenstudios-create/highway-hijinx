@@ -5,6 +5,7 @@ import { GameAudio } from './fx/audio';
 import { Effects } from './fx/effects';
 import { Graphics } from './graphics/graphics';
 import { H, PhysicsWorld } from './physics/world';
+import { RoundSystem } from './round/round';
 import { CATALOG } from './throwing/catalog';
 import { ItemSystem } from './throwing/items';
 import { Player } from './throwing/player';
@@ -27,17 +28,21 @@ export class Game {
   readonly damage = new DamageSystem();
   readonly items = new ItemSystem();
   readonly player = new Player(this.items);
+  /** After the player, so it can take over the camera; before effects and sound, which follow it. */
+  readonly round: RoundSystem;
   readonly effects = new Effects();
   readonly audio = new GameAudio();
   readonly catalog = CATALOG;
   /** Run order matters: drivers decide, traffic moves, then damage reads the contacts. */
-  private systems: System[] = [this.environment, this.drivers, this.traffic, this.damage, this.items, this.player, this.effects, this.audio];
+  private systems: System[];
   private owed = 0;
   /** Milliseconds the last frame spent on simulation. */
   simMs = 0;
 
   constructor(canvas: HTMLCanvasElement, opts: GameOptions = {}) {
     this.gfx = new Graphics(canvas, opts);
+    this.round = new RoundSystem({ player: this.player, environment: this.environment, gfx: this.gfx, restart: () => this.reset() });
+    this.systems = [this.environment, this.drivers, this.traffic, this.damage, this.items, this.player, this.round, this.effects, this.audio];
     this.ctx = {
       scene: this.gfx.scene, camera: this.gfx.camera, renderer: this.gfx.renderer, events: new EventBus(), physics: new PhysicsWorld(),
       vehicles: [], items: [], time: 0, timeScale: 1, random: mulberry(opts.seed ?? (Math.random() * 1e9) | 0),
@@ -72,8 +77,10 @@ export class Game {
     if (draw) this.gfx.draw();
   }
 
+  /** A fresh road: new traffic, nothing broken, nothing lying about. */
   reset(): void {
     this.items.clear(this.ctx);
-    this.traffic.clearWrecks(this.ctx);
+    this.traffic.restart(this.ctx);
+    this.effects.clear();
   }
 }

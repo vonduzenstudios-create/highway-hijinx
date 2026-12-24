@@ -99,7 +99,7 @@ export class Post {
             vec2 q = vUv + vec2(cos(th) / uAspect, sin(th)) * k * reach;
             float e = eye(q), ce = uFocus.y * clamp(abs(e - uFocus.x) / e, 0., 1.);
             float take = smoothstep(0., .0015, (e > d ? min(coc, ce) : ce) - k * reach + .0008);
-            c += lit(q) * take; w += take;
+            c += min(lit(q), 6.) * take; w += take;
           }
           c /= w;
         } else {

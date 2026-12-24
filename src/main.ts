@@ -10,7 +10,8 @@ const num = (k: string) => (params.has(k) ? Number(params.get(k)) : undefined);
 
 async function boot(): Promise<void> {
   const game = new Game($<HTMLCanvasElement>('view'), { seed: num('seed'), pixelRatio: num('pr'), shadowSize: num('shadow'), adaptive: !manual });
-  const { ctx, player } = game;
+  const { ctx, player, round } = game;
+  round.enabled = !manual || params.has('rounds');
   await game.init();
   Object.assign(window, { game });
 
@@ -26,7 +27,7 @@ async function boot(): Promise<void> {
   player.onSelect(player.selected);
   let slow = false;
   player.onSlow = () => { slow = !slow; $('slow').hidden = !slow; };
-  player.onReset = () => game.reset();
+  player.onReset = () => round.next(ctx);
   const hide = () => $('intro').classList.add('gone');
   addEventListener('pointerdown', hide, { once: true }); addEventListener('keydown', hide, { once: true });
 
@@ -39,6 +40,7 @@ async function boot(): Promise<void> {
   game.gfx.renderer.setAnimationLoop(() => {
     const now = performance.now(), dt = Math.min(0.1, (now - last) / 1000);
     last = now;
+    if (round.cinematic && slow) player.onSlow!();
     ctx.timeScale += ((slow ? 0.14 : 1) - ctx.timeScale) * Math.min(1, dt * 9);
     game.frame(dt);
     $('charge').style.transform = `scaleX(${player.charge})`;

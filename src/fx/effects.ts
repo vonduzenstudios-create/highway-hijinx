@@ -27,6 +27,11 @@ class Chunks {
     this.size[i] = size; this.life[i] = life; this.spin[i * 2] = r() * 6; this.spin[i * 2 + 1] = 5 + r() * 25;
     this.mesh.setColorAt(i, col.set(color)); this.mesh.instanceColor!.needsUpdate = true;
   }
+  clear(): void {
+    this.life.fill(0); M.makeScale(0, 0, 0);
+    for (let i = 0; i < this.cap; i++) this.mesh.setMatrixAt(i, M);
+    this.mesh.instanceMatrix.needsUpdate = true;
+  }
   update(dt: number): void {
     for (let i = 0; i < this.cap; i++) {
       if (this.life[i] <= 0) continue;
@@ -95,6 +100,7 @@ class Sprites {
     this.life[i] = this.total[i] = life; this.grow[i] = grow; this.rad[i] = size; this.alpha[i] = alpha;
     col.set(color); this.b.setXYZW(i, col.r, col.g, col.b, 0); this.c.setW(i, r() * 6.28);
   }
+  clear(): void { this.life.fill(0); }
   update(dt: number): void {
     const f = Math.exp(-this.drag * dt);
     for (let i = 0; i < this.cap; i++) {
@@ -178,6 +184,9 @@ export class Effects implements System {
       for (let i = 0; i < 9; i++) this.sparks.add(point, v.velocity.x * 0.6 + rnd(4), 1 + r() * 3, v.velocity.z * 0.6 + rnd(4), 0.012, 0, 0.25 + r() * 0.3, 0xffb060, 1, r);
     });
   }
+
+  /** Sweeps up everything left over from the last round. */
+  clear(): void { for (const s of [this.glass, this.bits, this.wet, this.smoke, this.sparks]) s.clear(); }
 
   render(ctx: GameContext, dt: number): void {
     if (!dt) return;

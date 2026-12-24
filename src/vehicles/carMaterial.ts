@@ -44,6 +44,7 @@ varying vec3 vPaint;
 varying vec4 vLamps;   // brake, left blinker, right blinker, headlights
 varying vec4 vHurt;    // cracked bits, broken bits, local crumple, dent
 varying float vPart;
+varying float vDead;    // smashed lamps, bits
 
 vec3 hhNode(float i, float j, float k) { return texelFetch(uNodes, ivec2(int(i + ${NX}.0 * (j + ${NY}.0 * k)), int(aSlot)), 0).xyz; }
 vec3 hhRest(float i, float j, float k) { return texelFetch(uRest, ivec2(int(i + ${NX}.0 * (j + ${NY}.0 * k)), 0), 0).xyz; }
@@ -99,6 +100,7 @@ hhDeform(position, normal, hhP, hhN);
 vec3 objectNormal = hhN;
 vRest = position; vRestN = normal; vPaint = aColor; vPart = aPart;
 vLamps = texelFetch(uNodes, ivec2(${STATE}, int(aSlot)), 0);
+vDead = texelFetch(uNodes, ivec2(${STATE + 1}, int(aSlot)), 0).w;
 `;
 
 const fragmentHead = /* glsl */ `
@@ -108,6 +110,7 @@ varying vec3 vPaint;
 varying vec4 vLamps;
 varying vec4 vHurt;
 varying float vPart;
+varying float vDead;    // smashed lamps, bits
 uniform vec4 uCutA;   // cowl, roofFront, roofRear, deck
 uniform vec4 uCutB;   // cowlY, height, deckY, beltY
 uniform vec4 uCutC;   // noseY, tailY, half length, half width
@@ -200,6 +203,7 @@ vec3 hhGlow = vec3(0.);
           hhGlow = vec3(1., .96, .88) * vLamps.w * (1. - smoothstep(.1, .45, ring)) * 5.;
           float blink = p.x > 0. ? vLamps.y : vLamps.z;
           if (ax > .82 * hw) { diffuseColor.rgb = vec3(.5, .17, .015); hhGlow = vec3(1., .36, .02) * blink * 7.; }
+          if (hhBit(vDead, p.x > 0. ? 1. : 2.)) { hhGlow = vec3(0.); diffuseColor.rgb = mix(vec3(.02), vec3(.35), step(.8, hhH(floor(p.xy * 60.)))); hhRough = .5; hhCoat = 0.; }
         } else if (grille > .5) {
           diffuseColor.rgb = vec3(.012 + .05 * step(.6, fract(p.y * 36.))); hhRough = .45; hhMetal = .4; hhCoat = 0.;
         }
@@ -211,6 +215,7 @@ vec3 hhGlow = vec3(0.);
           diffuseColor.rgb = vec3(.32, .006, .008); hhRough = .1; hhMetal = 0.;
           hhGlow = vec3(1., .02, .015) * (.25 * vLamps.w + vLamps.x * 6.);
           if (ax > .84 * hw) { diffuseColor.rgb = vec3(.55, .2, .02); hhGlow = vec3(1., .36, .02) * blink * 7.; }
+          if (hhBit(vDead, p.x > 0. ? 4. : 8.)) { hhGlow = vec3(0.); diffuseColor.rgb = mix(vec3(.02), diffuseColor.rgb, step(.7, hhH(floor(p.xy * 50.)))); hhRough = .5; hhCoat = 0.; }
         }
         if (ax < .17 && abs(p.y - (yl - .3)) < .06) { diffuseColor.rgb = vec3(.75, .77, .8); hhRough = .5; hhCoat = 0.; }
       }

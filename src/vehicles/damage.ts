@@ -58,8 +58,10 @@ export class DamageSystem implements System {
     v.toLocal(P, L);
     const pane = paneAt(v, L);
     if (pane) { this.hurtGlass(ctx, v, pane, c.impulse * item.def.sharpness); return; }
-    const depth = Math.min(0.24, 0.0085 * Math.sqrt(c.impulse) * item.def.sharpness);
+    // Panels fold until they have eaten the energy of the blow.
+    const depth = Math.min(0.42, 0.0028 * Math.sqrt(0.5 * c.impulse * c.speed) * item.def.sharpness);
     if (depth < 0.012) return;
+    this.breakLamps(ctx, v, item.def.size + 0.12);
     D.copy(N).negate().transformDirection(new4(v));
     v.addDent({ x: L.x, y: L.y, z: L.z, radius: item.def.size * 0.9 + 0.16, depth, dx: D.x, dy: D.y, dz: D.z });
   }
@@ -71,8 +73,9 @@ export class DamageSystem implements System {
     });
     this.markCrashed(ctx, v, c.speed, c.impulse > 900);
     if (c.impulse < 1500) return;
-    // The shock runs through the body: panes near the hit go first.
     v.toLocal(P, L);
+    if (c.speed > 4) this.breakLamps(ctx, v, 0.35 + Math.min(0.5, c.impulse / 20000));
+    // The shock runs through the body: panes near the hit go first.
     for (const pane of Object.keys(Glass) as GlassPane[]) {
       const s = v.spec;
       const z = pane === 'windshield' ? s.cowl : pane === 'rear' ? s.deck : 0;
@@ -96,6 +99,18 @@ export class DamageSystem implements System {
       // Laminated glass holds together; side and rear glass just goes.
       v.crackedGlass |= bit;
       ctx.events.emit('glassCracked', { vehicle: v, pane, point });
+    }
+  }
+
+  /** Smashes the lamps within reach of the point in L. */
+  private breakLamps(ctx: GameContext, v: Vehicle, reach: number): void {
+    const s = v.spec;
+    for (let i = 0; i < 4; i++) {
+      if (v.brokenLamps & (1 << i)) continue;
+      const front = i < 2, x = (i % 2 ? -1 : 1) * s.width * 0.37, y = (front ? s.noseY : s.tailY) - 0.15, z = (front ? 1 : -1) * (s.length / 2 - 0.12);
+      if (Math.hypot(L.x - x, (L.y - y) * 0.7, L.z - z) > reach) continue;
+      v.brokenLamps |= 1 << i;
+      ctx.events.emit('lampBroke', { vehicle: v, front, point: v.toWorld(x, y, z) });
     }
   }
 

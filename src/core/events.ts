@@ -23,9 +23,13 @@ export interface GameEvents {
   vehicleCrashed: { vehicle: Vehicle; point: Vector3; speed: number };
   glassCracked: { vehicle: Vehicle; pane: GlassPane; point: Vector3 };
   glassBroke: { vehicle: Vehicle; pane: GlassPane; point: Vector3 };
+  /** A headlamp or tail lamp was smashed. */
+  lampBroke: { vehicle: Vehicle; front: boolean; point: Vector3 };
   wheelDetached: { vehicle: Vehicle; wheel: Wheel };
   engineDied: { vehicle: Vehicle };
   driverReacted: { vehicle: Vehicle; kind: 'startle' | 'brake' | 'swerve' | 'brace' | 'horn' };
+  /** The round moved on: throwing, the camera's look at the damage, the character's escape. */
+  roundPhase: { phase: 'play' | 'aftermath' | 'getaway'; round: number };
 }
 
 type Handler<T> = (e: T) => void;

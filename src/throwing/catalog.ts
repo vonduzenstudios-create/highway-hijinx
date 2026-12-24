@@ -59,7 +59,7 @@ export const CATALOG: ItemDef[] = [
   },
   {
     id: 'cinder-block', name: 'Cinder block', mass: 16, size: 0.19, spheres: corners(0.1, 0.1, 0.2, 0.06).concat([[0, 0, 0, 0.09]]), sharpness: 1.7,
-    friction: 0.8, restitution: 0.08, breakAt: 420, pieces: { color: 0x8b8984, count: 26, size: 0.055 },
+    friction: 0.8, restitution: 0.08, breakAt: 110, pieces: { color: 0x8b8984, count: 26, size: 0.055 },
     build() {
       const g = new Group(), m = new MeshStandardMaterial({ color: 0x8b8984, roughness: 0.97 });
       for (const x of [-0.083, 0.083]) g.add(mesh(new BoxGeometry(0.034, 0.2, 0.4), m).translateX(x));
@@ -75,7 +75,7 @@ export const CATALOG: ItemDef[] = [
   { ...wheelDef(0.33), id: 'tyre', name: 'Spare tyre' },
   {
     id: 'paint-can', name: 'Paint can', mass: 5.5, size: 0.1, spheres: corners(0.09, 0.1, 0.09, 0.045), sharpness: 1.4, friction: 0.4, restitution: 0.2,
-    breakAt: 70, pieces: { color: 0xf0f0ea, count: 30, size: 0.045, wet: true },
+    breakAt: 40, pieces: { color: 0xf0f0ea, count: 30, size: 0.045, wet: true },
     build() {
       const g = new Group();
       g.add(mesh(new CylinderGeometry(0.085, 0.085, 0.19, 32), new MeshStandardMaterial({ color: 0xc8ccd0, roughness: 0.3, metalness: 0.9 })),
