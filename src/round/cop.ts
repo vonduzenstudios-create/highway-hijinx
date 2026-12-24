@@ -83,7 +83,14 @@ export class Cop {
 
   constructor(private crowd: Crowd | null) {
     this.group.visible = false;
-    void crowd?.enlist(bin, map, normalMap).then((n) => { this.figure.model = n; this.dress(); this.ready = true; }, (e) => console.warn('the policeman did not arrive', e));
+  }
+
+  /** Fetches his files. The game goes on without him if they do not arrive. */
+  async load(): Promise<void> {
+    try {
+      if (!this.crowd) return;
+      this.figure.model = await this.crowd.enlist(bin, map, normalMap); this.dress(); this.ready = true;
+    } catch (e) { console.warn('the policeman did not arrive', e); }
   }
 
   private dress(): void {

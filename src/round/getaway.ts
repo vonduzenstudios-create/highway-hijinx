@@ -52,6 +52,8 @@ export class Getaway {
     this.group.add(this.cop.group);
   }
 
+  load(): Promise<void> { return this.cop.load(); }
+
   start(busted: boolean): void {
     this.clear();
     // Without his files the policeman cannot come.

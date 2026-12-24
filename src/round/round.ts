@@ -73,7 +73,7 @@ export class RoundSystem implements System {
 
   get cinematic(): boolean { return this.phase !== 'play'; }
 
-  init(ctx: GameContext): void {
+  init(ctx: GameContext): Promise<void> {
     const e = ctx.events, r = this.rules, playing = () => this.enabled && this.phase === 'play';
     this.hud = new RoundHud();
     this.figure = new Figure();
@@ -95,6 +95,7 @@ export class RoundSystem implements System {
       if (this.cinematic && (k.code === 'Space' || k.code === 'Enter')) this.skipAsked = true;
       if (!this.cinematic && k.code === 'KeyE') this.nextAsked = true;
     });
+    return this.getaway.load();
   }
 
   /** Straight to a fresh road. */

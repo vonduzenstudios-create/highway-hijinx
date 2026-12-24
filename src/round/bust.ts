@@ -150,7 +150,8 @@ export class Bust {
     const cheer = t > CHUCKLE.at && t < CHUCKLE.at + CHUCKLE.seconds ? 0.5 + 0.5 * Math.cos((t - CHUCKLE.at) * 5 * Math.PI * 2) : 0;
     const quake = gas * Math.sin(t * 95) * 0.006, encore = ease((t - 6.1) / 0.25) * (1 - ease((t - 7.0) / 0.25));
     const ahead = z + key(t, H, 1), hips = key(t, H, 2) + quake + 0.02 * gas + 0.03 * encore - 0.012 * cheer;
-    this.place(ahead, 0, hips, s.hips);
+    // His head goes beside the backpack, not through it.
+    this.place(ahead, 0.2 * ease((t + 0.15) / 0.2) * (1 - ease((t - 1) / 0.6)), hips, s.hips);
     const lens = this.lens, look = ease((t - 4.5) / 0.35) * (1 - ease((t - 5.9) / 0.3)) + ease((t - 6.75) / 0.3), back = ease((t - 2.4) / 0.3) * (1 - ease((t - 3.0) / 0.3));
     bent(s.pelvis, yaw, key(t, H, 3), quake * 4, -0.3 * encore * lens); bent(s.spine, yaw, key(t, H, 4) - 0.05 * cheer, 0, -0.1 * encore * lens);
     bent(s.chest, yaw, key(t, H, 5) - 0.1 * cheer, 0.18 * look * lens, 0.1 * encore * lens);
