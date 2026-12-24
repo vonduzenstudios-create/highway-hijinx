@@ -3,8 +3,10 @@ import { mulberry, type GameContext, type System } from '../core/context';
 import type { ItemDef } from '../throwing/catalog';
 import type { Vehicle } from '../vehicles/vehicle';
 import * as S from './synth';
+import { Voices } from './voices';
 
 const FILES = import.meta.glob<string>('./sounds/*.mp3', { query: '?inline', import: 'default', eager: true });
+const CRIES = import.meta.glob<string>('./voices/*.mp3', { query: '?inline', import: 'default', eager: true });
 const SOUND = 343, MAX_VOICES = 44;
 
 /** Every sound that gets ready before it is needed: how many takes, and how to make one. */
@@ -79,6 +81,7 @@ export class GameAudio implements System {
   private grind = new Map<Vehicle, { at: Vector3; force: number }>();
   private bed!: GainNode;
   private pace = 1;
+  private voices = new Voices();
 
   start(): void {
     if (!this.ac) {
@@ -108,15 +111,20 @@ export class GameAudio implements System {
   private async prepare(): Promise<void> {
     if (typeof OfflineAudioContext === 'undefined') return;
     const bank: S.Bank = {}, dec = new OfflineAudioContext(1, 1, S.RATE);
-    await Promise.all(Object.entries(FILES).map(async ([path, url]) => {
+    const load = async (url: string) => {
       const raw = Uint8Array.from(atob(url.slice(url.indexOf(',') + 1)), (c) => c.charCodeAt(0));
       const x = (await dec.decodeAudioData(raw.buffer)).getChannelData(0);
       // The encoder pads the start with silence, and trims can end mid-ring.
       let a = 0; while (a < x.length && Math.abs(x[a]) < 0.004) a++;
       const y = x.slice(Math.max(0, a - 20)), n = Math.min(500, y.length);
       for (let i = 0; i < n; i++) y[y.length - 1 - i] *= i / n;
-      bank[path.replace(/^.*\/|\.mp3$/g, '')] = y;
-    }));
+      return y;
+    };
+    const named = (path: string) => path.replace(/^.*\/|\.mp3$/g, '');
+    await Promise.all([
+      ...Object.entries(FILES).map(async ([path, url]) => { bank[named(path)] = await load(url); }),
+      ...Object.entries(CRIES).map(async ([path, url]) => { this.voices.add(named(path), await load(url)); }),
+    ]);
     const keep = (x: Float32Array) => { const b = new AudioBuffer({ length: x.length, numberOfChannels: 1, sampleRate: S.RATE }); b.getChannelData(0).set(x); return b; };
     for (const [name, [n, make]] of Object.entries(RECIPES)) {
       this.takes[name] = [];
@@ -161,12 +169,7 @@ export class GameAudio implements System {
     e.on('partDetached', ({ point }) => { say('tin', point, 0.7, 0.65); say('crash0', point, 0.5, 1.2); });
     e.on('airbagFired', ({ position }) => say('pop', position, 0.9, 1.15));
     e.on('fireStarted', ({ point }) => say('softBreak', point, 1.2, 0.5));
-    e.on('voice', ({ kind, position, pitch, seconds }) => {
-      if (!this.ac || position.distanceTo(ctx.camera.position) > 90) return;
-      const x = S.voice(this.rnd, kind, pitch, seconds), b = this.ac.createBuffer(1, x.length, S.RATE);
-      b.getChannelData(0).set(x);
-      this.send(ctx, b, position, { gasp: 0.25, groan: 0.35, shout: 0.8, scream: 0.9 }[kind], 1);
-    });
+    e.on('voice', (v) => { if (this.ac) this.voices.cry(ctx, this.ac, this.out, this.wet, v); });
   }
 
   /** What the thing itself is made of, on top of whatever it hit. */
@@ -211,10 +214,15 @@ export class GameAudio implements System {
     src.onended = () => { this.shots.delete(shot); pan.disconnect(); far.disconnect(); };
   }
 
-  /** Stops everything still ringing, for a fresh round. */
-  clear(): void { for (const s of this.shots) s.src.stop(); this.shots.clear(); this.heat.clear(); this.grind.clear(); }
+  /** Stops everything still ringing or shouting. For a jump in the picture, or a fresh round. */
+  cut(): void {
+    for (const s of this.shots) s.src.stop();
+    this.shots.clear(); this.heat.clear(); this.grind.clear();
+    if (this.ac) this.voices.cut(this.ac);
+  }
+  clear(): void { this.cut(); }
 
-  render(ctx: GameContext, _dt: number): void {
+  render(ctx: GameContext, dt: number): void {
     const ac = this.ac, L = this.loops;
     if (!ac) return;
     const t = ac.currentTime, cam = ctx.camera, pos = cam.position, l = ac.listener;
@@ -226,6 +234,7 @@ export class GameAudio implements System {
     // Slow motion lowers and stretches everything, but not all the way or it would vanish.
     const pace = Math.max(0.3, Math.pow(Math.max(0.001, ctx.timeScale), 0.6));
     if (Math.abs(pace - this.pace) > 0.004) { this.pace = pace; for (const s of this.shots) s.src.playbackRate.setTargetAtTime(s.rate * pace, t, 0.03); }
+    this.voices.render(ctx, ac, dt);
     if (!L) return;
     const roar: Want[] = [], engine: Want[] = [], skid: Want[] = [], hiss: Want[] = [], horn: Want[][] = [[], [], []];
     for (const v of ctx.vehicles) {
