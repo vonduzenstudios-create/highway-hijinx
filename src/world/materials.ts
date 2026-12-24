@@ -1,14 +1,22 @@
-import { MeshStandardMaterial, type IUniform, type Texture } from 'three';
+import { DataTexture, LinearFilter, MeshStandardMaterial, RedFormat, RepeatWrapping, type IUniform, type Texture } from 'three';
+import { mulberry } from '../core/context';
 import { loadSurface, type Surface } from '../graphics/surfaces';
 import { INNER_EDGE, LANE_WIDTH, LANES, OUTER_EDGE, RAIL_X, BRIDGE } from './road';
 
 const f = (n: number) => n.toFixed(4);
 
-/** Noise shared by the scenery shaders. `hhPx` is how many metres one pixel covers: use it to fade detail too fine to draw. */
+/** Random numbers for hhN: one fetch, which the card blends for us, costs far less than hashing four corners. */
+export const NOISE_MAP: IUniform<Texture> = { value: (() => {
+  const r = mulberry(5), t = new DataTexture(new Uint8Array(65536).map(() => r() * 256), 256, 256, RedFormat);
+  t.wrapS = t.wrapT = RepeatWrapping; t.minFilter = t.magFilter = LinearFilter; t.needsUpdate = true;
+  return t;
+})() };
+
+/** Noise shared by the scenery shaders; they need `NOISE_MAP` as the uniform `hhNoiseMap`. `hhPx` is how many metres one pixel covers: use it to fade detail too fine to draw. */
 export const NOISE = /* glsl */ `
 float hhH1(vec2 p) { vec3 q = fract(vec3(p.xyx) * .1031); q += dot(q, q.yzx + 33.33); return fract((q.x + q.y) * q.z); }
-float hhN(vec2 p) { vec2 i = floor(p), u = fract(p); u = u * u * (3. - 2. * u);
-  return mix(mix(hhH1(i), hhH1(i + vec2(1., 0.)), u.x), mix(hhH1(i + vec2(0., 1.)), hhH1(i + vec2(1., 1.)), u.x), u.y); }
+uniform sampler2D hhNoiseMap;
+float hhN(vec2 p) { vec2 i = floor(p), u = fract(p); return textureLod(hhNoiseMap, (i + u * u * (3. - 2. * u) + .5) / 256., 0.).r; }
 float hhF(vec2 p) { return hhN(p) * .5 + hhN(p * 2.03 + 7.1) * .28 + hhN(p * 4.1 + 3.7) * .22; }`;
 
 const HEAD = /* glsl */ `
@@ -44,7 +52,7 @@ export function worldMaterial(key: string, maps: Record<string, Surface>, body: 
   let decl = '';
   for (const [k, s] of Object.entries(maps)) { u[`${k}C`] = { value: s.c }; u[`${k}N`] = { value: s.n }; decl += `uniform sampler2D ${k}C; uniform sampler2D ${k}N;\n`; }
   m.onBeforeCompile = (sh) => {
-    Object.assign(sh.uniforms, u);
+    Object.assign(sh.uniforms, u, { hhNoiseMap: NOISE_MAP });
     sh.vertexShader = sh.vertexShader.replace('#include <common>', '#include <common>\nvarying vec3 vHhP; varying vec3 vHhN;')
       .replace('#include <project_vertex>', '#include <project_vertex>\n vHhP = (modelMatrix * vec4(transformed, 1.)).xyz; vHhN = normalize(mat3(modelMatrix) * objectNormal);');
     sh.fragmentShader = sh.fragmentShader.replace('#include <common>', `#include <common>\n${HEAD}\n${decl}\n${opts.extra ?? ''}`)
