@@ -4,6 +4,13 @@ import { HAZE } from './sky';
 
 let done = false;
 
+/** Replaces text that must be there, so a new version of three cannot quietly undo a change. */
+function swap(chunk: string, from: string, to: string): string {
+  const s = (ShaderChunk as Record<string, string>)[chunk];
+  if (s.split(from).length !== 2) throw new Error(`three's ${chunk} changed: "${from}" not found once`);
+  return s.replace(from, () => to);
+}
+
 /** Changes to three's own shader code that every material in the game should get. Call before any material compiles. */
 export function patchChunks(): void {
   if (done) return;
@@ -38,6 +45,17 @@ export function patchChunks(): void {
       #endif
     }
     #endif`;
+  // A sunlit surface shades itself in a fine weave unless its lookup starts further out than one blurred shadow pixel.
+  // Those pixels are about 3 cm near the camera and 11 cm far off, so measure them per cascade instead of using one offset.
+  C.shadowmap_pars_fragment = swap('shadowmap_pars_fragment', 'sunShadowMatrix[ cascadeOffset + i ] * shadowWorldPosition',
+    'sunShadowMatrix[ cascadeOffset + i ] * (shadowWorldPosition + vec4(hhShadowLift(sunShadowMatrix[ cascadeOffset + i ], vec2(textureSize(shadowMap, 0)), sunLightShadow.shadowRadius, vSunShadowWorldNormal), 0.))');
+  C.shadowmap_pars_fragment = swap('shadowmap_pars_fragment', 'float getSunShadow(', /* glsl */ `
+    vec3 hhShadowLift(mat4 m, vec2 size, float blur, vec3 n) {
+      vec3 across = vec3(m[0][0], m[1][0], m[2][0]), along = normalize(vec3(m[0][2], m[1][2], m[2][2]));
+      float pixel = 1. / (length(across) * size.x), c = dot(n, along);
+      return n * pixel * (blur + 1.) * sqrt(max(0., 1. - c * c));
+    }
+    float getSunShadow(`);
   // A mirror-like highlight can overflow the picture and turn black. Keep every pixel finite.
   C.opaque_fragment += '\n gl_FragColor.rgb = clamp(gl_FragColor.rgb, vec3(0.), vec3(90.)); if (gl_FragColor.r != gl_FragColor.r) gl_FragColor.rgb = vec3(90.);';
 }

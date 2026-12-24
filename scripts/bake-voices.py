@@ -1,0 +1,200 @@
+#!/usr/bin/env python3
+"""Makes src/fx/voices: drivers panicking in a language that does not exist. Only needed to change what they shout.
+
+    apt-get install libttspico-utils flite ffmpeg     (multiverse on Ubuntu)
+    pip install numpy scipy soundfile pyworld "setuptools<80"
+    python3 scripts/bake-voices.py [work-dir]
+
+Two free speech engines read made-up words calmly. The WORLD vocoder then takes the voice apart, and this script
+performs it: pitch climbs and wobbles, words rush, the last vowel is held and torn into a scream, the timbre gets
+the bright, hard edge of someone at full volume. The words are ours; none come from another game.
+`voices.json` lists every take with the voice's pitch and when its scream breaks out.
+"""
+import json, os, subprocess, sys
+import numpy as np
+import pyworld as pw
+import soundfile as sf
+from scipy.interpolate import interp1d
+from scipy.ndimage import gaussian_filter1d, median_filter
+from scipy.signal import butter, resample_poly, sosfilt, sosfiltfilt
+
+WORK = sys.argv[1] if len(sys.argv) > 1 else '/tmp/hh-voices'
+OUT = os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', 'src', 'fx', 'voices')
+RATE, HOP = 44100, 0.005
+os.makedirs(WORK, exist_ok=True); os.makedirs(OUT, exist_ok=True)
+
+# id: engine, its voice, size of the head (below 1 is bigger), speaking pitch in Hz
+WHO = {
+    'm1': ('flite', 'rms', 0.98, 108), 'm2': ('pico', 'de-DE', 0.83, 128),
+    'f1': ('pico', 'it-IT', 1.0, 200), 'f2': ('pico', 'es-ES', 1.07, 228),
+}
+# kind, words. The last vowel of a panic or a scream is the one that gets held.
+SAY = {
+    'm1': [('panic', 'Oy, voddle fip? Nuh nuh nuh, zibbada graah!'), ('panic', 'Wubba doe? Moogah splink, moogah splink, vraah!'),
+           ('panic', 'Nuh! Grebbo nuh, dah!'), ('scream', 'Bwaah!'), ('scream', 'Oh, frabbadah!'),
+           ('shout', 'Zorga plim! Tubba vindo shpeck!'), ('shout', 'Yubba grizzo, von dibble!'), ('gasp', 'Hoopa!'), ('groan', 'Ohh, my blurgo.')],
+    'm2': [('panic', 'Ei, wasso plimm? Na na na, driggo fluda, waah!'), ('panic', 'Hubba da! Schnibbo da! Mamma lugga, raah!'),
+           ('panic', 'Oi oi oi, blutta raah!'), ('scream', 'Jaah!'), ('scream', 'Nei, gorraah!'),
+           ('shout', 'Du grimbo! Wo is mei flabba?'), ('shout', 'Takka blumm, du zwibbo!'), ('gasp', 'Hoppa!'), ('groan', 'Uuh, dabba duh.')],
+    'f1': [('panic', 'Oh, ma ceffu? No no no, zibba lo carro, vaaa!'), ('panic', 'Guada, guada! Ploffa minni, ploffa minni, daaa!'),
+           ('panic', 'Uè, fribbo, naaa!'), ('scream', 'Iaaa!'), ('scream', 'Mamma glippa, naaa!'),
+           ('shout', 'Bruzzo flecca! Ta gonfi il dabba!'), ('shout', 'Ma scibbi zuppo, eh?'), ('gasp', 'Oppa!'), ('groan', 'Ohi, la mia fubba.')],
+    'f2': [('panic', 'Ay, que flumbo? No no no, chibbi ralda, yaah!'), ('panic', 'Mira ponga! Zubi zubi zubi, daah!'),
+           ('panic', 'Ay ay ay, trocka, naah!'), ('scream', 'Aaah!'), ('scream', 'Oh, vindalaah!'),
+           ('shout', 'Tu grulla de fompo! Bah!'), ('shout', 'Ocho blingas, tarrado!'), ('gasp', 'Uuy!'), ('groan', 'Ay, mi pobla noggi.')],
+}
+
+
+def speak(engine, voice, text, path):
+    if engine == 'flite': subprocess.run(['flite', '-voice', voice, '-t', text, '-o', path], check=True)
+    else: subprocess.run(['pico2wave', '-l', voice, '-w', path, text], check=True)
+    x, r = sf.read(path)
+    assert r == 16000, r
+    on = np.flatnonzero(np.abs(x) > 0.01 * np.abs(x).max())
+    return np.ascontiguousarray(x[max(0, on[0] - 300):on[-1] + 800]), r
+
+
+def smooth(t, a, b):
+    u = np.clip((t - a) / max(1e-6, b - a), 0, 1)
+    return u * u * (3 - 2 * u)
+
+
+def held_vowel(f0, sp, r):
+    """The most open, loudest moment of the last word that has one: where a scream can live."""
+    hz = np.linspace(0, r / 2, sp.shape[1])
+    band = lambda a, b: gaussian_filter1d(10 * np.log10(sp[:, (hz >= a) & (hz < b)].mean(1) + 1e-12), 3)
+    body, bright = band(100, 3000), band(650, 1500) - band(150, 500)
+    v = f0 > 0
+    good = v & (body > body[v].max() - 11)
+    good[: len(f0) // 3] = False
+    runs = np.split(np.flatnonzero(good), np.flatnonzero(np.diff(np.flatnonzero(good)) > 1) + 1)
+    last = [q for q in runs if len(q) >= 10][-1]
+    last = last[-60:]
+    last = last[len(last) // 5: -2]
+    return int(last[np.argmax(body[last] + 0.8 * bright[last])])
+
+
+def perform(x, r, kind, size, base, rng):
+    f0, t = pw.harvest(x, r, f0_floor=60, f0_ceil=420, frame_period=HOP * 1000)
+    f0 = pw.stonemask(x, f0, t, r)
+    sp, ap = pw.cheaptrick(x, f0, t, r), pw.d4c(x, f0, t, r)
+    n, power = len(f0), 10 * np.log10(sp.mean(1) + 1e-12)
+    # Shorten the polite pauses between words.
+    quiet = gaussian_filter1d(power, 3) < power.max() - 42
+    src, run = [], 0
+    for i in range(n):
+        run = run + 1 if quiet[i] else 0
+        if run < 12: src.append(i)
+    src = np.array(src, float)
+
+    pace = {'panic': 1.12, 'scream': 1.0, 'shout': 1.12, 'gasp': 1.25, 'groan': 0.85}[kind]
+    hold = {'panic': 0.95, 'scream': 1.05, 'shout': 0.0, 'gasp': 0.0, 'groan': 0.25}[kind] * (0.85 + 0.35 * rng.random())
+    if hold:
+        c = held_vowel(f0, sp, r)
+        lead = src[src < c]
+        if kind == 'scream': lead = lead[-int(0.6 / HOP):]  # straight to the point
+        # Words tumble out faster and faster.
+        speed = pace * (1 + (0.42 if kind == 'panic' else 0) * np.linspace(0, 1, 400))
+        warp = np.cumsum(1 / speed); warp = (warp - warp[0]) / (warp[-1] - warp[0])
+        m = int(len(lead) / np.mean(speed))
+        a = lead[np.clip((np.interp(np.linspace(0, 1, m), warp, np.linspace(0, 1, 400)) * (len(lead) - 1)).astype(int), 0, len(lead) - 1)]
+        h = int(hold / HOP)
+        # Wander around the vowel, so the held sound stays alive.
+        near = [k for k in range(max(0, c - 7), min(n, c + 8)) if f0[k] > 0]
+        w = gaussian_filter1d(rng.standard_normal(h + 80), 9)[40:40 + h]
+        b = np.interp(w / (np.abs(w).max() + 1e-9), [-1, 1], [near[0], near[-1]])
+        z = src[src >= c][::1]
+        z = z[: int(0.16 / HOP)]
+        frames, onset, stop = np.concatenate([a, b, z]), len(a), len(a) + h
+    else:
+        m = int(len(src) / pace)
+        frames = src[np.linspace(0, len(src) - 1, m).astype(int)]
+        onset = stop = len(frames)
+    N, T = len(frames), np.arange(len(frames)) * HOP
+    total, t0, t1 = N * HOP, onset * HOP, stop * HOP
+
+    i0 = np.clip(frames.round().astype(int), 0, n - 1)
+    voiced = f0[i0] > 0
+    voiced[onset:stop] = True
+    mid = np.median(f0[f0 > 0])
+    # Speech melody: what the engine did, but wider.
+    lf = np.where(f0 > 0, np.log(np.maximum(f0, 1) / mid), np.nan)
+    ok = np.flatnonzero(~np.isnan(lf)); lf = np.interp(np.arange(n), ok, lf[ok])
+    melody = gaussian_filter1d(np.clip(lf[i0], -0.45, 0.45), 3) * {'panic': 1.25, 'shout': 1.5, 'scream': 1.0, 'gasp': 1.3, 'groan': 0.9}[kind]
+    top = 3.3 if base < 160 else 3.0
+    if kind == 'panic': lift = 1.5 + 0.65 * smooth(T, 0, t0)
+    elif kind == 'shout': lift = 1.75 + 0.15 * np.sin(T * 5)
+    elif kind == 'gasp': lift = 1.5 + 0.7 * T / total
+    elif kind == 'groan': lift = 1.05 - 0.25 * T / total
+    else: lift = np.full(N, 1.9)
+    if kind in ('panic', 'scream'):
+        s = smooth(T, t0 - 0.05, t0 + 0.13)
+        cry = top * (0.93 + 0.1 * np.sin(np.pi * np.clip((T - t0) / max(0.1, t1 - t0), 0, 1) ** 0.7) - 0.28 * smooth(T, t1 - 0.3, total))
+        lift = lift * (1 - s) + cry * s
+        melody = melody * (1 - s)
+    else: s = np.zeros(N)
+    shake = gaussian_filter1d(rng.standard_normal(N), 2.2); shake /= shake.std()
+    drift = gaussian_filter1d(rng.standard_normal(N), 16); drift /= drift.std()
+    wob = 0.014 * np.sin(2 * np.pi * np.cumsum(5.8 + 0.8 * drift) * HOP) * (0.5 + s)
+    f = base * lift * np.exp(melody + 0.009 * shake * (1 + s) + 0.022 * drift + wob)
+    f = np.where(voiced, f, 0.0)
+
+    # A bigger or smaller head, a wide open mouth, and the hard edge of a raised voice.
+    bins = sp.shape[1]; hz = np.linspace(0, r / 2, bins)
+    effort = {'panic': 0.65, 'scream': 0.9, 'shout': 0.85, 'gasp': 0.35, 'groan': 0.0}[kind]
+    S, A = np.empty((N, bins)), np.empty((N, bins))
+    lsp = np.log(sp + 1e-16)
+    for k in range(N):
+        e = effort + (1 - effort) * s[k]
+        # Shouting opens the jaw: the first resonance climbs, the rest barely move.
+        jaw = 1 + 0.2 * e * np.exp(-((hz / 1300) ** 2))
+        at = np.clip(hz / (size * jaw), 0, r / 2)
+        q = np.interp(at, hz, lsp[i0[k]])
+        tilt = e * (11 * smooth(hz, 700, 2600) - 5 * (1 - smooth(hz, 150, 700))) / 4.343
+        S[k] = np.exp(q + tilt)
+        rough = 0.10 + 0.22 * s[k]
+        A[k] = np.clip(np.interp(at, hz, ap[i0[k]]) + (rough * smooth(hz, 1500, 7000) if voiced[k] else 0), 1e-4, 1)
+    y = pw.synthesize(f, S, A, r, HOP * 1000)
+
+    # A scream tears: the folds beat unevenly, which the ear hears as alarm.
+    m = np.arange(len(y)) / r
+    fi, si = np.interp(m, T, np.where(f > 0, f, base * 2)), np.interp(m, T, s)
+    half = np.cumsum(fi / 2) / r + 0.03 * np.cumsum(rng.standard_normal(len(y))) / np.sqrt(r)
+    grit = interp1d(T, np.clip(0.5 + 0.35 * drift, 0.1, 1), fill_value='extrapolate')(m)
+    y *= 1 - si * grit * 0.42 * (0.5 + 0.5 * np.sin(2 * np.pi * half)) - si * grit * 0.2 * (0.5 + 0.5 * np.sin(2 * np.pi * 73 * m + 2 * np.sin(7 * m)))
+
+    # Even out the words, let the scream stand above them.
+    env = np.sqrt(gaussian_filter1d(y * y, 0.03 * r) + 1e-10)
+    y *= (env / env.max() + 0.03) ** -0.35
+    y *= 0.55 + 0.45 * np.interp(m, T, np.maximum(s, 0.75 * smooth(T, 0, max(0.2, t0)) if kind == 'panic' else (0 if hold and kind != 'groan' else 1)))
+    y = resample_poly(y, 441, 160)
+    m = np.arange(len(y)) / RATE
+    # The engines stop at 8 kHz. Breath and spit above that follow the band just below.
+    band = sosfiltfilt(butter(4, [4500, 7400], 'bandpass', fs=RATE, output='sos'), y)
+    air = sosfilt(butter(4, [7300, 14500], 'bandpass', fs=RATE, output='sos'), rng.standard_normal(len(y)))
+    y += 0.35 * air / air.std() * np.sqrt(gaussian_filter1d(band * band, 0.004 * RATE))
+    y = sosfilt(butter(2, 130 if base < 160 else 180, 'highpass', fs=RATE, output='sos'), y)
+    y /= np.abs(y).max()
+    y = np.tanh(y * (1.6 + 1.2 * effort)); y /= np.abs(y).max()
+    fade = int(0.05 * RATE); y[:200] *= np.linspace(0, 1, 200); y[-fade:] *= np.linspace(1, 0, fade)
+    return y * 0.9, (t0 + 0.12 if kind in ('panic', 'scream') else 0.0), f
+
+
+def main():
+    takes = {}
+    for w, (engine, voice, size, base) in WHO.items():
+        count = {}
+        for j, (kind, text) in enumerate(SAY[w]):
+            count[kind] = count.get(kind, 0) + 1
+            name = f'{w}-{kind}{count[kind]}'
+            x, r = speak(engine, voice, text, os.path.join(WORK, name + '.wav'))
+            y, peak, f = perform(x, r, kind, size, base, np.random.default_rng(j * 7 + len(w) + ord(w[0]) + int(w[1])))
+            out = os.path.join(WORK, name + '.out.wav'); sf.write(out, y, RATE)
+            subprocess.run(['ffmpeg', '-v', 'error', '-y', '-i', out, '-ac', '1', '-ar', '44100', '-b:a', '56k', '-map_metadata', '-1', os.path.join(OUT, name + '.mp3')], check=True)
+            takes[name] = {'pitch': base, 'peak': round(peak, 3)}
+            v = f[f > 0]
+            print(f"{name:12} {len(y) / RATE:.2f}s scream at {peak:.2f}s  pitch {np.percentile(v, 5):.0f} / {np.median(v):.0f} / {v.max():.0f}")
+    json.dump(takes, open(os.path.join(OUT, 'voices.json'), 'w'), indent=1)
+
+
+if __name__ == '__main__': main()
