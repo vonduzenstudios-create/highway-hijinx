@@ -275,6 +275,14 @@ export class DriverFigures {
     rotation.setFromRotationMatrix(matrix).multiply(h).multiply(Q.set(0, 1, 0, 0));
     return true;
   }
+
+  /** The chest of someone who is not in their seat. */
+  body(car: Vehicle, replay: boolean, position: Vector3): boolean {
+    const s = (replay ? this.replayed : this.list).find((x) => x.car === car);
+    if (!s || s.figure.indoors > 0.5) return false;
+    position.copy(s.figure.pose.pos[bone.chest]).applyMatrix4(s.figure.matrix);
+    return true;
+  }
 }
 
 function pack(s: Shown, rot: Int16Array, ro: number, num: Float32Array, no: number): void {
