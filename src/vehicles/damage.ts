@@ -58,14 +58,16 @@ export class DamageSystem implements System {
     this.fires.postStep(ctx, dt);
     for (const v of ctx.vehicles) {
       if (v.driven) continue;
-      for (const w of v.wheels) if (w.attached && v.wheelBend(w) > 0.24) {
+      // The player's car takes a good deal more before it gives up, or a getaway would end at the first bump.
+      const tough = v.pilot === 'player' ? 1.6 : 1;
+      for (const w of v.wheels) if (w.attached && v.wheelBend(w) > 0.24 * tough) {
         w.attached = false;
         ctx.events.emit('wheelDetached', { vehicle: v, wheel: w });
       }
       const crush = this.engineCrush(v);
-      if (crush > 0.1 && v.leak === Infinity) v.leak = 5 + ctx.random() * 15;
+      if (crush > 0.1 * tough * tough && v.leak === Infinity) v.leak = 5 + ctx.random() * 15;
       v.leak -= dt;
-      if (v.engineAlive && (crush > 0.3 || v.leak < 0)) {
+      if (v.engineAlive && (crush > 0.3 * tough || v.leak < 0)) {
         v.engineAlive = false;
         ctx.events.emit('engineDied', { vehicle: v });
         if (crush > 0.3 && ctx.random() < 0.3) this.fires.ignite(v, 1.5 + ctx.random() * 5);

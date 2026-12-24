@@ -7,7 +7,7 @@ import { Stance } from '../round/stance';
 import type { Vehicle } from '../vehicles/vehicle';
 import { bending, curvature } from '../world/bend';
 import { DriveHud } from './hud';
-import { Handling, type Wish } from './handling';
+import { GRIPPY, Handling, type Wish } from './handling';
 
 /** The police, once they are after him. Moved, drawn and removed here; who drives them is their own business. */
 export interface Chase {
@@ -47,6 +47,8 @@ const PULL = 0.6;
 /** From the hips to the eyes, in the car's frame. */
 const EYES = new Vector3(0, 0.665, 0.09);
 const FADE = 0.6;
+/** Straight back through the rear window, over the right shoulder. */
+const BACK = -2.95;
 
 const P = new Vector3(), Q = new Vector3(), A = new Vector3(), M = new Matrix4();
 const clamp = (x: number, a: number, b: number) => Math.max(a, Math.min(b, x));
@@ -98,7 +100,7 @@ export class Drive implements DriveAct, System {
     addEventListener('pointermove', (e) => {
       if (!this.steering || (document.pointerLockElement !== view && !held) || (this.window?.leaning ?? 0) > 0.05) return;
       const l = this.look;
-      l.yaw = clamp(l.yaw - e.movementX * 0.0024, -2.75, 2.75); l.pitch = clamp(l.pitch - e.movementY * 0.0021, -0.7, 0.6); l.idle = 0;
+      l.yaw = clamp(l.yaw - e.movementX * 0.0024, -3.05, 2.2); l.pitch = clamp(l.pitch - e.movementY * 0.0021, -0.7, 0.6); l.idle = 0;
     });
   }
 
@@ -114,7 +116,7 @@ export class Drive implements DriveAct, System {
     this.gone = this.time = this.stuck = 0; this.ending = -1; this.at = from.car.position.z;
     this.look.yaw = this.look.pitch = 0; this.lean.set(0, 0, 0);
     this.letGo(); this.handling.reset();
-    from.car.tune = 1.9; from.car.controls.hazards = false;
+    from.car.tune = 1.9; from.car.grip = GRIPPY; from.car.controls.hazards = false;
     from.figure.headless = true;
     this.host.environment.endless = true; bending.amount = 1;
     this.host.traffic.follow(ctx, from.car);
@@ -139,7 +141,7 @@ export class Drive implements DriveAct, System {
     if (this.from!.pursued && this.chase && !this.chased && this.gone > HEAD_START) { this.chased = true; this.chase.start(ctx, v); }
     // A dead engine, or a car on its roof. Rolling on is still driving.
     const finished = !v.engineAlive || v.up.y < 0.35 || v.wheels.filter((w) => w.attached).length < 3;
-    this.stuck = finished && v.speed < 2 ? this.stuck + dt : 0;
+    this.stuck = finished && v.speed < (v.engineAlive ? 2 : 9) ? this.stuck + dt : 0;
     if (this.chased) {
       const s = this.chase!.state;
       if (s === 'escaped' || s === 'caught') this.end(ctx, s === 'caught' ? 'caught' : 'away');
@@ -184,7 +186,7 @@ export class Drive implements DriveAct, System {
     look.idle += dt;
     // Eyes go back to the road by themselves.
     const back = this.keys.has('KeyC'), ease = 1 - Math.exp(-dt * (back ? 11 : 5));
-    if (back) { look.yaw += (2.7 - look.yaw) * ease; look.pitch += (-0.04 - look.pitch) * ease; look.idle = 1; }
+    if (back) { look.yaw += (BACK - look.yaw) * ease; look.pitch += (-0.04 - look.pitch) * ease; look.idle = 1; }
     else if (look.idle > 0.9) { look.yaw -= look.yaw * ease; look.pitch -= look.pitch * ease; }
     from.figure.headless = !outside;
     from.runner.hold = sit(v, this.stance, clamp(look.yaw, -1.1, 1.1)); from.runner.held = 1;
@@ -212,10 +214,10 @@ export class Drive implements DriveAct, System {
     M.copy(v.matrix).setPosition(0, 0, 0).transpose();
     A.copy(v.accel).clampLength(0, 60).applyMatrix4(M);
     lean.lerp(Q.set(clamp(-A.x * 0.0045, -0.07, 0.07), clamp(-A.y * 0.003, -0.05, 0.05), clamp(-A.z * 0.005, -0.06, 0.14)), 1 - Math.exp(-dt * 7));
-    // Looking over the shoulder, one also leans to the middle of the car.
-    const over = smooth((Math.abs(look.yaw) - 1.3) / 1.2), side = Math.sign(x) * -0.2 * over;
+    // Looking over the right shoulder, one also leans to the middle of the car, to see past the seat.
+    const over = smooth((-look.yaw - 1.2) / 1.3), side = -0.36 * over;
     const buzz = 0.0011 * Math.min(1, v.speed / 45) ** 2;
-    P.set(x + EYES.x + side, y + EYES.y, z + EYES.z).add(lean);
+    P.set(x + EYES.x + side, y + EYES.y + 0.04 * over, z + EYES.z + 0.05 * over).add(lean);
     P.y += buzz * (Math.sin(t * 61) + Math.sin(t * 97 + 1)); P.x += buzz * 0.6 * Math.sin(t * 71 + 2);
     v.deform(P.x, P.y, P.z, view.pos);
     const cy = Math.cos(look.yaw), cp = Math.cos(look.pitch - 0.035);

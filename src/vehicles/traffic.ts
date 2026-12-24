@@ -90,7 +90,7 @@ export class Traffic implements System {
   }
 
   /** From now on there is traffic wherever this car goes, until `restart`. Also fills the road in front of it. */
-  follow(ctx: GameContext, car: Vehicle, spacing = 80): void {
+  follow(ctx: GameContext, car: Vehicle, spacing = 92): void {
     this.lead = car; this.spacing = spacing;
     this.nextGap.clear();
     this.tidy(ctx);

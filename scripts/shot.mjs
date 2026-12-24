@@ -32,6 +32,9 @@ const SCENES = {
   // A patrol car, from the front and from behind.
   police: 'go(1); const v = patrol(); go(0.5); follow(v, 3.0, 1.5, 4.6)',
   policeBack: 'go(1); const v = patrol(); go(0.72); follow(v, -3.4, 1.9, -4.8)',
+  // At the wheel of the getaway car, ten seconds on, then a look back.
+  drive: 'drive(); press("KeyW"); go(10)',
+  'drive-back': 'drive(); press("KeyW"); go(8); press("KeyC"); go(1)',
   // A minute of throwing everything at the road: looks for blow-ups.
   soak: 'for (let i = 0; i < 60; i++) { game.player.select(i % game.catalog.length); game.player.yaw = Math.sin(i) * 0.35; game.player.pitch = -0.35 - (i % 5) * 0.08; ctx.camera.rotation.set(game.player.pitch, game.player.yaw, 0, "YXZ"); ctx.camera.updateMatrixWorld(); game.player.throw(ctx, 0.6 + (i % 4) * 0.13); go(1); }',
   wall: 'go(1); const v = pick(); go(0.2); v.place(-10, v.position.z, 0.9, 27); go(1.2); follow(v, 3.6, 2.2, 4.6)',
@@ -71,6 +74,9 @@ for (const name of want.length ? want : ['view']) {
     const patrol = () => { const o = pick(), v = new o.constructor(game.police, game.police.colors[0]); v.police = { lights: true, siren: 1 }; v.dir = 1; v.lane = 1; v.place(o.position.x - 3.7 * (o.lane === 2 ? -1 : 1), o.position.z, 0, 28); game.traffic.add(ctx, v); return v; };
     const throwNear = (v) => { const item = game.items.spawn(ctx, game.catalog.find((d) => d.id === 'bowling-ball'), v.position.clone().add(new V(0, 6, 5)), ctx.camera.quaternion.clone().identity(), v.velocity.clone(), new V()); ctx.events.emit('itemThrown', { item }); };
     const hit = () => { game.round.enabled = true; go(2.5); drop('washing-machine', pick(), 0.9, 1.1, 0); go(5); game.round.aftermath(ctx); };
+    const drive = (pursued = false) => { game.round.enabled = true; game.round.fate = pursued; go(2); game.round.takeWheel(ctx); };
+    const press = (...codes) => { for (const code of codes) dispatchEvent(new KeyboardEvent('keydown', { code })); };
+    const lift = (...codes) => { for (const code of codes) dispatchEvent(new KeyboardEvent('keyup', { code })); };
     await eval(`(async () => { ${code} })()`);
     game.effects.render(ctx, 0); cam?.(); ctx.camera.updateMatrixWorld();
     game.gfx.draw();

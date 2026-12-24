@@ -49,6 +49,7 @@ async function boot(): Promise<void> {
     return;
   }
 
+  if (params.has('drive')) round.takeWheel(ctx); // straight into the getaway car, to try it out
   run(game, menu, tray, () => slow);
   // One still picture of the road stands behind the menu.
   game.frame(0, false);

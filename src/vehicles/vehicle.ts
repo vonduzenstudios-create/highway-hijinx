@@ -131,10 +131,10 @@ export class Vehicle {
   pilot: 'traffic' | 'player' | 'police' = 'traffic';
   /** Only police cars have this. `siren`: 0 off, 1 slow wail, 2 fast yelp for when they are close. */
   police?: { lights: boolean; siren: 0 | 1 | 2 };
-  /** Who has the wheel. DriverBrain writes `controls` only for 'traffic'. */
-  pilot: 'traffic' | 'player' | 'police' = 'traffic';
   /** How much stronger the engine is than the everyday one of `spec.power`. */
   tune = 1;
+  /** How well its tyres hold, against everyday ones. */
+  grip = 1;
   /** Lane bookkeeping, owned by traffic. */
   lane = 0;
   dir: 1 | -1 = 1;
@@ -301,6 +301,7 @@ export class Vehicle {
   /** Runs before the physics step. Moves the car while nothing has touched it. */
   preStep(dt: number): void {
     if (this.driven) this.drive(dt);
+    else if (this.body.mode === 'asleep' && this.engineAlive && Math.abs(this.controls.throttle) > 0.1) this.body.wake();
   }
 
   /** Runs after the physics step. */
@@ -356,7 +357,7 @@ export class Vehicle {
    * has to stop; it caps forces so a parked car stays parked.
    */
   private tyre(w: Wheel, vx: number, vz: number, fx: number, fz: number, load: number, share: number, h: number): void {
-    const c = this.controls;
+    const c = this.controls, hold = GRIP * this.grip;
     const vl = vx * fx + vz * fz, vt = vx * fz - vz * fx; // forward, leftward
     const v = Math.hypot(vl, vt);
     const cap = share / h;
@@ -366,13 +367,13 @@ export class Vehicle {
     const drive = this.engineAlive ? c.throttle * this.spec.power * this.tune * this.spec.mass * 0.25 * (this.tune > 1 ? Math.min(1, FULL / Math.max(1, v)) : 1) : 0;
     let along = drive - Math.sign(vl) * Math.min(brake + load * 0.012, Math.abs(vl) * cap * 0.5);
     const slipAngle = Math.atan2(vt, Math.abs(vl) + 0.4);
-    let across = -Math.sign(vt) * Math.min(load * GRIP * Math.min(1, Math.abs(slipAngle) * 9), Math.abs(vt) * cap * 0.5);
-    const limit = load * GRIP, f = Math.hypot(along, across);
+    let across = -Math.sign(vt) * Math.min(load * hold * Math.min(1, Math.abs(slipAngle) * 9), Math.abs(vt) * cap * 0.5);
+    const limit = load * hold, f = Math.hypot(along, across);
     w.slip = 0;
     if (f > limit && v > 0.5) {
       if ((c.brake > 0.85 || locked) && brake > limit) {
         // Locked wheel: friction points straight back along the slide.
-        const s = -Math.min(load * SLIDE_GRIP, v * cap * 0.5) / v;
+        const s = -Math.min(load * SLIDE_GRIP * this.grip, v * cap * 0.5) / v;
         along = vl * s; across = vt * s; w.slip = v;
       } else { along *= limit / f; across *= limit / f; w.slip = Math.abs(vt); }
     } else if (Math.abs(slipAngle) > 0.14 && v > 2) w.slip = Math.abs(vt);
@@ -537,7 +538,7 @@ export class Vehicle {
       if (load <= 0 && !bump[0] && !bump[2]) { w.slip = 0; continue; }
       tyreOut[0] = tyreOut[1] = w.slip = 0;
       if (w.rise < 0.02) this.tyre(w, vx, vz, fx, fz, load, share * 0.5, h);
-      const Fx = tyreOut[0] + bump[0], Fz = tyreOut[1] + bump[2], up = this.lift;
+      const Fx = tyreOut[0] + bump[0], Fz = tyreOut[1] + bump[2], up = this.grip > 1 ? 0 : this.lift; // pushed from higher up, so that tyres with more grip do not roll the car over
       for (let i = 0; i < 4; i++) {
         const q = w.nodes[i], k = q * 3, a = w.weights[i] * h, g = a * invMass[q];
         v[k] += Fx * (1 + up) * g; v[k + 1] += load * g; v[k + 2] += Fz * (1 + up) * g;

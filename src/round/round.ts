@@ -191,6 +191,17 @@ export class RoundSystem implements System {
     this.getaway!.start(this.pursued && !this.drive);
   }
 
+  /** Straight into the hijacked car, without a pile-up and a run first. */
+  takeWheel(ctx: GameContext): void {
+    if (this.phase !== 'play' || !this.drive) return;
+    const { pos } = this.host.player;
+    this.playFov = ctx.camera.fov;
+    this.host.player.enabled = false;
+    this.runner.stand(pos.x, pos.z, 0);
+    this.hud!.cinematic(true); this.hud!.say('');
+    this.flee(ctx); this.follow(ctx);
+  }
+
   /** How this act ended for him, once it says so: true for busted. Null while the story goes on. */
   private get verdict(): boolean | null {
     if (!this.act?.told) return null;
