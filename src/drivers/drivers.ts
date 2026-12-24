@@ -100,6 +100,9 @@ export class DriverSystem implements System {
   /** The driver's eyes in world space, camera style, live or in a replay. False if nobody is there. */
   eyes(car: Vehicle, position: Vector3, rotation: Quaternion): boolean { return this.figures?.eyes(car, !!this.replay, position, rotation) ?? false; }
 
+  /** The chest of a driver who is outside their car, in world space, live or in a replay. False while they are in it. */
+  body(car: Vehicle, position: Vector3): boolean { return this.figures?.body(car, !!this.replay, position) ?? false; }
+
   /** Hides this driver's head, for a camera that sits in it. */
   set pointOfView(car: Vehicle | null) { if (this.figures) this.figures.pointOfView = car; }
   get pointOfView(): Vehicle | null { return this.figures?.pointOfView ?? null; }
