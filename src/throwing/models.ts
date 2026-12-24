@@ -261,6 +261,43 @@ export function anvil(): Object3D {
   return shift(g, 0, -0.06);
 }
 
+/** An old floor safe: thick walls round a real space, so it is worth a look once the door is off. */
+export function safe(): Object3D {
+  const g = new Group(), W = 0.5, H = 0.56, D = 0.46, T = 0.05;
+  const enamel = gloss(0x16352b, 0.34, 0.7, { metalness: 0.2 }), bare = std(0x4a4d50, 0.5, 0.8), brass = std(0xb98f3f, 0.27, 0.95);
+  const slab = (w: number, h: number, d: number, x: number, y: number, z: number) => box(w, h, d, 0.012, 3).translate(x, y, z);
+  g.add(mesh(weld([
+    slab(W, T, D, 0, H / 2 - T / 2, 0), slab(W, T, D, 0, T / 2 - H / 2, 0),
+    slab(T, H, D, T / 2 - W / 2, 0, 0), slab(T, H, D, W / 2 - T / 2, 0, 0), slab(W, H, T, 0, 0, T / 2 - D / 2),
+  ]), enamel, 0, 0, 0, 'case'));
+  // Inside: a bare steel lining and one shelf.
+  const w = W - 2 * T, h = H - 2 * T, d = D - T;
+  g.add(mesh(weld([
+    slab(w, 0.006, d - 0.05, 0, 0.003 - h / 2, 0), slab(w, 0.006, d - 0.05, 0, h / 2 - 0.003, 0), slab(w, h, 0.006, 0, 0, T - D / 2 + 0.003),
+    slab(0.006, h, d - 0.05, 0.003 - w / 2, 0, 0), slab(0.006, h, d - 0.05, w / 2 - 0.003, 0, 0), slab(w, 0.012, d - 0.12, 0, 0.03, -0.03),
+  ]), bare, 0, 0, 0, 'lining'));
+  const face = label(840, 1000, '#16352b', (c) => {
+    c.strokeStyle = '#c39a48'; c.lineWidth = 7; c.strokeRect(44, 44, 752, 912); c.lineWidth = 2.5; c.strokeRect(62, 62, 716, 876);
+    c.fillStyle = '#c39a48'; c.textAlign = 'center'; c.font = '700 62px Georgia, serif'; c.fillText('HIJINX & SONS', 420, 176);
+    c.font = '34px Georgia, serif'; c.fillText('FIRE AND THIEF PROOF', 420, 232);
+  });
+  const door = group(
+    mesh(box(0.43, 0.5, 0.034, 0.008, 4), gloss(face ? 0xffffff : 0x16352b, 0.34, 0.7, { map: face })),
+    mesh(box(w - 0.012, h - 0.012, 0.045, 0.006, 3), bare, 0, 0, -0.036),
+    // Combination dial with its ring, then the three-armed handle.
+    mesh(lathe([[0.05, 0], [0.05, 0.008], [0.043, 0.012], [0.036, 0.012], [0.034, 0.03], [0.03, 0.034], [0, 0.034]], 40).rotateX(Math.PI / 2), steel(), 0, 0.045, 0.016),
+    mesh(lathe([[0.034, 0], [0.034, 0.014], [0.022, 0.022], [0.02, 0.05], [0.014, 0.056], [0, 0.056]], 28).rotateX(Math.PI / 2), brass, 0, -0.105, 0.016),
+    mesh(weld([0, 1, 2].flatMap((i) => {
+      const a = Math.PI / 2 + (i * Math.PI * 2) / 3, x = Math.cos(a), y = Math.sin(a);
+      return [rod([x * 0.01, y * 0.01, 0], [x * 0.092, y * 0.092, 0.006], 0.0075), new SphereGeometry(0.014, 14, 10).translate(x * 0.096, y * 0.096, 0.006)];
+    })), brass, 0, -0.105, 0.056),
+    mesh(weld([-0.16, 0.16].map((y) => new CylinderGeometry(0.014, 0.014, 0.075, 16).translate(-0.222, y, 0.012))), brass),
+  );
+  door.name = 'door'; door.position.z = D / 2 + 0.018; g.add(door);
+  for (const x of [-0.2, 0.2]) for (const z of [-0.17, 0.17]) g.add(mesh(new CylinderGeometry(0.03, 0.034, 0.03, 16), dark(), x, -H / 2 - 0.014, z));
+  return g;
+}
+
 export function extinguisher(): Object3D {
   const red = gloss(0xb80d12, 0.2, 1), g = new Group();
   const lab = label(1024, 256, '#f3f1ea', (k) => { k.fillStyle = '#b80d12'; k.font = '700 58px Arial'; for (const x of [40, 552]) { k.fillText('DRY POWDER', x, 90); k.fillStyle = '#20242a'; k.font = '30px Arial'; k.fillText('Pull pin. Aim at base of fire.', x, 146); k.fillText('Squeeze lever.', x, 188); k.fillStyle = '#b80d12'; k.font = '700 58px Arial'; } });
