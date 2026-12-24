@@ -1,6 +1,6 @@
 import './style.css';
 import { Game } from './game';
-import { CATALOG } from './throwing/catalog';
+import { Tray } from './throwing/tray';
 
 const $ = <T extends HTMLElement>(id: string) => document.getElementById(id) as T;
 const params = new URLSearchParams(location.search);
@@ -15,15 +15,8 @@ async function boot(): Promise<void> {
   await game.init();
   Object.assign(window, { game });
 
-  const list = $('items');
-  list.replaceChildren(...CATALOG.map((d, i) => {
-    const b = document.createElement('button');
-    const k = document.createElement('kbd'); k.textContent = String(i + 1);
-    b.append(k, d.name);
-    b.addEventListener('click', () => player.select(i));
-    return b;
-  }));
-  player.onSelect = (i) => [...list.children].forEach((c, k) => c.classList.toggle('on', k === i));
+  const tray = new Tray($('items'), (i) => player.select(i));
+  player.onSelect = (i) => tray.select(i);
   player.onSelect(player.selected);
   let slow = false;
   player.onSlow = () => { slow = !slow; $('slow').hidden = !slow; };
@@ -34,7 +27,7 @@ async function boot(): Promise<void> {
   const fit = () => game.gfx.resize(innerWidth, innerHeight);
   addEventListener('resize', fit); fit();
   $('loading').remove();
-  if (manual) return;
+  if (manual) { Object.assign(window, { tray }); return; }
 
   let last = performance.now();
   game.gfx.renderer.setAnimationLoop(() => {
@@ -43,6 +36,7 @@ async function boot(): Promise<void> {
     if (round.cinematic && slow) player.onSlow!();
     ctx.timeScale += ((slow ? 0.14 : 1) - ctx.timeScale) * Math.min(1, dt * 9);
     game.frame(dt);
+    tray.paint(ctx);
     $('charge').style.transform = `scaleX(${player.charge})`;
   });
 }
