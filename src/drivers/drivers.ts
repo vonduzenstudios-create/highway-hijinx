@@ -1,50 +1,108 @@
-import { Vector3 } from 'three';
+import { Vector3, type Quaternion } from 'three';
 import type { GameContext, System } from '../core/context';
 import type { Vehicle } from '../vehicles/vehicle';
 import { DriverBrain } from './brain';
-import { DriverFigures } from './figures';
-
-const p = new Vector3();
+import { DriverFigures, type PeopleFrame } from './figures';
+import { CarBlock, CAST, Person, type Scene } from './person';
 
 /** Puts a person in every car and feeds them what they can see, hear and feel. */
 export class DriverSystem implements System {
   readonly brains = new Map<Vehicle, DriverBrain>();
-  readonly figures = new DriverFigures();
+  readonly people = new Map<Vehicle, Person>();
+  /** Drawing needs a browser; the people themselves do not. */
+  readonly figures = typeof document === 'undefined' ? null : new DriverFigures();
+  private scene: Scene = { culprit: null, falling: [], blocks: [] };
+  private blocks = new Map<Vehicle, CarBlock>();
+  private walkers: Person[] = [];
+  private unrest = false;
+  /** Whom the last few drivers looked like, so twins do not queue up together. */
+  private recent: number[] = [];
 
-  init(ctx: GameContext): void {
-    ctx.scene.add(this.figures.group);
+  init(ctx: GameContext): Promise<void> | void {
+    ctx.events.on('itemThrown', (e) => { this.unrest = true; this.scene.culprit = (this.scene.culprit ?? new Vector3()).copy(e.item.position); });
+    ctx.events.on('roundPhase', (e) => {
+      if (e.phase === 'play') { this.scene.culprit = null; this.unrest = false; }
+      if (e.phase === 'getaway') for (const p of this.people.values()) p.alarm(ctx, this.scene);
+    });
     ctx.events.on('vehicleCrashed', (e) => {
+      this.unrest = true;
       for (const b of this.brains.values()) {
         const d = b.car.position.distanceTo(e.point);
         // Heads turn on both sides of the road. Whether to brake is up to what each driver then sees.
-        if (b.car !== e.vehicle && d < 70) b.startle(ctx, e.point, false);
+        if (b.car === e.vehicle || d > 70) continue;
+        b.startle(ctx, e.point, false);
+        // A crash right beside or ahead of them makes some jerk the wheel without looking where to.
+        const ahead = (e.point.z - b.car.position.z) * b.car.dir;
+        if (b.car.dir === e.vehicle.dir && ahead > -3 && ahead < 32 && ctx.random() < 0.75 - 0.4 * b.traits.attention)
+          b.dodge(ctx, e.vehicle.position, e.point.x, Math.max(0.4, ahead / Math.max(5, b.car.speed)), 0.8);
       }
     });
-    const hit = (v: Vehicle, impulse: number) => {
+    const hit = (v: Vehicle, impulse: number, at: Vector3) => {
       const dv = impulse / v.spec.mass;
-      if (dv > 0.12) this.brains.get(v)?.onHit(ctx, dv);
+      if (dv > 0.12) this.brains.get(v)?.onHit(ctx, dv, at);
     };
-    ctx.events.on('vehicleHit', (e) => hit(e.vehicle, e.impulse));
-    ctx.events.on('itemHitVehicle', (e) => { if (e.speed > 3) hit(e.vehicle, e.impulse * 3); });
+    ctx.events.on('vehicleHit', (e) => hit(e.vehicle, e.impulse, e.point));
+    ctx.events.on('itemHitVehicle', (e) => { if (e.speed > 3) hit(e.vehicle, e.impulse * 3, e.point); });
+    if (!this.figures) return;
+    ctx.scene.add(this.figures.group);
+    return this.figures.load();
   }
 
   preStep(ctx: GameContext, dt: number): void {
-    for (const v of this.brains.keys()) if (v.slot < 0) this.brains.delete(v);
-    for (const v of ctx.vehicles) if (!this.brains.has(v)) this.brains.set(v, new DriverBrain(v, ctx));
+    // Everyone leaves with their car, wherever they have walked to.
+    for (const v of this.brains.keys()) if (v.slot < 0) { this.brains.delete(v); this.people.delete(v); this.blocks.delete(v); }
+    for (const v of ctx.vehicles) if (!this.brains.has(v)) {
+      const b = new DriverBrain(v, ctx);
+      this.brains.set(v, b); this.people.set(v, new Person(b, this.pick(ctx), ctx.random)); this.blocks.set(v, new CarBlock(v));
+    }
     // Things in the air that will come down in a driver's path.
+    const S = this.scene;
+    S.falling.length = 0; S.blocks.length = 0; this.walkers.length = 0;
     for (const it of ctx.items) {
       if (!it.airborne) continue;
       const c = it.position, vel = it.velocity;
       const t = (vel.y + Math.sqrt(vel.y * vel.y + 19.6 * Math.max(0, c.y - 0.8))) / 9.81;
-      p.set(c.x + vel.x * t, 0.8, c.z + vel.z * t);
+      const p = new Vector3(c.x + vel.x * t, 0.8, c.z + vel.z * t);
+      S.falling.push({ at: c, land: p, seconds: t });
       for (const b of this.brains.values()) {
-        const v = b.car, ahead = (p.z - v.position.z) * v.dir;
-        if (ahead < 0 || ahead > 75 || Math.abs(p.x - v.position.x) > 2.4) continue;
-        if (ctx.random() < b.traits.attention * dt * 5) b.startle(ctx, c, true);
+        const v = b.car, ahead = (c.z - v.position.z) * v.dir;
+        if (ahead < 1 || ahead > 90 || v.crashed) continue;
+        // Would the car be under it when it comes down, or run into it just after?
+        const miss = (p.z - v.position.z - v.velocity.z * t) * v.dir, side = Math.abs(p.x - v.position.x - v.velocity.x * t);
+        if (side > 2.6 || miss < -4 || miss > 34) continue;
+        // The top of the windscreen hides what is still high up and close.
+        if (c.y - 1.2 > 0.75 * ahead) continue;
+        if (ctx.random() < (0.35 + b.traits.attention) * dt * 9) b.dodge(ctx, c, p.x, t + Math.max(0, miss) / Math.max(5, v.speed));
       }
     }
-    for (const b of this.brains.values()) b.think(ctx, dt);
+    for (const v of ctx.vehicles) S.blocks.push(this.blocks.get(v)!);
+    for (const p of this.people.values()) if (p.out) this.walkers.push(p);
+    for (const b of this.brains.values()) { b.onFoot = this.walkers; b.unrest = this.unrest; b.think(ctx, dt); }
+    for (const p of this.people.values()) p.step(ctx, S, dt);
   }
 
-  render(_ctx: GameContext, dt: number): void { this.figures.update(this.brains.values(), dt); }
+  /** Two recorded moments to show instead of the live road, and how far between them. */
+  replay: { a: PeopleFrame; b: PeopleFrame; t: number } | null = null;
+
+  render(ctx: GameContext, dt: number): void {
+    const r = this.replay;
+    if (r) this.figures?.playback(r.a, r.b, r.t, ctx.camera); else this.figures?.update(ctx, [...this.people.values()], dt);
+  }
+
+  /** What everyone looks like right now, to put in `replay` later. Call after render. */
+  capture(): PeopleFrame | null { return this.figures?.capture() ?? null; }
+
+  /** The driver's eyes in world space, camera style, live or in a replay. False if nobody is there. */
+  eyes(car: Vehicle, position: Vector3, rotation: Quaternion): boolean { return this.figures?.eyes(car, !!this.replay, position, rotation) ?? false; }
+
+  /** Hides this driver's head, for a camera that sits in it. */
+  set pointOfView(car: Vehicle | null) { if (this.figures) this.figures.pointOfView = car; }
+  get pointOfView(): Vehicle | null { return this.figures?.pointOfView ?? null; }
+
+  private pick(ctx: GameContext): number {
+    let c = Math.floor(ctx.random() * CAST.length);
+    while (this.recent.includes(c)) c = (c + 1) % CAST.length;
+    this.recent.push(c); if (this.recent.length > 5) this.recent.shift();
+    return c;
+  }
 }

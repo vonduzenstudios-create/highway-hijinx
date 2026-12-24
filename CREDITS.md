@@ -20,6 +20,13 @@ Pictures in `src/assets` are photographs, resized and repacked by `scripts/bake-
 The Poly Haven and ambientCG files were taken from the npm package `com.mavrodiev.asset-library`, which lists them in its `Third Party Notices.md`.
 `src/world/treeGen.ts` follows the method and settings of EZ-Tree.
 
+## People
+
+`src/drivers/people/assets` is built by `scripts/people` from:
+
+- Bodies, faces, skins, clothes and hair: [MakeHuman](http://www.makehumancommunity.org) (Data Collection AB, Joel Palmius, Jonas Hauquier) and its community packs suits01 and hair01 (Margaret Toigo and others), CC0 1.0, taken from the npm package `ara3d-data`.
+- Movement: "The data used in this project was obtained from mocap.cs.cmu.edu. The database was created with funding from NSF EIA-0196217." It is free to use in products that are sold, but the movement data itself may not be resold.
+
 ## EZ-Tree licence
 
 MIT License

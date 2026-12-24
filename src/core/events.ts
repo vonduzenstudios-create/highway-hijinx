@@ -42,7 +42,11 @@ export interface GameEvents {
    * A 'laugh' lasts about `seconds`, five "ha"s a second from the start; count the seed up to vary it.
    */
   voice: { kind: 'gasp' | 'panic' | 'scream' | 'shout' | 'groan' | 'laugh'; position: Vector3; pitch: number; seconds: number; vehicle?: Vehicle; seed?: number };
-  driverReacted: { vehicle: Vehicle; kind: 'startle' | 'brake' | 'swerve' | 'brace' | 'horn' };
+  /**
+   * What a driver just did. 'notice' is the moment they see something coming, 'panic' the moment they
+   * act on it, 'hit' the moment they are struck. `source` is what they are looking at or hit by.
+   */
+  driverReacted: { vehicle: Vehicle; kind: 'startle' | 'brake' | 'swerve' | 'brace' | 'horn' | 'notice' | 'panic' | 'hit'; source?: Vector3 };
   /** The round moved on: throwing, the camera's look at the damage, the character's escape. */
   roundPhase: { phase: 'play' | 'aftermath' | 'getaway'; round: number };
 }

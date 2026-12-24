@@ -15,7 +15,7 @@ Work is split across parallel threads. Stay in your folders. If you need a chang
 |---|---|---|
 | Graphics and environment | `src/graphics`, `src/world`, `src/assets` | `Graphics`, `Post` (`post.ts`), `Environment`, `worldMaterial()` (`materials.ts`), `Woods` |
 | Vehicles, damage, crash physics | `src/physics`, `src/vehicles` | `PhysicsWorld`, `SoftBody`, `Vehicle`, `DamageSystem`, `shape.ts`, `carMaterial.ts` |
-| Drivers | `src/drivers` | `DriverBrain.think()`, `DriverFigures` |
+| Drivers | `src/drivers` | `DriverBrain.think()`, `Person`, `DriverFigures`, `people/` |
 | Throwing, items, effects, sound, HUD | `src/throwing`, `src/fx`, `src/main.ts`, `src/style.css` | `CATALOG`, `ItemSystem`, `Player`, `Effects`, `GameAudio` |
 | Rounds, instant replay, getaway | `src/round` | `RoundSystem`, `rules.ts` (pacing), `shots.ts` (camera moves), `Runner`, `Figure` |
 | Shared | `src/core`, `src/game.ts`, `src/world/road.ts` | `GameContext`, `System`, `GameEvents` |
@@ -71,6 +71,15 @@ Work is split across parallel threads. Stay in your folders. If you need a chang
 - `GameAudio` layers short recordings (`src/fx/sounds`, sources in its `CREDITS.md`) with sound built in `synth.ts`. To give an event a sound, add a recipe in `audio.ts`.
 - Drivers cry out through the `voice` event, in made-up words (`src/fx/voices`, performed by `scripts/bake-voices.py`; never use words or recordings from other games). `voices.ts` plays them in game time without dropping the pitch in slow motion, and lands the scream of a `panic` on the impact. `GameAudio.cut()` silences everything when the picture jumps.
 
+## How drivers work
+- `DriverBrain` drives. `Person` is the same human's body and will: in the seat, climbing out, on foot, knocked down (`Ragdoll`) or getting up. Both run without a DOM. `DriverFigures` turns a `Person` into a pose and draws it.
+- Until something is thrown (`unrest` false) people drive well and never crash. After that they misread stopped cars, look away and follow too closely, which is what makes pile-ups. Tune with `looms`, `headway` and the lapses, and measure: one throw should wreck 6 to 7 cars in 15 seconds on average, and calm traffic none.
+- `brain.dodge()` is the fright: eyes lock on the thing ('notice'), then foot and hands go ('panic'), usually too late. `driverReacted` reports the moments, `voice` the cries.
+- A pose is one rotation per bone, relative to rest, in the person's own frame (`people/rig.ts`). `SeatedBody` is springs and arm reaches driven by `vehicle.accel`; `FootBody` plays motion capture with reaches on top. To reuse the bodies elsewhere, start from `Crowd` (`load()`, `draw(figures, camera)`).
+- To replay: `drivers.capture()` after each drawn frame, then set `drivers.replay = { a, b, t }`. `drivers.eyes()` gives a driver's view and `drivers.pointOfView` hides that driver's head.
+- People open the door with `controls.door` (0 to 1) and stay in if `vehicle.doorJammed`. They belong to their car and vanish with it.
+- `scripts/people` builds the assets; read its README first.
+
 ## How a round works
 - `RoundRules` counts throws (5) and crashes and decides when the pile-up has settled. Then `RoundSystem` moves through `play`, `aftermath` and `getaway`, and announces each with the `roundPhase` event.
 - In the last two it sets `player.enabled = false` and owns the camera. `player.armed` is false once the throws are used up.
@@ -81,6 +90,5 @@ Work is split across parallel threads. Stay in your folders. If you need a chang
 - The character is built from distance fields in `figure.ts` and posed by `Runner`, which plants each foot on the ground and solves the legs from that.
 
 ## Known gaps
-- No airbags. Seats and dashboard do not move in a crash. Bonnets and doors that swing do not collide until they tear off.
-- Drivers are simple stand-in figures and never leave the car.
+- Seats and dashboard do not move in a crash. Bonnets and doors that swing do not collide until they tear off.
 - Trees and lamps have no collision; only the listed statics in `road.ts` do.
