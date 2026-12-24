@@ -27,7 +27,7 @@ interface People { capture?(): unknown; replay?: { a: unknown; b: unknown; t: nu
 
 /** Events that make a sight or a sound. */
 const CUES: (keyof GameEvents)[] = ['itemThrown', 'itemHitVehicle', 'itemHitWorld', 'itemBroke', 'vehicleHit', 'vehicleCrashed', 'glassCracked', 'glassBroke',
-  'lampBroke', 'wheelDetached', 'engineDied', 'partLoosened', 'partDetached', 'fireStarted', 'airbagFired', 'voice', 'driverReacted'];
+  'lampBroke', 'wheelDetached', 'engineDied', 'partLoosened', 'partDetached', 'fireStarted', 'airbagFired', 'airbagHitFace', 'voice', 'driverReacted'];
 /** Seconds of play kept, and the shortest time between two moments. */
 const KEEP = 32, GAP = 1 / 65;
 
