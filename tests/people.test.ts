@@ -68,9 +68,11 @@ describe('a driver after a crash', () => {
     expect(run(() => p.state === 'foot', 15)).toBe(true);
     expect(v.controls.door).toBe(1);
     expect(v.toLocal(p.position).x).toBeGreaterThan(v.spec.width / 2);
-    let inside = false;
-    run(() => { const l = v.toLocal(p.position); inside ||= Math.abs(l.x) < v.spec.width / 2 && Math.abs(l.z) < v.spec.length / 2; return false; }, 40);
+    let inside = false, front = false;
+    run(() => { const l = v.toLocal(p.position); inside ||= Math.abs(l.x) < v.spec.width / 2 && Math.abs(l.z) < v.spec.length / 2; front ||= p.act === 'inspect' && l.z > v.spec.cowl + 0.3; return false; }, 40);
     expect(inside).toBe(false);
+    // Round the open door to look at the bonnet.
+    expect(front).toBe(true);
   });
   it('stays in when the door is jammed or they are out cold', () => {
     for (const f of [(w: ReturnType<typeof wreck>) => { w.v.doorJammed = true; }, (w: ReturnType<typeof wreck>) => { w.p.brain.injury = 1; }]) {

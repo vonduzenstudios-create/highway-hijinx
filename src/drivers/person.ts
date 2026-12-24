@@ -38,10 +38,12 @@ export interface Scene {
 
 /** A car as something solid to walk around, land on or be hit by. */
 export class CarBlock implements Block {
+  /** The last thing touched was the open door, not the body. */
+  byDoor = false;
   constructor(readonly car: Vehicle) {}
   get velocity(): Vector3 { return this.car.velocity; }
   inside(p: Vector3, r: number, push: Vector3): boolean {
-    const v = this.car, s = v.spec;
+    const v = this.car, s = v.spec; this.byDoor = false;
     if (Math.abs(p.x - v.position.x) > 4 || Math.abs(p.z - v.position.z) > 4) return false;
     v.toLocal(p, l);
     const x = s.width / 2 + r - Math.abs(l.x), z = s.length / 2 + r - Math.abs(l.z);
@@ -59,7 +61,7 @@ export class CarBlock implements Block {
     const u = clamp(x * dx + z * dz, 0, 1.05), nx = x - dx * u, nz = z - dz * u, n = Math.hypot(nx, nz);
     if (n > r + 0.05 || n < 1e-4) return false;
     push.set(nx, 0, nz).transformDirection(v.matrix).multiplyScalar(r + 0.05 - n);
-    return true;
+    return (this.byDoor = true);
   }
 }
 
@@ -203,7 +205,7 @@ export class Person {
     // How much shorter each half has become.
     const node = (k: number) => 1 + 12 * k, mid = L.nz >> 1, r = L.rest;
     const lost = (a: number, b: number) => Math.abs(r[node(a) * 3 + 2] - r[node(b) * 3 + 2]) - len(node(a), node(b));
-    return lost(L.nz - 1, mid) >= lost(mid, 0) ? 1 : -1;
+    return lost(L.nz - 1, mid) > lost(mid, 0) - 0.03 ? 1 : -1;
   }
 
   /** What to do next, given temper and what has already been done. */
@@ -270,7 +272,10 @@ export class Person {
         if (into >= 0) continue;
         let tx = wantX - nx * into, tz = wantZ - nz * into;
         const tl = Math.hypot(tx, tz);
-        if (tl < 0.25) { const s = this.quirk > 0.5 ? 1 : -1; tx = -nz * s; tz = nx * s; } else { tx /= tl; tz /= tl; }
+        if (tl < 0.25 || b.byDoor) {
+          // Head on, or up against an open door: take the way that leads out from the car.
+          const s = Math.sign(-nz * (p.x - b.car.position.x) + nx * (p.z - b.car.position.z)) || 1; tx = -nz * s; tz = nx * s;
+        } else { tx /= tl; tz /= tl; }
         wantX = tx + nx * 0.25; wantZ = tz + nz * 0.25;
       }
       const s = Math.hypot(wantX, wantZ); wantX /= s; wantZ /= s;
