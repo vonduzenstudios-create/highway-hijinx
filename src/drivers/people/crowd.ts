@@ -1,5 +1,5 @@
 import {
-  BufferAttribute, BufferGeometry, Color, DataTexture, FloatType, Group, InstancedBufferAttribute, InstancedBufferGeometry, LinearMipmapLinearFilter,
+  BufferAttribute, BufferGeometry, Color, DataTexture, FloatType, Frustum, Group, InstancedBufferAttribute, InstancedBufferGeometry, LinearMipmapLinearFilter,
   Matrix4, Mesh, MeshDepthMaterial, MeshStandardMaterial, NearestFilter, Quaternion, RGBADepthPacking, RGBAFormat, Sphere, SRGBColorSpace, Texture, Vector2, Vector3,
   type IUniform, type PerspectiveCamera, type WebGLProgramParametersWithUniforms,
 } from 'three';
@@ -155,7 +155,7 @@ export class Crowd {
     depth.onBeforeCompile = (sh) => {
       Object.assign(sh.uniforms, u);
       sh.vertexShader = sh.vertexShader.replace('#include <common>', '#include <common>\n' + vertexHead)
-        .replace('#include <begin_vertex>', 'vec3 transformed = (hhSkin() * vec4(hhShape(position), 1.)).xyz;');
+        .replace('#include <begin_vertex>', `vec3 transformed = texelFetch(uBones, ivec2(${TINT_AT}, int(aWho)), 0).a > .5 ? vec3(0.) : (hhSkin() * vec4(hhShape(position), 1.)).xyz;`);
     };
     const model: PersonModel = { id: h.id, sex: h.sex, age: h.age, skeleton: new Skeleton(h.joints) };
     const meshes: Mesh[] = [], who: InstancedBufferAttribute[] = [];
@@ -175,10 +175,14 @@ export class Crowd {
   /** Sends this frame's poses to the GPU. */
   draw(people: readonly Figure[], camera: PerspectiveCamera): void {
     const d = this.bones.image.data as unknown as Float32Array, zoom = Math.tan((camera.fov * Math.PI) / 360) / 0.64;
-    const counts = this.batches.map(() => [0, 0, 0]);
+    const counts = this.batches.map(() => [0, 0, 0]), outside = this.batches.map(() => [false, false, false]);
+    VIEW.setFromProjectionMatrix(M.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse));
     people.forEach((f, row) => {
       if (row >= MAX_PEOPLE) return;
       const { pose } = f, sk = this.models[f.model].skeleton, e = f.matrix.elements;
+      const dist = Math.hypot(e[12] - camera.position.x, e[13] - camera.position.y, e[14] - camera.position.z) * zoom;
+      // Behind the camera, or a couple of pixels behind a windscreen: not worth the triangles.
+      if (dist > (f.indoors > 0.5 ? 130 : 260) || !VIEW.intersectsSphere(BALL.set(P.set(e[12], e[13] + 1, e[14]), 4))) return;
       QA.setFromRotationMatrix(f.matrix);
       let o = row * ROW * 4;
       for (let b = 0; b < BONES; b++) {
@@ -197,17 +201,20 @@ export class Crowd {
       }
       d.set(pose.face, o); o += 12;
       d[o] = f.tint.r; d[o + 1] = f.tint.g; d[o + 2] = f.tint.b; d[o + 3] = f.indoors;
-      const dist = Math.hypot(e[12] - camera.position.x, e[13] - camera.position.y, e[14] - camera.position.z) * zoom;
-      const lod = dist < 11 ? 0 : dist < 34 ? 1 : 2, c = counts[f.model];
+      const lod = dist < 5.5 ? 0 : dist < 20 ? 1 : 2, c = counts[f.model];
       this.batches[f.model].who[lod].array[c[lod]++] = row;
+      if (f.indoors < 0.5) outside[f.model][lod] = true;
     });
     this.batches.forEach((b, i) => b.meshes.forEach((m, l) => {
       const g = m.geometry as InstancedBufferGeometry;
       g.instanceCount = counts[i][l]; m.visible = counts[i][l] > 0;
+      // Those in cars sit in the roof's shadow already.
+      m.castShadow = outside[i][l];
       if (m.visible) b.who[l].needsUpdate = true;
     }));
     this.bones.needsUpdate = true;
   }
 }
 
+const VIEW = new Frustum(), BALL = new Sphere(), M = new Matrix4();
 const Q = new Quaternion(), QA = new Quaternion(), P = new Vector3(), R = new Vector3();

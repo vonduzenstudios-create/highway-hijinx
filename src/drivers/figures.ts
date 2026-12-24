@@ -36,14 +36,14 @@ const plastic = (color: number, roughness: number) => new MeshStandardMaterial({
 
 function wheelGeometry(): BufferGeometry {
   const r = WHEEL.radius, spoke = (a: number) => new BoxGeometry(r * 0.72, 0.034, 0.014).translate(r * 0.58, 0, 0.006).rotateZ(a);
-  const hub = new SphereGeometry(0.068, 20, 12).scale(1, 0.92, 0.42).translate(0, 0, 0.008);
+  const hub = new SphereGeometry(0.068, 14, 8).scale(1, 0.92, 0.42).translate(0, 0, 0.008);
   const column = new CylinderGeometry(0.036, 0.045, 0.2, 14).rotateX(Math.PI / 2).translate(0, 0, 0.11);
-  return mergeGeometries([new TorusGeometry(r, 0.0155, 12, 48), spoke(-0.12), spoke(Math.PI + 0.12), spoke(-Math.PI / 2), hub, column])!;
+  return mergeGeometries([new TorusGeometry(r, 0.0155, 8, 32), spoke(-0.12), spoke(Math.PI + 0.12), spoke(-Math.PI / 2), hub, column])!;
 }
 
 /** A cushion with sewn edges and a few folds. */
 function bagGeometry(): BufferGeometry {
-  const g = new SphereGeometry(1, 40, 28), p = g.getAttribute('position');
+  const g = new SphereGeometry(1, 28, 20), p = g.getAttribute('position');
   for (let i = 0; i < p.count; i++) {
     const x = p.getX(i), y = p.getY(i), z = p.getZ(i), a = Math.atan2(y, x), rim = Math.hypot(x, y);
     const fold = 1 + 0.035 * Math.sin(a * 11) * rim ** 4 + 0.02 * Math.sin(a * 5 + z * 4) * rim;
@@ -138,8 +138,8 @@ export class DriverFigures {
   }
 
   private draw(list: readonly Shown[], camera: PerspectiveCamera): void {
-    let bags = 0, phones = 0;
-    list.forEach(({ car, figure, frame, seat, steer, bag, sag, phone }, i) => {
+    let bags = 0, phones = 0, wheels = 0;
+    list.forEach(({ car, figure, frame, seat, steer, bag, sag, phone }) => {
       const { pose } = figure;
       figure.headless = car === this.pointOfView;
       if (phone) {
@@ -150,16 +150,18 @@ export class DriverFigures {
         M.premultiply(B.compose(pose.pos[h], pose.rot[h], ONE)).premultiply(figure.matrix);
         this.phones.setMatrixAt(phones++, M);
       }
+      const e = frame.elements, near = Math.hypot(e[12] - camera.position.x, e[14] - camera.position.z);
+      if (near > 60 && !bag) return;
       M.compose(P.set(seat.x, seat.y + WHEEL.y, seat.z + WHEEL.z), Q.setFromAxisAngle(X, WHEEL.tilt), ONE).premultiply(frame);
       if (bag > 0) {
         const w = 0.3 * Math.sqrt(bag), deep = Math.max(0.035, 0.16 * bag);
         B.makeScale(w, w * (1.15 - 0.15 * bag), deep).setPosition(0, -0.09 * sag, -0.03 - deep);
         this.bags.setMatrixAt(bags++, B.premultiply(M));
       }
-      this.wheels.setMatrixAt(i, M.multiply(B.makeRotationAxis(Z, -handTurn(steer))));
+      this.wheels.setMatrixAt(wheels++, M.multiply(B.makeRotationAxis(Z, -handTurn(steer))));
     });
     this.crowd.draw(list.map((s) => s.figure), camera);
-    for (const [m, n] of [[this.wheels, list.length], [this.bags, bags], [this.phones, phones]] as const) { m.count = n; m.visible = n > 0; m.instanceMatrix.needsUpdate = true; }
+    for (const [m, n] of [[this.wheels, wheels], [this.bags, bags], [this.phones, phones]] as const) { m.count = n; m.visible = n > 0; m.instanceMatrix.needsUpdate = true; }
   }
 
   /** Copies what is on screen now, for showing it again later. */
