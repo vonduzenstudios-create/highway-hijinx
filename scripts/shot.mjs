@@ -1,6 +1,7 @@
 /**
  * Plays the built game headlessly and saves pictures. Needs `npm run build` first.
  *   node scripts/shot.mjs [out-dir] [scenario ...]
+ * LEVEL=low draws at that graphics level, at the size it would have on a screen.
  * A scenario is a file name plus steps run inside the page; see SCENES.
  */
 import { createServer } from 'node:http';
@@ -50,11 +51,10 @@ for (const name of want.length ? want : ['view']) {
   const page = await browser.newPage({ viewport: { width: W, height: HGT } });
   page.on('console', (m) => { if (['error', 'warning'].includes(m.type()) && !/GPU stall|swiftshader/i.test(m.text())) { console.log(name, m.type(), m.text().slice(0, 1500)); if (m.type() === 'error' && !/favicon|404/.test(m.text())) failed = true; } });
   page.on('pageerror', (e) => { failed = true; console.log(name, 'pageerror', e.message); });
-  await page.goto(`http://localhost:${server.address().port}/?manual&seed=${process.env.SEED ?? 7}&pr=1&shadow=2048`);
+  await page.goto(`http://localhost:${server.address().port}/?manual&seed=${process.env.SEED ?? 7}${process.env.LEVEL ? `&level=${process.env.LEVEL}` : '&pr=1&shadow=2048'}`);
   await page.waitForFunction(() => window.game, null, { timeout: 120000 });
   const res = await page.evaluate(async (code) => {
     const { game } = window, { ctx } = game;
-    document.getElementById('intro').remove();
     let cam = null, sim = 0, frames = 0;
     const go = (s) => { for (let t = 0; t < s; t += 1 / 60) { game.frame(1 / 60, false); sim += game.simMs; frames++; } };
     const pick = () => { while (true) { const v = ctx.vehicles.find((c) => c.dir > 0 && c.position.z > -60 && c.position.z < -35 && !c.crashed); if (v) return v; go(0.1); } };

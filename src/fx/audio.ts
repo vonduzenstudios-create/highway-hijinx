@@ -100,6 +100,9 @@ export class GameAudio implements System {
     this.wire();
   }
 
+  /** Silence until the next `start()`, which carries on where the sound stopped. */
+  pause(): void { void this.ac?.suspend(); }
+
   /** Starts the constant sounds once both the player has clicked and the takes exist. */
   private wire(): void {
     const ac = this.ac, k = this.takes;
