@@ -25,6 +25,8 @@ export interface ItemDef {
   crush?: number;
   /** Named parts of the model that come off when it is hit hard, in order, with their mass. */
   sheds?: { part: string; mass: number }[];
+  /** Rolls under a bumper and up against a wheel, instead of being batted away. */
+  round?: boolean;
   /** Impulse (N·s) in one step that breaks it apart. Omit for unbreakable. */
   breakAt?: number;
   /** Real pieces: cut the model into `count` shards, or let its `parts` fly. */
@@ -50,14 +52,15 @@ export const corners = (x: number, y: number, z: number, r: number): Sphere[] =>
 /** Overlapping spheres that read as one ball. */
 const ball = (r: number) => corners(r * 0.88, r * 0.88, r * 0.88, r * 0.6);
 
-const ring = (r: number, tube: number, n: number): Sphere[] =>
+/** A tyre: spheres round the tread, left and right in turn, so it stands and rolls on its full width. */
+const ring = (r: number, tube: number, side: number, n: number): Sphere[] =>
   Array.from({ length: n }, (_, i) => {
     const a = (i / n) * Math.PI * 2;
-    return [i % 2 ? tube * 0.25 : -tube * 0.25, Math.sin(a) * (r - tube), Math.cos(a) * (r - tube), tube];
+    return [i % 2 ? side : -side, Math.sin(a) * (r - tube), Math.cos(a) * (r - tube), tube];
   });
 
 export const wheelDef = (radius: number): ItemDef => ({
-  id: 'wheel', name: 'Wheel', mass: 21, size: radius * 0.7, spheres: ring(radius, 0.11, 10), sharpness: 0.8, friction: 0.8, restitution: 0.45, sound: 'rubber',
+  id: 'wheel', name: 'Wheel', mass: 21, size: radius * 0.7, spheres: ring(radius, 0.065, 0.045, 14), sharpness: 0.8, friction: 0.8, restitution: 0.45, sound: 'rubber', round: true,
   build() {
     const g = new Group(), w = new Group();
     w.add(mesh(tyreGeometry(), new MeshStandardMaterial({ color: 0x121213, roughness: 0.92 })),

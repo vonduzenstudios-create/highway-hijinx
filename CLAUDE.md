@@ -40,6 +40,8 @@ Work is split across parallel threads. Stay in your folders. If you need a chang
 - A car is a grid of about 120 heavy nodes joined by 1,000 beams (`lattice.ts`), solved 960 times a second. A beam bends for good when its force passes `yield`. Tune crash feel with the yields and the cabin factor in `lattice.ts`, not with visual tricks.
 - The GPU bends the visible body: every vertex stores its place in the grid (`aLatt`), and node positions arrive in one float texture, a row per car. Any mesh in the car frame works if it has `aLatt` from `latticeCoords()`. On the CPU, `vehicle.deform(x, y, z)` gives the same answer.
 - Thrown objects are `rigid`: they answer contacts as a whole, all touching points solved together, so rebound equals `restitution`. Old overlap is eased out without adding speed.
+- Wheels touch loose objects in `Vehicle.runOver()`: the tyre squashes, climbs with its tread (`Wheel.rise`) and presses the thing into the road. `round` items (tyres) get past the `flimsy` skin at the front and are what launches cars. Measured at 24 to 30 m/s with a tyre in a wheel's path: about 1 in 5 cars rolls over, half only hop.
+- Contacts between a hard object and a car have no bounce of their own. Adding it pumps energy into pinned objects until positions become NaN.
 - Worked metal hardens (`HARDEN`), and the first half metre at each end is soft (`TIP`), so a narrow object bites in and a wall does not.
 - Small hits add a `Dent`, finer than the grid. Cracks, chipped paint, dirt, soot and splatter are drawn per pixel in `carMaterial.ts` from rest-pose position. `bend.ts` repeats what the vertex shader and `hhPane()` do there: change them together.
 - Game time moves in whole 1/960 s substeps, so slow motion is the same simulation, not a blend. More than 40 substeps in a frame slows the game instead of piling up.
@@ -51,6 +53,7 @@ Work is split across parallel threads. Stay in your folders. If you need a chang
 - `aInfo` on each vertex: part number, material (`Mat`), metres to the nearest gap or glass rim, extra. The texture row of a car holds nodes, then state, dents, parts and splats; offsets are at the top of `carMaterial.ts`.
 - `parts.ts` says how each panel hangs: hinge, lock, and the strain (`lockAt`, `tearAt`) or blow (`shock`) that opens it or tears it off. Parts go `fixed`, `loose`, `gone`. A torn panel becomes a rigid `Panel` that keeps its bent shape, chips and splatter.
 - `controls.door` (0 to 1) opens the driver's door unless `vehicle.doorJammed`.
+- `DamageSystem.snapshot()` and `restore()` put torn panels and fires on the replay's tape. `vehicle.airbags` is false on older cars.
 - `Fires` burn for a minute or two and raise `vehicle.soot`. A crushed engine catches fire 3 times in 10.
 - To throw something on the paint, push to `vehicle.splats` (at most `MAX_SPLATS`, car frame).
 

@@ -32,7 +32,7 @@ interface Touch {
   a: SoftBody; i: number; b: SoftBody | null; ia: number; ib: number; ic: number; ba: number; bb: number; bc: number;
   nx: number; ny: number; nz: number; pen: number; mu: number; surface: string; floor: number;
   /** Speed along the normal to leave with, per substep; accumulated push. */
-  want: number; W: number; sum: number; close: number; slide: number; fx: number; fy: number; fz: number;
+  want: number; W: number; most: number; sum: number; close: number; slide: number; fx: number; fy: number; fz: number;
 }
 
 export interface GroundSample { height: number; friction: number; material: string }
@@ -43,6 +43,10 @@ export const H = 1 / 960;
 const G = -9.81;
 /** Overlap is pushed out at this speed (m/s) at most, so deep contacts never explode. */
 const RECOVERY = 1.4;
+/** What a bumper cover or wheel arch can hold back at one point, N. */
+const FLIMSY = 800;
+/** The same for floors and sides, against something round. */
+const FLOOR = 4000;
 /** Overlap left alone between hard objects and car bodies, so a wedged object does not saw at the metal. */
 const SLOP = 0.01;
 
@@ -149,6 +153,7 @@ export class PhysicsWorld {
     for (const p of this.pairs) this.pool.push(p.list);
     this.pairs.length = 0;
     this.boxHits.clear();
+    for (const b of this.bodies) b.near.length = 0;
     const bs = this.bodies;
     // Sorting along the road keeps this near-linear in the number of cars.
     bs.sort((p, q) => p.min[2] - q.min[2]);
@@ -218,6 +223,7 @@ export class PhysicsWorld {
         }
       }
     }
+    if (skin && a.rigid) b.near.push(a);
     if (!count) { this.pool.push(list); return; }
     // Lying next to something still is no reason to stay awake.
     const stirA = a.mode === 'asleep' || !b.stillTime, stirB = b.mode === 'asleep' || !a.stillTime;
@@ -300,21 +306,22 @@ export class PhysicsWorld {
         if (dist < 0 && last.pen <= r - dist) continue;
         if (last.pen > r) T.pop();
       }
-      this.touch(a, i, b, ia, ib, ic, ba, bb, bc, nx, ny, nz, r - dist, mu, e, '', -1e9);
+      this.touch(a, i, b, ia, ib, ic, ba, bb, bc, nx, ny, nz, r - dist, mu, e, '', -1e9, a.round ? (b.flimsy[t / 3] ? FLIMSY : FLOOR) * H * H : Infinity);
     }
     this.solveTouches();
   }
 
   private touch(
     a: SoftBody, i: number, b: SoftBody | null, ia: number, ib: number, ic: number, ba: number, bb: number, bc: number,
-    nx: number, ny: number, nz: number, pen: number, mu: number, e: number, surface: string, floor: number,
+    nx: number, ny: number, nz: number, pen: number, mu: number, e: number, surface: string, floor: number, most = Infinity,
   ): void {
-    const t: Touch = { a, i, b, ia, ib, ic, ba, bb, bc, nx, ny, nz, pen, mu, surface, floor, want: 0, W: 0, sum: 0, close: 0, slide: 0, fx: 0, fy: 0, fz: 0 };
+    const t: Touch = { a, i, b, ia, ib, ic, ba, bb, bc, nx, ny, nz, pen, mu, surface, floor, want: 0, W: 0, most, sum: 0, close: 0, slide: 0, fx: 0, fy: 0, fz: 0 };
     this.travel(t);
     const vn = V[0] * nx + V[1] * ny + V[2] * nz;
     t.close = Math.max(0, -vn);
     t.slide = Math.sqrt(Math.max(0, V[0] * V[0] + V[1] * V[1] + V[2] * V[2] - vn * vn));
-    t.want = t.close > H ? t.close * e : 0;
+    // Sheet metal gives its own spring back. Adding bounce on top feeds a pinned object energy until the car explodes.
+    t.want = !b && t.close > H ? t.close * e : 0;
     t.W = a.mobility(i, nx, ny, nz) + (b ? ba * ba * b.invMass[ia] + bb * bb * b.invMass[ib] + bc * bc * b.invMass[ic] : 0);
     this.touches.push(t);
   }
@@ -345,7 +352,7 @@ export class PhysicsWorld {
     if (!T.length) return;
     for (let r = 0; r < rounds; r++) for (const t of T) {
       this.travel(t);
-      const vn = V[0] * t.nx + V[1] * t.ny + V[2] * t.nz, sum = Math.max(0, t.sum + (t.want - vn) / t.W), d = sum - t.sum;
+      const vn = V[0] * t.nx + V[1] * t.ny + V[2] * t.nz, sum = Math.min(t.most, Math.max(0, t.sum + (t.want - vn) / t.W)), d = sum - t.sum;
       t.sum = sum;
       if (d) this.shove(t, t.nx * d, t.ny * d, t.nz * d, false);
       this.travel(t);
@@ -362,7 +369,7 @@ export class PhysicsWorld {
     }
     for (const t of T) {
       const ease = Math.min(t.pen - t.close - (t.b ? SLOP : 0), (t.b ? 0.4 : RECOVERY) * H) / T.length;
-      if (ease > 0) this.shove(t, (t.nx * ease) / t.W, (t.ny * ease) / t.W, (t.nz * ease) / t.W, true);
+      if (ease > 0 && t.most === Infinity) this.shove(t, (t.nx * ease) / t.W, (t.ny * ease) / t.W, (t.nz * ease) / t.W, true);
       const k = t.i * 3, x = t.a.x, r = t.a.radius[t.i];
       this.record(t.a, t.b, t.surface, x[k] - t.nx * r, t.floor > -1e8 ? t.floor : x[k + 1] - t.ny * r, x[k + 2] - t.nz * r, t.nx, t.ny, t.nz, t.sum / H, t.close / H, t.slide / H);
     }
