@@ -1,0 +1,146 @@
+{
+ "m1-panic1": {
+  "pitch": 108,
+  "peak": 2.035
+ },
+ "m1-panic2": {
+  "pitch": 108,
+  "peak": 2.025
+ },
+ "m1-panic3": {
+  "pitch": 108,
+  "peak": 1.035
+ },
+ "m1-scream1": {
+  "pitch": 108,
+  "peak": 0.72
+ },
+ "m1-scream2": {
+  "pitch": 108,
+  "peak": 0.72
+ },
+ "m1-shout1": {
+  "pitch": 108,
+  "peak": 0.0
+ },
+ "m1-shout2": {
+  "pitch": 108,
+  "peak": 0.0
+ },
+ "m1-gasp1": {
+  "pitch": 108,
+  "peak": 0.0
+ },
+ "m1-groan1": {
+  "pitch": 108,
+  "peak": 0.0
+ },
+ "m2-panic1": {
+  "pitch": 128,
+  "peak": 1.96
+ },
+ "m2-panic2": {
+  "pitch": 128,
+  "peak": 1.905
+ },
+ "m2-panic3": {
+  "pitch": 128,
+  "peak": 1.03
+ },
+ "m2-scream1": {
+  "pitch": 128,
+  "peak": 0.295
+ },
+ "m2-scream2": {
+  "pitch": 128,
+  "peak": 0.695
+ },
+ "m2-shout1": {
+  "pitch": 128,
+  "peak": 0.0
+ },
+ "m2-shout2": {
+  "pitch": 128,
+  "peak": 0.0
+ },
+ "m2-gasp1": {
+  "pitch": 128,
+  "peak": 0.0
+ },
+ "m2-groan1": {
+  "pitch": 128,
+  "peak": 0.0
+ },
+ "f1-panic1": {
+  "pitch": 200,
+  "peak": 2.13
+ },
+ "f1-panic2": {
+  "pitch": 200,
+  "peak": 2.375
+ },
+ "f1-panic3": {
+  "pitch": 200,
+  "peak": 0.915
+ },
+ "f1-scream1": {
+  "pitch": 200,
+  "peak": 0.595
+ },
+ "f1-scream2": {
+  "pitch": 200,
+  "peak": 0.72
+ },
+ "f1-shout1": {
+  "pitch": 200,
+  "peak": 0.0
+ },
+ "f1-shout2": {
+  "pitch": 200,
+  "peak": 0.0
+ },
+ "f1-gasp1": {
+  "pitch": 200,
+  "peak": 0.0
+ },
+ "f1-groan1": {
+  "pitch": 200,
+  "peak": 0.0
+ },
+ "f2-panic1": {
+  "pitch": 228,
+  "peak": 2.06
+ },
+ "f2-panic2": {
+  "pitch": 228,
+  "peak": 1.62
+ },
+ "f2-panic3": {
+  "pitch": 228,
+  "peak": 1.185
+ },
+ "f2-scream1": {
+  "pitch": 228,
+  "peak": 0.29
+ },
+ "f2-scream2": {
+  "pitch": 228,
+  "peak": 0.72
+ },
+ "f2-shout1": {
+  "pitch": 228,
+  "peak": 0.0
+ },
+ "f2-shout2": {
+  "pitch": 228,
+  "peak": 0.0
+ },
+ "f2-gasp1": {
+  "pitch": 228,
+  "peak": 0.0
+ },
+ "f2-groan1": {
+  "pitch": 228,
+  "peak": 0.0
+ }
+}

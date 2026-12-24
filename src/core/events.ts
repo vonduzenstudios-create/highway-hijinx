@@ -32,10 +32,11 @@ export interface GameEvents {
   fireStarted: { vehicle: Vehicle; point: Vector3 };
   airbagFired: { vehicle: Vehicle; position: Vector3 };
   /**
-   * Someone cries out. pitch is their speaking voice, Hz: about 110 for a man, 210 for a woman.
-   * For 'panic', seconds is how long until the thing they are afraid of hits. `vehicle` is the car they sit in.
+   * Someone cries out, in a language nobody speaks. `pitch` is their speaking voice, Hz: about 110 for a man, 210 for a woman.
+   * For 'panic' (words that break into a scream) `seconds` is the time until impact, and the scream peaks then.
+   * With `vehicle` the voice rides along, and a new cry from that car cuts off the last. The same `seed` gives the same words.
    */
-  voice: { kind: 'gasp' | 'scream' | 'shout' | 'groan' | 'panic'; position: Vector3; pitch: number; seconds: number; vehicle?: Vehicle; seed?: number };
+  voice: { kind: 'gasp' | 'panic' | 'scream' | 'shout' | 'groan'; position: Vector3; pitch: number; seconds: number; vehicle?: Vehicle; seed?: number };
   /**
    * What a driver just did. 'notice' is the moment they see something coming, 'panic' the moment they
    * act on it, 'hit' the moment they are struck. `source` is what they are looking at or hit by.

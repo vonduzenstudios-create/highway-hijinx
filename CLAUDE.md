@@ -14,7 +14,7 @@ Work is split across parallel threads. Stay in your folders. If you need a chang
 |---|---|---|
 | Graphics and environment | `src/graphics`, `src/world`, `src/assets` | `Graphics`, `Post` (`post.ts`), `Environment`, `worldMaterial()` (`materials.ts`), `Woods` |
 | Vehicles, damage, crash physics | `src/physics`, `src/vehicles` | `PhysicsWorld`, `SoftBody`, `Vehicle`, `DamageSystem`, `carMaterial.ts`, `bodyMesh.ts` |
-| Drivers | `src/drivers` | `DriverBrain.think()`, `DriverFigures` |
+| Drivers | `src/drivers` | `DriverBrain.think()`, `Person`, `DriverFigures`, `people/` |
 | Throwing, items, effects, sound, HUD | `src/throwing`, `src/fx`, `src/main.ts`, `src/style.css` | `CATALOG`, `ItemSystem`, `Player`, `Effects`, `GameAudio` |
 | Rounds, aftermath camera, getaway | `src/round` | `RoundSystem`, `rules.ts` (pacing), `shots.ts` (camera moves), `Runner`, `Figure` |
 | Shared | `src/core`, `src/game.ts`, `src/world/road.ts` | `GameContext`, `System`, `GameEvents` |
@@ -57,6 +57,16 @@ Work is split across parallel threads. Stay in your folders. If you need a chang
 - An item is rigid. `crush` (newtons) makes it soft metal: `Item.crumple()` turns the energy of a blow into a dent, in the model and in its collision spheres. `sheds` names model parts that fly off, `breakAt` and `breaks` split it with `fracture.ts`, `spill` is what leaks out. Pieces over about a kilo stay real physics items (`id: 'piece'`), lighter ones go to `Effects`.
 - `Effects` owns everything small: `Chunks` and `Shards` (`debris.ts`), `Smoke` and `Sparks` (`smoke.ts`), `Marks` on the road (`marks.ts`). Smoke is lit by the scene's sun, so give `color` as the colour of the stuff itself.
 - `GameAudio` layers short recordings (`src/fx/sounds`, sources in its `CREDITS.md`) with sound built in `synth.ts`. To give an event a sound, add a recipe in `audio.ts`.
+- Drivers cry out through the `voice` event, in made-up words (`src/fx/voices`, performed by `scripts/bake-voices.py`; never use words or recordings from other games). `voices.ts` plays them in game time without dropping the pitch in slow motion, and lands the scream of a `panic` on the impact. `GameAudio.cut()` silences everything when the picture jumps.
+
+## How drivers work
+- `DriverBrain` drives. `Person` is the same human's body and will: in the seat, climbing out, on foot, knocked down (`Ragdoll`) or getting up. Both run without a DOM. `DriverFigures` turns a `Person` into a pose and draws it.
+- Until something is thrown (`unrest` false) people drive well and never crash. After that they misread stopped cars, look away and follow too closely, which is what makes pile-ups. Tune with `looms`, `headway` and the lapses, and measure: one throw should wreck 6 to 7 cars in 15 seconds on average, and calm traffic none.
+- `brain.dodge()` is the fright: eyes lock on the thing ('notice'), then foot and hands go ('panic'), usually too late. `driverReacted` reports the moments, `voice` the cries.
+- A pose is one rotation per bone, relative to rest, in the person's own frame (`people/rig.ts`). `SeatedBody` is springs and arm reaches driven by `vehicle.accel`; `FootBody` plays motion capture with reaches on top. To reuse the bodies elsewhere, start from `Crowd` (`load()`, `draw(figures, camera)`).
+- To replay: `drivers.capture()` after each drawn frame, then set `drivers.replay = { a, b, t }`. `drivers.eyes()` gives a driver's view and `drivers.pointOfView` hides that driver's head.
+- People open the door with `controls.door` (0 to 1) and stay in if `vehicle.doorJammed`. They belong to their car and vanish with it.
+- `scripts/people` builds the assets; read its README first.
 
 ## How a round works
 - `RoundRules` counts throws (5) and crashes and decides when the pile-up has settled. Then `RoundSystem` moves through `play`, `aftermath` and `getaway`, and announces each with the `roundPhase` event.
@@ -66,5 +76,4 @@ Work is split across parallel threads. Stay in your folders. If you need a chang
 
 ## Known gaps
 - Doors, bonnets and bumpers bend but do not come off. No fire, no airbags.
-- Drivers are simple stand-in figures and never leave the car.
 - Trees and lamps have no collision; only the listed statics in `road.ts` do.
