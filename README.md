@@ -1,0 +1,14 @@
+# Highway Hijinx
+
+First-person destruction game in Three.js. You stand on a bridge over a highway and throw junk at the traffic.
+
+```
+npm install
+npm run dev      # play at the address it prints
+npm run check    # types, tests, production build
+npm run shot     # after a build: headless pictures of set scenes, into shots/
+```
+
+Hold the mouse button to wind up and release to throw. WASD walks, the wheel or number keys pick an item, Q is slow motion, R clears the road.
+
+How the code fits together is in [CLAUDE.md](CLAUDE.md).
