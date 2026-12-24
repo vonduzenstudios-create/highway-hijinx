@@ -13,6 +13,7 @@ async function boot(): Promise<void> {
   const game = new Game($<HTMLCanvasElement>('view'), { seed: num('seed'), pixelRatio: num('pr'), shadowSize: num('shadow'), adaptive: !manual && !measuring });
   const { ctx, player, round } = game;
   round.enabled = !manual || params.has('rounds');
+  if (params.has('busted')) round.fate = true; // to see the policeman without waiting for bad luck
   await game.init();
   Object.assign(window, { game });
 

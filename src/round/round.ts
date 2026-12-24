@@ -1,13 +1,14 @@
-import { Mesh, InstancedMesh, Raycaster, Vector3, type Object3D } from 'three';
+import { Vector3, type Object3D } from 'three';
 import type { GameContext, System } from '../core/context';
+import type { Crowd } from '../drivers/people/crowd';
 import type { Player } from '../throwing/player';
 import { BRIDGE } from '../world/road';
 import { Figure } from './figure';
 import { RoundHud } from './hud';
-import { RoundRules } from './rules';
-import { footing, planRoute, Runner, type Trunk } from './runner';
+import { Getaway, SUN } from './getaway';
+import { bustChance, RoundRules } from './rules';
+import { Runner, type Trunk } from './runner';
 import { Witness } from './incident';
-import { GLOAT, LAUGHS } from './gloat';
 import { planReplay, Replay, type Eyes } from './replay';
 import { revealShot, smooth, type Shot, type View } from './shots';
 import { Tape, type Stage } from './tape';
@@ -30,7 +31,6 @@ export interface RoundHost extends Stage {
   settle(dt: number): void;
 }
 
-const SUN = new Vector3(0.62, 0.56, 0.62).normalize();
 const FADE = 0.7, DIP = 0.22;
 interface Lens { post?: { focus: number | null } }
 const P = new Vector3(), Q = new Vector3();
@@ -55,8 +55,6 @@ export class RoundSystem implements System {
   /** The flight back to the bridge after it. */
   private reveal: Shot | null = null;
   private clock = 0;
-  /** Seconds since the getaway began. */
-  private away = 0;
   private veil = 0;
   private skipAsked = false;
   private nextAsked = false;
@@ -64,7 +62,9 @@ export class RoundSystem implements System {
   private lift = 0;
   private view: View = { pos: new Vector3(), look: new Vector3(), fov: 65 };
   private playFov = 65;
-  private passing: Shot | null = null;
+  private getaway: Getaway | null = null;
+  /** Set to decide the next getaways instead of leaving it to luck: true for a bust. */
+  fate: boolean | null = null;
 
   constructor(private host: RoundHost) { this.tape = new Tape(host); }
 
@@ -73,13 +73,16 @@ export class RoundSystem implements System {
 
   get cinematic(): boolean { return this.phase !== 'play'; }
 
-  init(ctx: GameContext): void {
+  init(ctx: GameContext): Promise<void> {
     const e = ctx.events, r = this.rules, playing = () => this.enabled && this.phase === 'play';
     this.hud = new RoundHud();
     this.figure = new Figure();
     this.figure.group.visible = false;
     ctx.scene.add(this.figure.group);
-    this.hud.round(1); this.hud.throws(r.left);
+    const people = (this.host.drivers as { figures?: { crowd: Crowd } | null }).figures?.crowd;
+    this.getaway = new Getaway(this.runner, this.figure, this.host.environment, people ?? null);
+    ctx.scene.add(this.getaway.group);
+    this.hud.round(1, bustChance(1)); this.hud.throws(r.left);
     this.tape.listen(e); this.witness.listen(e, () => ctx.time);
     e.on('itemThrown', () => { if (playing()) { r.thrown(ctx.time); this.hud!.throws(r.left); } });
     // Counted through the aftermath too: the pile-up may still be growing.
@@ -92,6 +95,7 @@ export class RoundSystem implements System {
       if (this.cinematic && (k.code === 'Space' || k.code === 'Enter')) this.skipAsked = true;
       if (!this.cinematic && k.code === 'KeyE') this.nextAsked = true;
     });
+    return this.getaway.load();
   }
 
   /** Straight to a fresh road. */
@@ -108,7 +112,7 @@ export class RoundSystem implements System {
     ctx.camera.fov = this.playFov; ctx.camera.updateProjectionMatrix();
     this.focus(null);
     this.hud!.cinematic(false); this.hud!.report(null); this.hud!.say('');
-    this.hud!.round(this.number); this.hud!.throws(this.rules.left);
+    this.hud!.round(this.number, bustChance(this.number)); this.hud!.throws(this.rules.left);
     this.skipAsked = this.nextAsked = false;
   }
 
@@ -156,38 +160,25 @@ export class RoundSystem implements System {
     this.clock = 0;
   }
 
-  private getaway(ctx: GameContext): void {
+  private flee(ctx: GameContext): void {
     this.set(ctx, 'getaway');
-    this.away = 0; this.passing = null;
     this.hud!.report(null);
-    this.runner.gloat();
+    this.getaway!.start(this.fate ?? ctx.random() < bustChance(this.number));
+  }
+
+  /** The end of the getaway, seen or skipped. A bust starts the count again. */
+  private finish(ctx: GameContext): void {
+    this.veil = 1;
+    const g = this.getaway!, unseen = g.busted && !g.told;
+    if (g.busted) this.number = 0;
+    g.clear();
+    this.next(ctx);
+    if (unseen) { this.hud!.say('Busted! Back to round 1.'); this.hintUntil = ctx.time + 3.5; }
   }
 
   private set(ctx: GameContext, phase: Phase): void {
     this.phase = phase;
     ctx.events.emit('roundPhase', { phase, round: this.number });
-  }
-
-  /** Ground height as drawn: the terrain mesh is coarser than the formula behind it. */
-  private ground(): (x: number, z: number) => number {
-    const solid = this.host.environment.group.children.filter((o) => (o as Mesh).isMesh && !(o as InstancedMesh).isInstancedMesh);
-    const ray = new Raycaster(), memo = new Map<number, number>(), down = new Vector3(0, -1, 0);
-    const corner = (i: number, k: number) => {
-      const key = i * 4096 + k;
-      let y = memo.get(key);
-      if (y === undefined) {
-        const guess = footing(i, k);
-        ray.set(P.set(i, guess + 1.2, k), down); ray.far = 2.4;
-        const hit = ray.intersectObjects(solid, false)[0];
-        memo.set(key, (y = hit ? hit.point.y : guess));
-      }
-      return y;
-    };
-    return (x, z) => {
-      if (Math.abs(x) < BRIDGE.reach + 2) return footing(x, z);
-      const i = Math.floor(x), k = Math.floor(z), u = x - i, w = z - k;
-      return (corner(i, k) * (1 - u) + corner(i + 1, k) * u) * (1 - w) + (corner(i, k + 1) * (1 - u) + corner(i + 1, k + 1) * u) * w;
-    };
   }
 
   render(ctx: GameContext, _dt: number, realDt: number): void {
@@ -236,7 +227,7 @@ export class RoundSystem implements System {
     this.figure!.group.visible = true;
     this.clock += dt;
     this.veil = Math.max(0, 1 - this.clock / DIP);
-    if (skip || this.clock >= this.reveal.seconds) { this.getaway(ctx); this.escape(ctx, 0, false); return; }
+    if (skip || this.clock >= this.reveal.seconds) { this.flee(ctx); this.escape(ctx, 0, false); return; }
     this.reveal.at(this.clock, this.view);
     this.apply(ctx, this.view, 1);
   }
@@ -254,77 +245,15 @@ export class RoundSystem implements System {
     v.pos.y += this.lift;
   }
 
-  /** He dabs, laughs three times at what he did, and only then thinks of leaving. */
-  private gloat(ctx: GameContext, dt: number): void {
-    const r = this.runner, t = this.away, v = this.view;
-    r.update(dt);
-    this.figure!.follow(r);
-    LAUGHS.forEach((l, i) => {
-      if (t < l.at || t - dt >= l.at) return;
-      const mouth = r.joints.head.p.clone().add(Q.set(Math.sin(r.yaw) * 0.12, 0.1, Math.cos(r.yaw) * 0.12));
-      ctx.events.emit('voice', { kind: 'laugh', position: mouth, pitch: 125, seconds: l.seconds, seed: i + 1 });
-    });
-    // The camera snaps in with the dab and creeps closer while he laughs.
-    const chest = this.figure!.chest(r, P);
-    v.look.lerp(Q.copy(chest).setY(r.pos.y + 1.36), Math.min(1, dt * 5));
-    v.fov = 38 - 17 * smooth((t - 0.34) / 0.36) - 4 * smooth((t - 1.7) / 3.5);
-    this.apply(ctx, v, 1);
-    if (t >= GLOAT) { this.away = 0; r.run(planRoute(r.pos, this.host.environment.trunks ?? [], this.ground())); }
-  }
-
-  /** He turns, runs along the bridge, then past a camera waiting where the grass begins. */
   private escape(ctx: GameContext, dt: number, skip: boolean): void {
-    this.away += dt;
-    if (skip) { this.veil = 1; this.next(ctx); return; }
-    if (!this.runner.route) { this.gloat(ctx, dt); return; }
-    const r = this.runner, t = this.away, v = this.view, FIRST = 2.9, SECOND = 8.4;
-    if (t >= FIRST && !this.passing) { r.skipTo(Math.max(r.along, r.route!.offBridge - 4)); this.passing = this.passBy(); }
-    if (this.passing && t > FIRST + 5.1 && t - dt <= FIRST + 5.1) r.glance = 1.2;
-    r.update(dt);
-    this.figure!.follow(r);
-    this.figure!.group.visible = true;
-    const chest = this.figure!.chest(r, P);
-    if (!this.passing) {
-      const e = smooth(t / FIRST);
-      v.look.lerp(Q.copy(chest).setY(chest.y + 0.02), Math.min(1, dt * 7));
-      v.pos.x += (chest.x - v.pos.x) * dt * 0.35 * e;
-      v.fov += (38 - v.fov) * Math.min(1, dt * 3);
-    } else this.passing.at(t - FIRST, v);
-    this.apply(ctx, v, this.passing ? 1.6 : 1);
-    this.veil = Math.max(this.veil, smooth((t - (FIRST + SECOND - FADE * 1.4)) / FADE));
-    if (t >= FIRST + SECOND) { this.veil = 1; this.next(ctx); }
-  }
-
-  private passBy(): Shot {
-    const r = this.runner, trunks = this.host.environment.trunks ?? [], start = r.along, spot = Math.min(r.length - 12, start + 13);
-    const here = r.sample(spot, new Vector3()), ahead = r.sample(spot + 1.5, new Vector3()).sub(here).setY(0).normalize();
-    // Stand on the sunny side of his path, unless a tree is there.
-    const side = new Vector3(ahead.z, 0, -ahead.x);
-    if (side.dot(SUN) < 0) side.negate();
-    const free = (s: number) => trunks.every((t) => Math.hypot(here.x + side.x * s - t.x, here.z + side.z * s - t.z) > t.r + 1.2);
-    const s = free(2.7) ? 2.7 : -2.7, floor = this.ground();
-    const base = here.clone().addScaledVector(side, s), look = r.pos.clone().setY(r.pos.y + 1.2);
-    let push = 0, last = 0;
-    return {
-      seconds: 8.4,
-      at: (t, out) => {
-        const dt = Math.max(0, t - last); last = t;
-        const c = r.joints.chest.p;
-        // Once he is past, drift after him, slower than he runs.
-        const past = Math.max(0, r.along - spot - 1);
-        push += (Math.min(past * 0.66, 30) - push) * Math.min(1, dt * 1.6);
-        const m = Math.min(r.length, spot + push), k = 1 - 0.65 * smooth(push / 9);
-        r.sample(m, out.pos).addScaledVector(side, s * k).addScaledVector(Q.copy(base).sub(here).addScaledVector(side, -s), 1 - smooth(push / 5));
-        for (const q of trunks) {
-          const dx = out.pos.x - q.x, dz = out.pos.z - q.z, d = Math.hypot(dx, dz), w = q.r + 0.9;
-          if (d < w && d > 1e-3) { out.pos.x = q.x + (dx / d) * w; out.pos.z = q.z + (dz / d) * w; }
-        }
-        out.pos.y = floor(out.pos.x, out.pos.z) + 1.25 + 0.9 * smooth(push / 12);
-        look.lerp(Q.set(c.x, c.y - 0.12, c.z), Math.min(1, dt * 9));
-        out.look.copy(look);
-        out.fov = 46 - 14 * smooth((past - 3) / 24);
-      },
-    };
+    const g = this.getaway!, was = g.told;
+    if (skip) { this.finish(ctx); return; }
+    g.update(ctx, dt, this.view);
+    if (g.told && !was) this.hud!.verdict(g.busted, this.number, bustChance(this.number), bustChance(g.busted ? 1 : this.number + 1));
+    if (g.done) { this.finish(ctx); return; }
+    this.apply(ctx, this.view, g.shake);
+    g.draw(ctx);
+    this.veil = Math.max(this.veil, g.dark);
   }
 
   /** Points the real camera, with the small unsteadiness of someone holding it. */

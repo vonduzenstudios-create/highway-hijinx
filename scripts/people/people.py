@@ -122,6 +122,30 @@ def bleed(im):
         k=(1-np.clip(wt,0,1)); mm=np.asarray(m)[...,None]/255.; acc+=k*np.asarray(q).astype(float); wt+=k*mm
     rgb=acc/np.maximum(wt,1e-3); return np.clip(rgb,0,255)
 
+def uniform(cl,so):
+    """Turns the striped shirt and jeans of male_casualsuit03 into a police uniform. Folds come from the normal map."""
+    from scipy.ndimage import label
+    from PIL import ImageDraw
+    n=len(cl); lab,k=label(np.abs(so-np.median(so[-40:,:200]))>14); size=np.bincount(lab.ravel()); size[0]=0; legs=np.isin(lab,np.argsort(-size)[:2])
+    rng=np.random.default_rng(4); grain=np.asarray(Image.fromarray((rng.random((n,n))*255).astype(np.uint8)).filter(ImageFilter.GaussianBlur(.8))).astype(float)/127.5-1
+    lum=cl@[.3,.59,.11]; soft=np.asarray(Image.fromarray(lum.astype(np.uint8)).filter(ImageFilter.GaussianBlur(9))).astype(float)
+    seam=np.clip((lum-soft)/60,-.5,.5)
+    out=np.where(legs[...,None],np.array([25,28,37.])*(1+.5*seam+.12*grain)[...,None],np.array([33,42,66.])*(1+.1*grain)[...,None])
+    im=Image.fromarray(np.clip(out,0,255).astype(np.uint8)); d=ImageDraw.Draw(im); e=n/800; line=lambda pts,col,w: d.line([(x*e,y*e) for x,y in pts],fill=col,width=max(1,round(w*e)))
+    dark,lite=(20,26,43),(46,56,84)
+    # Button front, chest pockets with pointed flaps, stitching.
+    line([(110,560),(108,775)],dark,1.4)
+    for y in (612,640,664,689,714,740): d.ellipse([(96-3)*e,(y-3)*e,(96+3)*e,(y+3)*e],fill=(150,146,132))
+    for x0,x1,y in ((126,170,612),(690,734,270)):
+        line([(x0,y),(x0,y+46),((x0+x1)/2,y+52),(x1,y+46),(x1,y),(x0,y)],dark,1.6); line([(x0,y+12),((x0+x1)/2,y+20),(x1,y+12)],dark,1.8); line([(x0,y+14),((x0+x1)/2,y+22),(x1,y+14)],lite,.8)
+        d.ellipse([((x0+x1)/2-2.4)*e,(y+12.6)*e,((x0+x1)/2+2.4)*e,(y+17.4)*e],fill=(150,146,132))
+    # Shoulder patches: a shield, on both halves of each sleeve so it wraps round the outside.
+    for x,y,dx,dy in ((712,512,1,0),(484,610,-1,0),(488,728,-1,0),(62,478,0,-1)):
+        q=lambda a,b:((x+a*dx-b*dy)*e,(y+a*dy+b*dx)*e)
+        shield=lambda r:[q(r,-r*.86),q(r*.9,0),q(r,r*.86),q(-r*.1,r*.86),q(-r*.75,r*.5),q(-r*1.1,0),q(-r*.75,-r*.5),q(-r*.1,-r*.86)]
+        d.polygon(shield(19),fill=(164,132,58)); d.polygon(shield(16.6),fill=(28,38,66)); d.polygon([q(5,-10),q(5,10),q(9,10),q(9,-10)],fill=(176,146,72)); (cx,cy)=q(-1,0); d.ellipse([cx-5*e,cy-5*e,cx+5*e,cy+5*e],fill=(176,146,72))
+    return np.asarray(im).astype(float)
+
 def build(i,c):
     p=macro(c); race=max(c['race'],key=c['race'].get)
     parts=[]
@@ -180,6 +204,7 @@ def build(i,c):
     sheet=Image.new('RGBA',SHEET,(0,0,0,255)); sz=skin.size[0]
     paste(sheet,skin.crop([int(v*sz) for v in HEAD]).convert('RGBA'),'head'); paste(sheet,skin.convert('RGBA'),'skin')
     om=outfit['material']; cl=np.asarray(tex(c.get('diffuse',om['diffuse']),'RGB').resize((1024,1024),Image.LANCZOS)).astype(float); al=np.full(cl.shape[:2],255.)
+    if c.get('uniform'): cl=uniform(cl,np.asarray(Image.open(A+'textures/'+om['solid']).convert('L').resize((1024,1024),Image.LANCZOS)).astype(float))
     if c.get('shirt'):
         so=np.asarray(Image.open(A+'textures/'+om['solid']).convert('L').resize((1024,1024),Image.LANCZOS)).astype(float); so/=np.median(so); so=1+(so-1)*.3
         mk=np.zeros((1024,1024),bool)
@@ -221,10 +246,12 @@ PEOPLE=[
  dict(id='mei',sex='female',age=31,race={asi:1},muscle=-.1,weight=-.25,height=.22,outfit='female_casualsuit01',diffuse='outfit_female_casualsuit01_racer.jpg',shoes='shoes05',hair='long01',hairColor='#141010',skin='skin_young_asian_female.jpg',eyes='darkbrown',brow='eyebrow010',shirt=FTEE),
  dict(id='carol',sex='female',age=66,race={ca:1},muscle=-.2,weight=.35,height=.08,outfit='toigo_female_double-breasted_suit',shoes='shoes04',hair='toigo_curled_under_bob',hairColor='#a7a09a',skin='skin_old_caucasian_female.jpg',eyes='blue',brow='eyebrow010'),
  dict(id='sofia',sex='female',age=38,race={ca:.7,asi:.3},muscle=0,weight=.1,height=.1,outfit='female_casualsuit01',shoes='shoes06',hair='toigo_inverted_bob',hairColor='#2a1a13',skin='skin_middleage_caucasian_female.jpg',skinTint=(.92,.86,.8),eyes='brown',brow='eyebrow010',shirt=FTEE),
+ # The policeman of the getaway. Not a driver: his files live in src/round/cop.
+ dict(id='cop',sex='male',age=47,race={ca:1},muscle=.45,weight=.6,height=.12,outfit='male_casualsuit03',shoes='shoes04',hair='short04',hairColor='#4a3626',skin='skin_middleage_caucasian_male.jpg',eyes='brown',uniform=True),
 ]
 if __name__=='__main__':
     want=sys.argv[1:]
-    json.dump(dict(rig=[[n,IDX.get(q,-1) if q else -1] for n,q,_ in RIG],morphs=list(MORPHS),people=[{k:c[k] for k in('id','sex','age')} for c in PEOPLE]),open('meta.json','w'))
+    json.dump(dict(rig=[[n,IDX.get(q,-1) if q else -1] for n,q,_ in RIG],morphs=list(MORPHS),people=[{k:c[k] for k in('id','sex','age')} for c in PEOPLE if not want or c['id'] in want]),open('meta.json','w'))
     from concurrent.futures import ProcessPoolExecutor
     todo=[(i,c) for i,c in enumerate(PEOPLE) if not want or c['id'] in want]
     with ProcessPoolExecutor(4) as ex: list(ex.map(build,*zip(*todo)))

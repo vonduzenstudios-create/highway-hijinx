@@ -23,7 +23,20 @@ export class RoundHud {
     document.body.append(this.top, this.hint, this.tally, this.skip, this.veil, this.tag);
   }
 
-  round(n: number): void { this.name.textContent = `Round ${n}`; }
+  /** Which round it is, and the odds of being caught at the end of it. */
+  round(n: number, chance: number): void {
+    const odds = document.createElement('span'); odds.textContent = `${Math.round(chance * 100)}% chance of getting busted`;
+    this.name.replaceChildren(`Round ${n}`, odds);
+  }
+
+  /** How the getaway ended. */
+  verdict(busted: boolean, round: number, chance: number, next: number): void {
+    const pc = (x: number) => `${Math.round(x * 100)}%`, big = document.createElement('strong'), small = document.createElement('span');
+    big.textContent = busted ? 'Busted!' : 'Got away';
+    small.textContent = busted ? `Caught on round ${round}, at a ${pc(chance)} chance` : `Chance of getting busted next round: ${pc(next)}`;
+    this.tally.replaceChildren(big, small);
+    this.tally.classList.add('on');
+  }
 
   throws(left: number): void {
     [...this.pips.children].forEach((c, i) => c.classList.toggle('used', i >= left));

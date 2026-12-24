@@ -24,6 +24,9 @@ export class Effects implements System {
   private leaking = new Map<Vehicle, number>();
   private jets: { item: { position: Vector3; velocity: Vector3 }; left: number; color: number }[] = [];
 
+  /** Someone breaking wind: where, and for how long it has gone on out of how long. */
+  private wind = { at: new Vector3(), t: 1, seconds: 0 };
+
   constructor(private items?: ItemSystem) {}
 
   init(ctx: GameContext): void {
@@ -97,6 +100,11 @@ export class Effects implements System {
     on.on('airbagFired', ({ vehicle: v, position: p }) => {
       for (let i = 0; i < 6; i++) this.smoke.add({ x: p.x + rnd(0.2), y: p.y + rnd(0.15), z: p.z + rnd(0.2), vx: v.velocity.x + rnd(0.8), vy: 0.2, vz: v.velocity.z + rnd(0.8), size: 0.15, grow: 0.5, life: 1.5 + r(), color: 0xe9e7e0, alpha: 0.3 }, r);
     });
+    on.on('tackle', ({ position: p }) => {
+      // Dry grass and dust off the ground they are about to hit.
+      for (let i = 0; i < 24; i++) this.bits.add(p.x + rnd(0.5), p.y - 0.8, p.z + rnd(0.5), rnd(2), 1 + r() * 2.5, rnd(2), 0.005 + r() * 0.012, 60, i % 3 ? 0x8a8248 : 0x4c3d28, r);
+    });
+    on.on('fart', ({ position, seconds }) => { this.wind.at.copy(position); this.wind.t = 0; this.wind.seconds = seconds; });
   }
 
   private shatter(ctx: GameContext, v: Vehicle, pane: 'windshield' | 'rear' | 'left' | 'right', point: Vector3): void {
@@ -148,7 +156,7 @@ export class Effects implements System {
   /** Clean road for a new round. */
   clear(): void {
     for (const s of [this.glass, this.bits, this.wet, this.shards, this.smoke, this.sparks, this.marks]) s?.clear();
-    this.leaking.clear(); this.jets.length = 0;
+    this.leaking.clear(); this.jets.length = 0; this.wind.seconds = 0;
   }
 
   render(ctx: GameContext, dt: number): void {
@@ -170,6 +178,12 @@ export class Effects implements System {
 
   /** Steady sources, 40 times a second: tyres, radiators, leaks, extinguishers. */
   private trail(ctx: GameContext, r: () => number, rnd: (k: number) => number): void {
+    const w = this.wind;
+    if (w.t < w.seconds) {
+      // Like its sound: it swells again halfway and ends in sputters.
+      const u = (w.t += 1 / 40) / w.seconds, hard = u > 0.75 ? (Math.sin(u * 90) > 0 ? 0.8 : 0) : 0.6 + 0.4 * Math.sin(u * 9 - 1);
+      if (r() < 0.8 * hard) this.smoke.add({ x: w.at.x + rnd(0.08), y: w.at.y + rnd(0.04), z: w.at.z + rnd(0.08), vx: rnd(0.9), vy: 0.1 + r() * 0.5, vz: rnd(0.9), size: 0.07, grow: 0.42, life: 1 + r() * 1.3, color: 0x868a50, alpha: 0.2 * hard, rise: 0.25, drag: 2.2 }, r);
+    }
     for (const v of ctx.vehicles) {
       const vx = v.velocity.x, vz = v.velocity.z;
       for (const w of v.wheels) if (w.attached && w.slip > 3.5 && w.pos.y < v.spec.wheelRadius + 0.15 && r() < Math.min(1, w.slip / 14))

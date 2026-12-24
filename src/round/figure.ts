@@ -1,29 +1,31 @@
 import {
-  Bone, BufferAttribute, BufferGeometry, Color, Group, Matrix4, MeshStandardMaterial, Skeleton, SkinnedMesh, Vector3, type IUniform,
+  Bone, BufferAttribute, BufferGeometry, Color, Group, Matrix4, Mesh, MeshStandardMaterial, Quaternion, Skeleton, SkinnedMesh, Vector3, type IUniform,
 } from 'three';
 import { BONES, REST, type BoneName, type Runner } from './runner';
+
+export type { Field, P3 };
 
 type Field = (x: number, y: number, z: number) => number;
 type P3 = readonly [number, number, number];
 
 const clamp = (t: number) => (t < 0 ? 0 : t > 1 ? 1 : t);
 /** Smooth union. */
-const join = (a: number, b: number, k: number) => { const h = clamp(0.5 + (0.5 * (b - a)) / k); return b + (a - b) * h - k * h * (1 - h); };
+export const join = (a: number, b: number, k: number) => { const h = clamp(0.5 + (0.5 * (b - a)) / k); return b + (a - b) * h - k * h * (1 - h); };
 /** a without b, and the part of a inside b. */
-const cut = (a: number, b: number, k: number) => -join(-a, b, k);
-const within = (a: number, b: number, k: number) => -join(-a, -b, k);
+export const cut = (a: number, b: number, k: number) => -join(-a, b, k);
+export const within = (a: number, b: number, k: number) => -join(-a, -b, k);
 /** Capsule with a different radius at each end, optionally flattened front to back. */
-function limb(x: number, y: number, z: number, a: P3, b: P3, ra: number, rb: number, flat = 1): number {
+export function limb(x: number, y: number, z: number, a: P3, b: P3, ra: number, rb: number, flat = 1): number {
   const bx = b[0] - a[0], by = b[1] - a[1], bz = (b[2] - a[2]) * flat, px = x - a[0], py = y - a[1], pz = (z - a[2]) * flat;
   const h = clamp((px * bx + py * by + pz * bz) / (bx * bx + by * by + bz * bz));
   return (Math.hypot(px - bx * h, py - by * h, pz - bz * h) - (ra + (rb - ra) * h)) / flat;
 }
-function egg(x: number, y: number, z: number, c: P3, r: P3): number {
+export function egg(x: number, y: number, z: number, c: P3, r: P3): number {
   const a = (x - c[0]) / r[0], b = (y - c[1]) / r[1], d = (z - c[2]) / r[2], k0 = Math.hypot(a, b, d);
   if (k0 < 1e-4) return -Math.min(r[0], r[1], r[2]);
   return (k0 * (k0 - 1)) / Math.hypot(a / r[0], b / r[1], d / r[2]);
 }
-function box(x: number, y: number, z: number, c: P3, h: P3, r: number): number {
+export function box(x: number, y: number, z: number, c: P3, h: P3, r: number): number {
   const a = Math.abs(x - c[0]) - h[0] + r, b = Math.abs(y - c[1]) - h[1] + r, d = Math.abs(z - c[2]) - h[2] + r;
   return Math.hypot(Math.max(a, 0), Math.max(b, 0), Math.max(d, 0)) + Math.min(0, Math.max(a, b, d)) - r;
 }
@@ -250,6 +252,9 @@ function material(l: Look): MeshStandardMaterial {
 export class Figure {
   readonly group = new Group();
   private bones = BONES.map(() => new Bone());
+  /** The cap on his head, and the same cap once it has been knocked off. */
+  private worn!: Mesh;
+  readonly hat = new Mesh();
 
   constructor() {
     const inverse = BONES.map((b) => { const [x, y, z] = joint(b); return new Matrix4().makeTranslation(-x, -y, -z); });
@@ -262,7 +267,19 @@ export class Figure {
       m.bindMode = 'detached';
       m.bindMatrixInverse.identity();
       this.group.add(m);
+      if (p.field === cap) { this.worn = m; this.hat.geometry = m.geometry; this.hat.material = m.material; }
     }
+    this.hat.castShadow = true; this.hat.visible = false; this.hat.matrixAutoUpdate = false;
+    this.group.add(this.hat);
+  }
+
+  /** Takes the cap off his head, to fly on its own, or puts it back. */
+  set bareheaded(off: boolean) { this.worn.visible = !off; this.hat.visible = off; }
+
+  /** Puts the loose cap where a head at `p`, turned by `q`, would wear it. It turns about its own middle, `rise` above that. */
+  placeHat(p: Vector3, q: Quaternion, rise: number): void {
+    const [x, y, z] = REST.head;
+    this.hat.matrix.makeRotationFromQuaternion(q).setPosition(p.x, p.y + rise, p.z).multiply(OFF.makeTranslation(-x, -y - rise, -z));
   }
 
   follow(r: Runner): void {
@@ -272,3 +289,4 @@ export class Figure {
   /** Middle of the chest, for the camera. */
   chest(r: Runner, out: Vector3): Vector3 { return out.copy(r.joints.chest.p); }
 }
+const OFF = new Matrix4();
