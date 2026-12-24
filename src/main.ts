@@ -58,7 +58,7 @@ async function boot(): Promise<void> {
 
 /** Plays while the menu is closed, and draws nothing at all while it is open. */
 function run(game: Game, menu: Menu, tray: Tray, slow: () => boolean): void {
-  const { ctx, gfx, player, round, audio } = game, view = gfx.renderer.domElement, pace = new Pace(), meter = $('meter');
+  const { ctx, gfx, player, round, drive, audio } = game, view = gfx.renderer.domElement, pace = new Pace(), meter = $('meter');
   let last = 0, drawn = 0, since = 0;
 
   const tick = (now: number) => {
@@ -79,7 +79,7 @@ function run(game: Game, menu: Menu, tray: Tray, slow: () => boolean): void {
   const pause = () => {
     if (menu.open) return;
     gfx.renderer.setAnimationLoop(null);
-    player.letGo(); audio.pause();
+    player.letGo(); drive.letGo(); audio.pause();
     menu.pause();
     if (document.pointerLockElement) document.exitPointerLock();
   };

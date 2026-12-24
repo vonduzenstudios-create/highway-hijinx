@@ -9,7 +9,7 @@ import { CardClock } from './cardClock';
 import { levelFor, LEVELS, quality, type Level } from './quality';
 import { simplify } from './simple';
 import { makeSky, SUN } from './sky';
-import { heading } from '../world/bend';
+import { heading, lookFrom } from '../world/bend';
 import { loadTexture, setSlant } from './surfaces';
 
 export { SUN };
@@ -184,6 +184,7 @@ export class Graphics {
 
   /** Draws the picture. `alone` is for a single one while the game stands still, which says nothing about speed. */
   draw(alone = false): void {
+    lookFrom(this.camera.position.z);
     // The road stays put while it bends, so the sky turns instead.
     if (this.sky) this.sky.rotation.y = -heading();
     if (!this.envDone) { this.envDone = true; this.captureSurroundings(); }

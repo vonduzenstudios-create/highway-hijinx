@@ -326,7 +326,7 @@ export class RoundSystem implements System {
     c.up.set(0, 1, 0);
     if (c.fov !== v.fov) { c.fov = v.fov; c.updateProjectionMatrix(); }
     // Eyes refocus faster than any lens, so the driver's view stays sharp throughout.
-    this.focus(this.show?.angle?.seat ? null : v.focus ?? d);
+    this.focus(this.show?.angle?.seat || this.phase === 'drive' ? null : v.focus ?? d);
   }
 
   private focus(metres: number | null): void {

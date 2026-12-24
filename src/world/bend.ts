@@ -15,8 +15,12 @@ const road = new Float32Array(6);
 /** The uniform every shader that draws something in the world needs. One array, shared by all of them. */
 export const ROAD_BEND = { value: road };
 
+/** How strongly the road is drawn bent: 0 is the straight road at the bridge, 1 a drive. */
+export const bending = { amount: 0 };
+
 /** Call before drawing, with the camera's place along the road. */
-export function lookFrom(z: number, amount: number): void {
+export function lookFrom(z: number): void {
+  const { amount } = bending;
   road.set([z, amount, at(SIDE, z), slope(SIDE, z), at(UP, z), slope(UP, z)]);
 }
 
