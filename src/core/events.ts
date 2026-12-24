@@ -1,0 +1,45 @@
+import type { Vector3 } from 'three';
+import type { Item } from '../throwing/item';
+import type { GlassPane, Vehicle, Wheel } from '../vehicles/vehicle';
+
+/**
+ * Everything one module may want to tell the others. Modules never call each other's insides;
+ * they emit and listen here. Vectors are only valid during the call: clone to keep them.
+ */
+export interface GameEvents {
+  /** The player let go of something. */
+  itemThrown: { item: Item };
+  /** An item touched a car. */
+  itemHitVehicle: { item: Item; vehicle: Vehicle; point: Vector3; normal: Vector3; impulse: number; speed: number };
+  /** An item touched the road or scenery. */
+  itemHitWorld: { item: Item; surface: string; point: Vector3; normal: Vector3; impulse: number; speed: number };
+  itemBroke: { item: Item; point: Vector3; velocity: Vector3 };
+  /** Two cars, or a car and scenery (other = null). Fires every step while they grind together. */
+  vehicleHit: {
+    vehicle: Vehicle; other: Vehicle | null; surface: string; point: Vector3; normal: Vector3;
+    impulse: number; speed: number; slide: number;
+  };
+  /** A car's first real impact. */
+  vehicleCrashed: { vehicle: Vehicle; point: Vector3; speed: number };
+  glassCracked: { vehicle: Vehicle; pane: GlassPane; point: Vector3 };
+  glassBroke: { vehicle: Vehicle; pane: GlassPane; point: Vector3 };
+  wheelDetached: { vehicle: Vehicle; wheel: Wheel };
+  engineDied: { vehicle: Vehicle };
+  driverReacted: { vehicle: Vehicle; kind: 'startle' | 'brake' | 'swerve' | 'brace' | 'horn' };
+}
+
+type Handler<T> = (e: T) => void;
+
+export class EventBus {
+  private map = new Map<keyof GameEvents, Set<Handler<never>>>();
+  /** Returns a function that stops listening. */
+  on<K extends keyof GameEvents>(k: K, f: Handler<GameEvents[K]>): () => void {
+    let s = this.map.get(k);
+    if (!s) this.map.set(k, (s = new Set()));
+    s.add(f as Handler<never>);
+    return () => s.delete(f as Handler<never>);
+  }
+  emit<K extends keyof GameEvents>(k: K, e: GameEvents[K]): void {
+    this.map.get(k)?.forEach((f) => (f as Handler<GameEvents[K]>)(e));
+  }
+}

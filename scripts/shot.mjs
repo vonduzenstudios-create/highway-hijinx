@@ -1,0 +1,70 @@
+/**
+ * Plays the built game headlessly and saves pictures. Needs `npm run build` first.
+ *   node scripts/shot.mjs [out-dir] [scenario ...]
+ * A scenario is a file name plus steps run inside the page; see SCENES.
+ */
+import { createServer } from 'node:http';
+import { readFile, mkdir, writeFile } from 'node:fs/promises';
+import { extname, join, resolve } from 'node:path';
+import { chromium } from 'playwright-core';
+
+const out = resolve(process.argv[2] ?? 'shots'), want = process.argv.slice(3);
+const W = Number(process.env.W ?? 1120), HGT = Number(process.env.H ?? 630);
+const SCENES = {
+  view: 'go(2)',
+  close: 'go(1); const v = pick(); follow(v, 3.4, 1.7, 5.2)',
+  side: 'go(1); const v = pick(); follow(v, 5.5, 1.3, 0.4)',
+  driver: 'go(1); const v = pick(); follow(v, 0.9, 1.5, 3.4, 0.35, 1.0, 0.1)',
+  ball: 'go(1); const v = pick(); drop("bowling-ball", v, 1.75); go(0.12); follow(v, 2.2, 2.4, 4.4)',
+  washer: 'go(1); const v = pick(); drop("washing-machine", v, 0.9); go(0.25); follow(v, 3.2, 2.4, 4.6)',
+  traffic: 'go(1); const v = pick(); go(0.4); v.place(v.position.x, v.position.z, 0.5, 26); go(4.5)',
+  pileup: 'go(1); const v = pick(); v.controls.brake = 1; drop("washing-machine", v, 0.6); go(4); follow(v, 7, 4, 9)',
+  // A minute of throwing everything at the road: looks for blow-ups.
+  soak: 'for (let i = 0; i < 60; i++) { game.player.select(i % game.catalog.length); game.player.yaw = Math.sin(i) * 0.35; game.player.pitch = -0.35 - (i % 5) * 0.08; ctx.camera.rotation.set(game.player.pitch, game.player.yaw, 0, "YXZ"); ctx.camera.updateMatrixWorld(); game.player.throw(ctx, 0.6 + (i % 4) * 0.13); go(1); }',
+  wall: 'go(1); const v = pick(); go(0.2); v.place(-10, v.position.z, 0.9, 27); go(1.2); follow(v, 3.6, 2.2, 4.6)',
+};
+const TYPES = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css', '.wasm': 'application/wasm' };
+const dist = resolve('dist');
+const server = createServer(async (q, r) => {
+  const p = join(dist, new URL(q.url, 'http://x').pathname.replace(/\/$/, '/index.html'));
+  try { if (!p.startsWith(dist)) throw 0; const b = await readFile(p); r.writeHead(200, { 'content-type': TYPES[extname(p)] ?? 'application/octet-stream' }).end(b); }
+  catch { r.writeHead(404).end(); }
+}).listen(0);
+await new Promise((r) => server.once('listening', r));
+await mkdir(out, { recursive: true });
+const browser = await chromium.launch({
+  executablePath: process.env.CHROME, channel: process.env.CHROME ? undefined : 'chrome',
+  args: ['--use-angle=swiftshader', '--enable-unsafe-swiftshader', '--ignore-gpu-blocklist'],
+});
+let failed = false;
+for (const name of want.length ? want : ['view']) {
+  const page = await browser.newPage({ viewport: { width: W, height: HGT } });
+  page.on('console', (m) => { if (['error', 'warning'].includes(m.type()) && !/GPU stall|swiftshader/i.test(m.text())) { console.log(name, m.type(), m.text().slice(0, 1500)); if (m.type() === 'error' && !/favicon|404/.test(m.text())) failed = true; } });
+  page.on('pageerror', (e) => { failed = true; console.log(name, 'pageerror', e.message); });
+  await page.goto(`http://localhost:${server.address().port}/?manual&seed=${process.env.SEED ?? 7}&pr=1&shadow=2048`);
+  await page.waitForFunction(() => window.game, null, { timeout: 120000 });
+  const res = await page.evaluate(async (code) => {
+    const { game } = window, { ctx } = game;
+    document.getElementById('intro').remove();
+    let cam = null, sim = 0, frames = 0;
+    const go = (s) => { for (let t = 0; t < s; t += 1 / 60) { game.frame(1 / 60, false); sim += game.simMs; frames++; } };
+    const pick = () => { while (true) { const v = ctx.vehicles.find((c) => c.dir > 0 && c.position.z > -60 && c.position.z < -35 && !c.crashed); if (v) return v; go(0.1); } };
+    const V = ctx.camera.position.constructor;
+    const follow = (v, x, y, z, tx = 0, ty = 0.7, tz = 0.4) => { cam = () => { const l = v.toWorld(tx, ty, tz); ctx.camera.position.copy(v.position).add(new V(x, y, z).applyMatrix4(v.matrix.clone().setPosition(0, 0, 0))); ctx.camera.position.y = Math.max(0.4, ctx.camera.position.y); ctx.camera.lookAt(l); ctx.camera.children.forEach((c) => (c.visible = false)); }; };
+    const drop = (id, v, ahead) => {
+      const def = game.catalog.find((d) => d.id === id), t = 0.3, p = v.toWorld(0.2, 0, ahead).addScaledVector(v.velocity, t);
+      p.y = 1.3 + 4 * t + 4.9 * t * t; game.items.spawn(ctx, def, p, ctx.camera.quaternion.clone().identity(), new V(0, -4, 0), new V(1, 2, 0)); go(t);
+    };
+    await eval(`(async () => { ${code} })()`);
+    game.effects.render(ctx, 0); cam?.(); ctx.camera.updateMatrixWorld();
+    game.gfx.draw();
+    const soft = ctx.vehicles.filter((v) => !v.driven).length;
+    return { url: document.getElementById('view').toDataURL('image/jpeg', 0.92), cars: ctx.vehicles.length, soft, crashed: ctx.vehicles.filter((v) => v.crashed).length, simMs: +(sim / frames).toFixed(2), calls: ctx.renderer.info.render.calls, tris: ctx.renderer.info.render.triangles, bad: ctx.vehicles.filter((v) => !Number.isFinite(v.position.x)).length };
+  }, SCENES[name] ?? name);
+  await writeFile(join(out, (SCENES[name] ? name : 'custom') + '.jpg'), Buffer.from(res.url.split(',')[1], 'base64'));
+  delete res.url; console.log(name, JSON.stringify(res));
+  if (res.bad) failed = true;
+  await page.close();
+}
+await browser.close(); server.close();
+process.exit(failed ? 1 : 0);

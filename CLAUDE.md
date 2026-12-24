@@ -1,0 +1,46 @@
+# Highway Hijinx
+
+Three.js + TypeScript + Vite, WebGL 2. The goal is photoreal looks, realistic crashes and drivers who react like people.
+
+## Commands
+- `npm run check` runs types, tests and the build. CI runs the same on every PR.
+- `npm run build && npm run shot shots close wall` saves pictures of named scenes (`SCENES` in `scripts/shot.mjs`), or pass your own code as the scene. It fails on shader errors, page errors or NaN positions. Look at the pictures after any visual change. It uses software rendering, so ignore its draw speed.
+- Page options: `?seed=7` replays the same traffic, `?pr=1` sets pixel ratio, `?manual` stops the clock so scripts step it. `window.game` is the running game.
+
+## Who owns what
+Work is split across parallel threads. Stay in your folders. If you need a change elsewhere, keep it small and additive.
+
+| Area | Folders | Main entry points |
+|---|---|---|
+| Graphics and environment | `src/graphics`, `src/world` | `Graphics.draw()` (post effects go here), `Environment`, `textures.ts` |
+| Vehicles, damage, crash physics | `src/physics`, `src/vehicles` | `PhysicsWorld`, `SoftBody`, `Vehicle`, `DamageSystem`, `carMaterial.ts`, `bodyMesh.ts` |
+| Drivers | `src/drivers` | `DriverBrain.think()`, `DriverFigures` |
+| Throwing, items, effects, sound, HUD | `src/throwing`, `src/fx`, `src/main.ts`, `src/style.css` | `CATALOG`, `ItemSystem`, `Player`, `Effects`, `GameAudio` |
+| Shared | `src/core`, `src/game.ts`, `src/world/road.ts` | `GameContext`, `System`, `GameEvents` |
+
+## How modules talk
+- Each part is a `System` (`src/core/context.ts`) with optional `init`, `preStep`, `postStep`, `render`. `game.ts` lists them in run order: environment, drivers, traffic, damage, items, player, effects, audio.
+- Modules tell each other things only through `ctx.events` (`src/core/events.ts`). Add an event there rather than reaching into another module. Event vectors are reused: clone to keep.
+- Drivers only write `vehicle.controls` (throttle, brake, steer, hazards, horn). Tyres and damage decide what the car does.
+- `DriverBrain.mood` and `gaze` are what the figure should show; `vehicle.accel` is what throws bodies around.
+- `DamageSystem` is the only reader of raw contacts. Everyone else uses `vehicleHit`, `itemHitVehicle` and so on.
+- New throwable: add one `ItemDef` to `CATALOG`. It gets a button, a held model, physics and breakage.
+
+## Conventions
+- Metres, kilograms, seconds, newtons. World: the road runs along z, the bridge along x, y up. `dir` +1 drives toward +z on the x < 0 side.
+- Car frame: x left, y up, z forward, origin on the road under the middle. `vehicle.toWorld()` and `toLocal()` convert.
+- Use `ctx.random()`, not `Math.random()`, for anything that affects play, so seeds replay.
+- Lane and bridge numbers come from `src/world/road.ts`. Visuals and physics both read it.
+- `src/physics` and all driving logic must run without a DOM, so tests can use them.
+
+## How crashes work
+- Untouched cars are `driven`: a cheap tyre model moves them. First contact hands the body to the solver (`soft`), with the same tyre model, so an injured car can still brake and steer.
+- A car is a grid of about 120 heavy nodes joined by 1,000 beams (`lattice.ts`), solved 960 times a second. A beam bends for good when its force passes `yield`. Tune crash feel with the yields and the cabin factor in `lattice.ts`, not with visual tricks.
+- The GPU bends the visible body: every vertex stores its place in the grid (`aLatt`), and node positions arrive in one float texture, a row per car. Any mesh in the car frame works if it has `aLatt` from `latticeCoords()` and `aPart`.
+- Small hits add a `Dent`, finer than the grid. Glass, seams, lights and scratches are drawn per pixel in `carMaterial.ts` from rest-pose position. `paneAt()` in `damage.ts` must match `hhPane()` there.
+- Game time moves in whole 1/960 s substeps, so slow motion is the same simulation, not a blend. More than 40 substeps in a frame slows the game instead of piling up.
+
+## Known gaps
+- Doors, bonnets and bumpers bend but do not come off. No fire, no airbags.
+- Drivers are simple stand-in figures and never leave the car.
+- No post effects. Trees and road textures are generated placeholders.

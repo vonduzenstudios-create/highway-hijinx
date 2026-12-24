@@ -1,0 +1,276 @@
+/**
+ * A body is a cloud of heavy spheres (nodes) joined by beams. A beam holds its length until
+ * the force in it passes its yield force; past that it bends for good. Crumpling, folding and
+ * wrap-around all come out of that one rule.
+ */
+export type BodyMode =
+  /** Pose is driven from outside (a car that has not been hit). Costs nothing to solve. */
+  | 'driven'
+  /** Fully simulated. */
+  | 'soft'
+  /** Simulated body that came to rest. Wakes when touched. */
+  | 'asleep';
+
+export type BodyKind = 'vehicle' | 'item' | 'debris';
+
+export interface BeamDef {
+  a: number;
+  b: number;
+  /** Force in newtons at which the beam starts to deform permanently. */
+  yield: number;
+  /** Tension strain at which it snaps. Omit for never. */
+  breakStrain?: number;
+}
+
+export interface SoftBodyDef {
+  kind: BodyKind;
+  /** Rest positions in the body's local frame, xyz triples, metres. */
+  rest: ArrayLike<number>;
+  /** Mass per node, kg. */
+  mass: ArrayLike<number>;
+  /** Collision radius per node, metres. */
+  radius: ArrayLike<number>;
+  beams: BeamDef[];
+  /** Outer skin as node-index triples, wound outward. Small things collide with this. */
+  skin?: ArrayLike<number>;
+  /** How far the visible surface sits outside the skin triangles. */
+  skinThickness?: number;
+  /** Never bends: internal motion is removed every substep. For thrown objects. */
+  rigid?: boolean;
+  friction?: number;
+  restitution?: number;
+  /** Back-reference to the Vehicle or Item that owns the body. */
+  owner?: unknown;
+}
+
+let nextId = 1;
+const scratch = new Float64Array(6);
+
+export class SoftBody {
+  readonly id = nextId++;
+  readonly kind: BodyKind;
+  readonly n: number;
+  readonly rest: Float64Array;
+  /** Node positions, world space. */
+  readonly x: Float64Array;
+  /** Positions at the start of the current substep. */
+  readonly xp: Float64Array;
+  /** Node velocities, m/s. */
+  readonly v: Float64Array;
+  readonly invMass: Float64Array;
+  readonly radius: Float64Array;
+  readonly mass: number;
+  readonly maxRadius: number;
+
+  readonly beamA: Int32Array;
+  readonly beamB: Int32Array;
+  /** Current unloaded length. Shrinks or grows as the beam yields. Negative means snapped. */
+  readonly beamLen: Float64Array;
+  /** Length when new. */
+  readonly beamLen0: Float64Array;
+  readonly beamYield: Float64Array;
+  readonly beamBreak: Float64Array;
+
+  readonly rigid: boolean;
+  readonly skin: Int32Array;
+  readonly skinThickness: number;
+  friction: number;
+  restitution: number;
+  owner: unknown;
+
+  mode: BodyMode = 'soft';
+  removed = false;
+  /** World bounds, padded by node radius and by this step's travel. */
+  readonly min = new Float64Array(3);
+  readonly max = new Float64Array(3);
+  /** Joules lost to bending metal since the body was made. */
+  crushEnergy = 0;
+  /** Bumped whenever a beam yields, so visuals know to refresh. */
+  deformVersion = 0;
+  /** Seconds spent almost still. */
+  stillTime = 0;
+
+  /** Called once per substep before integration. Add forces by changing `v`. */
+  applyForces?: (h: number) => void;
+
+  constructor(def: SoftBodyDef) {
+    this.kind = def.kind;
+    this.n = def.mass.length;
+    this.rest = Float64Array.from(def.rest);
+    this.x = Float64Array.from(def.rest);
+    this.xp = Float64Array.from(def.rest);
+    this.v = new Float64Array(this.n * 3);
+    this.invMass = new Float64Array(this.n);
+    this.radius = Float64Array.from(def.radius);
+    let m = 0, mr = 0;
+    for (let i = 0; i < this.n; i++) {
+      this.invMass[i] = 1 / def.mass[i];
+      m += def.mass[i];
+      mr = Math.max(mr, def.radius[i]);
+    }
+    this.mass = m;
+    this.maxRadius = mr;
+    const nb = def.beams.length;
+    this.beamA = new Int32Array(nb);
+    this.beamB = new Int32Array(nb);
+    this.beamLen = new Float64Array(nb);
+    this.beamLen0 = new Float64Array(nb);
+    this.beamYield = new Float64Array(nb);
+    this.beamBreak = new Float64Array(nb);
+    def.beams.forEach((b, i) => {
+      this.beamA[i] = b.a;
+      this.beamB[i] = b.b;
+      const a3 = b.a * 3, b3 = b.b * 3;
+      const l = Math.hypot(
+        this.rest[a3] - this.rest[b3],
+        this.rest[a3 + 1] - this.rest[b3 + 1],
+        this.rest[a3 + 2] - this.rest[b3 + 2],
+      );
+      this.beamLen[i] = this.beamLen0[i] = l;
+      this.beamYield[i] = b.yield;
+      this.beamBreak[i] = b.breakStrain ?? Infinity;
+    });
+    this.skin = Int32Array.from(def.skin ?? []);
+    this.skinThickness = def.skinThickness ?? 0;
+    this.rigid = def.rigid ?? false;
+    this.friction = def.friction ?? 0.5;
+    this.restitution = def.restitution ?? 0.05;
+    this.owner = def.owner;
+  }
+
+  /**
+   * Places every node at rest pose moved by a rotation (column-major 3x3) and translation,
+   * and gives it the matching rigid velocity.
+   */
+  setPose(
+    r: ArrayLike<number>, px: number, py: number, pz: number,
+    vx: number, vy: number, vz: number, wx = 0, wy = 0, wz = 0,
+  ): void {
+    const { rest, x, xp, v } = this;
+    for (let i = 0; i < this.n; i++) {
+      const k = i * 3;
+      const a = rest[k], b = rest[k + 1], c = rest[k + 2];
+      const dx = r[0] * a + r[3] * b + r[6] * c;
+      const dy = r[1] * a + r[4] * b + r[7] * c;
+      const dz = r[2] * a + r[5] * b + r[8] * c;
+      x[k] = xp[k] = px + dx;
+      x[k + 1] = xp[k + 1] = py + dy;
+      x[k + 2] = xp[k + 2] = pz + dz;
+      v[k] = vx + wy * dz - wz * dy;
+      v[k + 1] = vy + wz * dx - wx * dz;
+      v[k + 2] = vz + wx * dy - wy * dx;
+    }
+  }
+
+  wake(): void {
+    if (this.mode === 'asleep') this.mode = 'soft';
+    this.stillTime = 0;
+  }
+
+  /** Adds an impulse (N·s) at a point, spread over the nodes near it. */
+  applyImpulseAt(px: number, py: number, pz: number, jx: number, jy: number, jz: number, reach = 0.6): void {
+    this.wake();
+    let total = 0;
+    const w: number[] = [], idx: number[] = [];
+    for (let i = 0; i < this.n; i++) {
+      const k = i * 3;
+      const d = Math.hypot(this.x[k] - px, this.x[k + 1] - py, this.x[k + 2] - pz);
+      if (d < reach) { const f = 1 - d / reach; idx.push(i); w.push(f); total += f; }
+    }
+    for (let q = 0; q < idx.length; q++) {
+      const k = idx[q] * 3, f = (w[q] / total) * this.invMass[idx[q]];
+      this.v[k] += jx * f; this.v[k + 1] += jy * f; this.v[k + 2] += jz * f;
+    }
+  }
+
+  /** Mass-weighted centre and velocity, written into out as [x,y,z,vx,vy,vz]. */
+  centre(out: number[] | Float64Array): void {
+    let m = 0;
+    for (let i = 0; i < 6; i++) out[i] = 0;
+    for (let i = 0; i < this.n; i++) {
+      const k = i * 3, mi = 1 / this.invMass[i];
+      m += mi;
+      for (let a = 0; a < 3; a++) { out[a] += this.x[k + a] * mi; out[a + 3] += this.v[k + a] * mi; }
+    }
+    for (let i = 0; i < 6; i++) out[i] /= m;
+  }
+
+  /**
+   * Replaces node velocities with the rigid motion that has the same linear and angular
+   * momentum, so a hard object can lose energy in a hit but never gain any.
+   */
+  rigidify(): void {
+    const { x, v, invMass, n } = this, c = scratch;
+    this.centre(c);
+    let xx = 0, yy = 0, zz = 0, xy = 0, xz = 0, yz = 0, lx = 0, ly = 0, lz = 0;
+    for (let i = 0; i < n; i++) {
+      const k = i * 3, m = 1 / invMass[i], X = x[k] - c[0], Y = x[k + 1] - c[1], Z = x[k + 2] - c[2];
+      const a = v[k] - c[3], b = v[k + 1] - c[4], d = v[k + 2] - c[5];
+      // Each sphere's own spin inertia keeps long thin shapes well behaved.
+      const s = 0.4 * this.radius[i] * this.radius[i];
+      xx += m * (Y * Y + Z * Z + s); yy += m * (X * X + Z * Z + s); zz += m * (X * X + Y * Y + s);
+      xy -= m * X * Y; xz -= m * X * Z; yz -= m * Y * Z;
+      lx += m * (Y * d - Z * b); ly += m * (Z * a - X * d); lz += m * (X * b - Y * a);
+    }
+    const A = yy * zz - yz * yz, B = xz * yz - xy * zz, C = xy * yz - xz * yy, det = xx * A + xy * B + xz * C;
+    const wx = (A * lx + B * ly + C * lz) / det;
+    const wy = (B * lx + (xx * zz - xz * xz) * ly + (xy * xz - xx * yz) * lz) / det;
+    const wz = (C * lx + (xy * xz - xx * yz) * ly + (xx * yy - xy * xy) * lz) / det;
+    for (let i = 0; i < n; i++) {
+      const k = i * 3, X = x[k] - c[0], Y = x[k + 1] - c[1], Z = x[k + 2] - c[2];
+      v[k] = c[3] + wy * Z - wz * Y; v[k + 1] = c[4] + wz * X - wx * Z; v[k + 2] = c[5] + wx * Y - wy * X;
+    }
+  }
+
+  updateBounds(dt: number): void {
+    const { x, v, min, max } = this;
+    min.fill(Infinity); max.fill(-Infinity);
+    for (let i = 0; i < this.n; i++) {
+      const k = i * 3;
+      for (let a = 0; a < 3; a++) {
+        const p = x[k + a], q = p + v[k + a] * dt;
+        const lo = p < q ? p : q, hi = p < q ? q : p;
+        if (lo < min[a]) min[a] = lo;
+        if (hi > max[a]) max[a] = hi;
+      }
+    }
+    const pad = this.maxRadius + this.skinThickness + 0.03;
+    for (let a = 0; a < 3; a++) { min[a] -= pad; max[a] += pad; }
+  }
+
+  solveBeams(h: number): void {
+    const { x, invMass, beamA, beamB, beamLen, beamLen0, beamYield, beamBreak } = this;
+    const h2 = h * h;
+    let yielded = false;
+    for (let i = 0; i < beamA.length; i++) {
+      const L = beamLen[i];
+      if (L < 0) continue;
+      const a = beamA[i], b = beamB[i], a3 = a * 3, b3 = b * 3;
+      const dx = x[b3] - x[a3], dy = x[b3 + 1] - x[a3 + 1], dz = x[b3 + 2] - x[a3 + 2];
+      const d = Math.sqrt(dx * dx + dy * dy + dz * dz);
+      if (d < 1e-9) continue;
+      const wa = invMass[a], wb = invMass[b];
+      let lambda = (d - L) / (wa + wb);
+      const L0 = beamLen0[i], ratio = d / L0;
+      let fy = beamYield[i];
+      // Squashed metal bottoms out; stretched metal is stronger than buckling metal.
+      if (d < L) { if (ratio < 0.55) { const q = (0.55 - ratio) * 6; fy *= 1 + q * q * 6; } }
+      else fy *= 3 + (ratio > 1.15 ? (ratio - 1.15) * 60 : 0);
+      const cap = fy * h2;
+      if (lambda > cap || lambda < -cap) {
+        const full = lambda;
+        lambda = lambda > 0 ? cap : -cap;
+        // The part of the stretch that the capped force could not hold becomes permanent.
+        const slip = (full - lambda) * (wa + wb);
+        beamLen[i] = Math.max(L + slip, L0 * 0.12);
+        this.crushEnergy += Math.abs(slip) * fy;
+        yielded = true;
+        if (ratio - 1 > beamBreak[i]) { beamLen[i] = -1; continue; }
+      }
+      const s = lambda / d;
+      x[a3] += dx * s * wa; x[a3 + 1] += dy * s * wa; x[a3 + 2] += dz * s * wa;
+      x[b3] -= dx * s * wb; x[b3 + 1] -= dy * s * wb; x[b3 + 2] -= dz * s * wb;
+    }
+    if (yielded) this.deformVersion++;
+  }
+}
