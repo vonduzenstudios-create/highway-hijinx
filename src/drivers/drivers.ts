@@ -16,9 +16,8 @@ export class DriverSystem implements System {
     ctx.events.on('vehicleCrashed', (e) => {
       for (const b of this.brains.values()) {
         const d = b.car.position.distanceTo(e.point);
-        const ahead = (e.point.z - b.car.position.z) * b.car.dir;
-        // Heads turn on both sides of the road; only those driving into it brake.
-        if (b.car !== e.vehicle && d < 70) b.startle(ctx, e.point, ahead > 0 && ahead < 60 && b.car.dir === e.vehicle.dir && Math.abs(e.point.x - b.car.position.x) < 4.5);
+        // Heads turn on both sides of the road. Whether to brake is up to what each driver then sees.
+        if (b.car !== e.vehicle && d < 70) b.startle(ctx, e.point, false);
       }
     });
     const hit = (v: Vehicle, impulse: number) => {
