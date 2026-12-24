@@ -100,7 +100,7 @@ export class PhysicsWorld {
         if (b.rigid) b.rigidify();
       }
     }
-    for (const b of live) this.settle(b, dt);
+    this.settle(live, dt);
     this.contacts.length = 0;
     const c6 = [0, 0, 0, 0, 0, 0];
     for (const c of this.map.values()) {
@@ -115,11 +115,20 @@ export class PhysicsWorld {
     this.contacts.sort((p, q) => q.impulse - p.impulse);
   }
 
-  private settle(b: SoftBody, dt: number): void {
-    let m = 0;
-    for (let k = 0; k < b.v.length; k++) { const s = Math.abs(b.v[k]); if (s > m) m = s; }
-    if (m < 0.12) b.stillTime += dt; else b.stillTime = 0;
-    if (b.stillTime > 1) { b.mode = 'asleep'; b.v.fill(0); }
+  /** Puts still bodies to sleep. A pile goes together, or the ones left awake would push against sleepers. */
+  private settle(live: SoftBody[], dt: number): void {
+    const ready = new Set<SoftBody>();
+    for (const b of live) {
+      let m = 0;
+      for (let k = 0; k < b.v.length; k++) { const s = Math.abs(b.v[k]); if (s > m) m = s; }
+      if (m < 0.12) b.stillTime += dt; else b.stillTime = 0;
+      if (b.stillTime > 1) ready.add(b);
+    }
+    for (let again = ready.size > 0; again;) {
+      again = false;
+      for (const { a, b } of this.pairs) if (ready.has(a) !== ready.has(b)) { ready.delete(a); ready.delete(b); again = true; }
+    }
+    for (const b of ready) { b.mode = 'asleep'; b.v.fill(0); }
   }
 
   /**
@@ -210,8 +219,10 @@ export class PhysicsWorld {
       }
     }
     if (!count) { this.pool.push(list); return; }
-    if (a.mode === 'driven') this.release(a, dt); else a.wake();
-    if (b.mode === 'driven') this.release(b, dt); else b.wake();
+    // Lying next to something still is no reason to stay awake.
+    const stirA = a.mode === 'asleep' || !b.stillTime, stirB = b.mode === 'asleep' || !a.stillTime;
+    if (a.mode === 'driven') this.release(a, dt); else if (stirA) a.wake();
+    if (b.mode === 'driven') this.release(b, dt); else if (stirB) b.wake();
     this.pairs.push({ a, b, list, count, skin });
   }
 

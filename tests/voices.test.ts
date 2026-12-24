@@ -21,7 +21,7 @@ describe('drivers crying out', () => {
     for (const pitch of [96, 118, 139, 182, 215, 239]) {
       const who = new Set<string>();
       for (const kind of ['gasp', 'panic', 'scream', 'shout', 'groan'] as const) for (let seed = 0; seed < 5; seed++) {
-        const t = choose(kind, pitch, 1.5, seed);
+        const t = choose(kind, pitch, 1.5, seed)!;
         expect(t.kind).toBe(kind); expect(choose(kind, pitch, 1.5, seed)).toBe(t);
         who.add(t.who);
       }
@@ -30,8 +30,14 @@ describe('drivers crying out', () => {
     }
   });
   it('pick short words when there is little time', () => {
-    for (const p of [110, 210]) for (let s = 0; s < 6; s++) expect(choose('panic', p, 0.5, s).peak).toBeLessThan(2.2);
+    for (const p of [110, 210]) for (let s = 0; s < 6; s++) expect(choose('panic', p, 0.5, s)!.peak).toBeLessThan(2.2);
     for (const t of TAKES) if (t.kind === 'panic') expect(t.peak).toBeGreaterThan(0.5);
+  });
+  it('laugh for as long as asked, never the same way twice running, and stay quiet when there is no such cry', () => {
+    const three = [choose('laugh', 125, 0.9, 1)!, choose('laugh', 125, 0.9, 2)!, choose('laugh', 125, 1.4, 3)!];
+    expect(new Set(three).size).toBe(3);
+    expect(three.map((t) => t.peak)).toEqual([0.9, 0.9, 1.3]);
+    expect(choose('yodel' as 'laugh', 125, 1, 1)).toBeUndefined();
   });
   it('pass through untouched at normal speed', () => {
     const x = tone(220, 1), y = play(x, 1, 1);
