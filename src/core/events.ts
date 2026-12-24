@@ -27,6 +27,12 @@ export interface GameEvents {
   lampBroke: { vehicle: Vehicle; front: boolean; point: Vector3 };
   wheelDetached: { vehicle: Vehicle; wheel: Wheel };
   engineDied: { vehicle: Vehicle };
+  /** A panel tore off. */
+  partDetached: { vehicle: Vehicle; part: string; point: Vector3; velocity: Vector3 };
+  fireStarted: { vehicle: Vehicle; point: Vector3 };
+  airbagFired: { vehicle: Vehicle; position: Vector3 };
+  /** Someone cries out. pitch is their speaking voice, Hz: about 110 for a man, 210 for a woman. */
+  voice: { kind: 'gasp' | 'scream' | 'shout' | 'groan'; position: Vector3; pitch: number; seconds: number };
   driverReacted: { vehicle: Vehicle; kind: 'startle' | 'brake' | 'swerve' | 'brace' | 'horn' };
   /** The round moved on: throwing, the camera's look at the damage, the character's escape. */
   roundPhase: { phase: 'play' | 'aftermath' | 'getaway'; round: number };

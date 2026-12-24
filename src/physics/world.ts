@@ -339,7 +339,11 @@ export class PhysicsWorld {
       if (d) this.shove(t, t.nx * d, t.ny * d, t.nz * d, false);
       this.travel(t);
       const v2 = V[0] * t.nx + V[1] * t.ny + V[2] * t.nz;
-      let fx = t.fx - (V[0] - v2 * t.nx) / t.W, fy = t.fy - (V[1] - v2 * t.ny) / t.W, fz = t.fz - (V[2] - v2 * t.nz) / t.W;
+      // A corner gives way sideways far more easily than along the normal. Dividing by the wrong one overshoots and adds energy.
+      const sx = V[0] - v2 * t.nx, sy = V[1] - v2 * t.ny, sz = V[2] - v2 * t.nz, sl = Math.sqrt(sx * sx + sy * sy + sz * sz);
+      if (sl < 1e-12) continue;
+      const Wt = Math.max(t.W, t.a.mobility(t.i, sx / sl, sy / sl, sz / sl));
+      let fx = t.fx - sx / Wt, fy = t.fy - sy / Wt, fz = t.fz - sz / Wt;
       const l = Math.sqrt(fx * fx + fy * fy + fz * fz), cap = t.mu * t.sum;
       if (l > cap) { const q = l > 0 ? cap / l : 0; fx *= q; fy *= q; fz *= q; }
       this.shove(t, fx - t.fx, fy - t.fy, fz - t.fz, false);

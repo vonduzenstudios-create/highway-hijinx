@@ -1,0 +1,358 @@
+/**
+ * Builds the game's sounds as plain sample arrays: short recordings are scattered, pitched and
+ * layered with modelled resonances, so no two crashes are the same take. No browser needed.
+ */
+export const RATE = 44100;
+
+type Rnd = () => number;
+/** Recordings by name, 44.1 kHz mono. See sounds/CREDITS.md. */
+export type Bank = Record<string, Float32Array>;
+
+const TAU = Math.PI * 2;
+const secs = (s: number) => new Float32Array(Math.ceil(s * RATE));
+const between = (r: Rnd, a: number, b: number) => a + (b - a) * r();
+const pick = <T>(r: Rnd, a: T[]) => a[Math.floor(r() * a.length)];
+
+/** Adds `src` into `out` at a time, volume and speed. */
+export function lay(out: Float32Array, src: Float32Array | undefined, at: number, gain: number, speed = 1): void {
+  if (!src) return;
+  const o = Math.round(at * RATE), n = Math.min(out.length - o, Math.floor((src.length - 1) / speed));
+  for (let i = 0; i < n; i++) {
+    const p = i * speed, k = p | 0, f = p - k;
+    out[o + i] += (src[k] + (src[k + 1] - src[k]) * f) * gain;
+  }
+}
+
+/** One struck resonance: a sine that rings down. `decay` is the time to fall to a third. */
+function ring(out: Float32Array, at: number, freq: number, decay: number, gain: number, phase = 0): void {
+  const o = Math.round(at * RATE), n = Math.min(out.length - o, Math.ceil(decay * 7 * RATE));
+  if (n <= 0 || freq > RATE * 0.45) return;
+  const w = (TAU * freq) / RATE, d = Math.exp(-1 / (decay * RATE)), c = 2 * d * Math.cos(w), d2 = d * d;
+  let a = Math.sin(phase - w) / d * gain, b = Math.sin(phase - 2 * w) / d2 * gain;
+  for (let i = 0; i < n; i++) { const s = c * a - d2 * b; out[o + i] += s; b = a; a = s; }
+}
+
+/** Filtered noise with a fast attack and exponential fade. */
+function hush(out: Float32Array, r: Rnd, at: number, lo: number, hi: number, attack: number, decay: number, gain: number): void {
+  const o = Math.round(at * RATE), n = Math.min(out.length - o, Math.ceil((attack + decay * 7) * RATE));
+  const kl = 1 - Math.exp((-TAU * hi) / RATE), kh = 1 - Math.exp((-TAU * lo) / RATE);
+  let a = 0, a2 = 0, b = 0;
+  for (let i = 0; i < n; i++) {
+    a += (r() * 2 - 1 - a) * kl; a2 += (a - a2) * kl; b += (a2 - b) * kh;
+    const t = i / RATE;
+    out[o + i] += (a2 - b) * gain * (t < attack ? t / attack : Math.exp(-(t - attack) / decay));
+  }
+}
+
+/** A blow you feel more than hear: a low note that sags as it fades. */
+function thump(out: Float32Array, at: number, from: number, to: number, decay: number, gain: number): void {
+  const o = Math.round(at * RATE), n = Math.min(out.length - o, Math.ceil(decay * 6 * RATE));
+  let p = 0;
+  for (let i = 0; i < n; i++) {
+    const t = i / RATE;
+    p += (TAU * (to + (from - to) * Math.exp(-t / (decay * 0.35)))) / RATE;
+    out[o + i] += Math.sin(p) * gain * Math.min(1, t / 0.0015) * Math.exp(-t / decay);
+  }
+}
+
+/** Rounds off peaks, sets the loudest point to 0.9, and fades the end so it never clicks. Loops skip the fade. */
+export function finish(x: Float32Array, drive = 1, loop = false): Float32Array {
+  let m = 0;
+  for (let i = 0; i < x.length; i++) m = Math.max(m, Math.abs(x[i]));
+  if (!m) return x;
+  const k = drive / m, g = 0.9 / Math.tanh(drive), tail = Math.min(x.length, 0.02 * RATE);
+  for (let i = 0; i < x.length; i++) x[i] = Math.tanh(x[i] * k) * g * (loop ? 1 : Math.min(1, (x.length - 1 - i) / tail));
+  return x;
+}
+
+/** Blends the end into the start so the sound can repeat without a seam. */
+export function seamless(x: Float32Array, blend = 0.25): Float32Array {
+  const n = Math.min(Math.floor(blend * RATE), x.length >> 1), out = x.slice(0, x.length - n);
+  for (let i = 0; i < n; i++) {
+    const f = i / n;
+    out[i] = x[i] * Math.sqrt(f) + x[x.length - n + i] * Math.sqrt(1 - f);
+  }
+  return out;
+}
+
+/** Sheet steel popping as it folds: a cluster of low, short, out-of-tune modes. */
+function buckle(out: Float32Array, r: Rnd, at: number, size: number, gain: number): void {
+  const base = between(r, 95, 210) / size;
+  for (let i = 0; i < 7; i++) {
+    const f = base * (1 + i * 0.83 + r() * 0.7) * (1 + 0.04 * i * i);
+    ring(out, at, f, (0.055 * size) / (1 + i * 0.55), (gain * between(r, 0.5, 1)) / (1 + i * 0.5), r() * 6);
+  }
+}
+
+const SHEET = ['sheet1', 'sheet2', 'sheet3', 'steel1', 'steel2', 'steel3', 'steel4'];
+const GLASS = ['glass1', 'glass2', 'glass3'];
+const STONE = ['stone1', 'stone2', 'stone3'];
+const GRAVEL = ['gravel1', 'gravel2', 'gravel3'];
+const SNAP = ['snap1', 'snap2', 'snap3'];
+const WOOD = ['wood1', 'wood2', 'wood3'];
+
+/** A car hitting something solid. weight 0 is a scuffed bumper, 1 is a write-off. */
+export function crash(b: Bank, r: Rnd, weight: number): Float32Array {
+  const w = weight, x = secs(0.55 + w * 1.25);
+  thump(x, 0, 120, 44 - w * 8, 0.07 + 0.11 * w, 0.75 + w * 0.5);
+  hush(x, r, 0, 60, 900, 0.002, 0.05 + 0.07 * w, 1.6);
+  if (w > 0.5) lay(x, b.boom, 0, (w - 0.4) * 0.6, between(r, 1.15, 1.45));
+  // The body gives way in a rush of small failures that thins out.
+  const span = 0.16 + 0.5 * w, n = Math.round(9 + 42 * w);
+  for (let i = 0; i < n; i++) {
+    const u = r(), t = span * u * u, g = (1 - u * 0.75) * between(r, 0.2, 0.7);
+    lay(x, b[pick(r, SHEET)], t, g, between(r, 0.42, 1.25));
+    if (i % 2) buckle(x, r, t, between(r, 0.7, 1.5), g * 0.5);
+    if (i % 4 === 0) lay(x, b[pick(r, SNAP)], t, g * 0.55, between(r, 0.6, 1.3));
+  }
+  // Bits landing.
+  for (let i = 0; i < 6 * w + 1; i++) lay(x, b[pick(r, ['tin1', 'steel1', 'steel3', 'snap2'])], between(r, 0.3, 0.7 + w * 0.8), between(r, 0.04, 0.16), between(r, 0.9, 1.8));
+  return finish(x, 2.4);
+}
+
+/** Something thrown landing on a roof or bonnet. */
+export function panelHit(b: Bank, r: Rnd, heavy: number): Float32Array {
+  const x = secs(0.45 + heavy * 0.35);
+  thump(x, 0, 170, 70 - heavy * 22, 0.045 + heavy * 0.05, 0.7 + heavy * 0.5);
+  buckle(x, r, 0, 1 + heavy * 0.6, 0.9); buckle(x, r, 0.012, 0.8, 0.5);
+  lay(x, b[pick(r, SHEET)], 0, 0.9, between(r, 0.5, 0.85));
+  lay(x, b[pick(r, ['steel1', 'steel2', 'steel3', 'steel4'])], 0.004, 0.55, between(r, 0.6, 1));
+  for (let i = 0; i < 3 + heavy * 9; i++) lay(x, b[pick(r, SHEET)], 0.02 + r() * r() * 0.22, between(r, 0.1, 0.35), between(r, 0.6, 1.4));
+  return finish(x, 1.9);
+}
+
+/** Safety glass letting go: one crack, then thousands of crumbs. */
+export function carGlass(b: Bank, r: Rnd): Float32Array {
+  const x = secs(1.9);
+  lay(x, b[pick(r, GLASS)], 0, 0.9, between(r, 0.8, 1.05)); lay(x, b[pick(r, GLASS)], 0.03, 0.6, between(r, 1.05, 1.4));
+  lay(x, b.crack1, 0, 0.8, between(r, 1.1, 1.4));
+  hush(x, r, 0.004, 3200, 12000, 0.004, 0.09, 1.3);
+  tinkle(x, r, 0.02, 1.1, 170, 0.1);
+  return finish(x, 1.6);
+}
+
+/** Hard little pieces raining on tarmac. */
+function tinkle(x: Float32Array, r: Rnd, at: number, span: number, count: number, gain: number): void {
+  for (let i = 0; i < count; i++) {
+    const u = r(), t = at + span * u * u, f = between(r, 2600, 9800), g = gain * (1 - u * 0.7) * between(r, 0.2, 1);
+    ring(x, t, f, between(r, 0.004, 0.022), g); ring(x, t, f * between(r, 1.4, 1.9), between(r, 0.003, 0.012), g * 0.6);
+  }
+}
+
+export function bottle(b: Bank, r: Rnd): Float32Array {
+  const x = secs(1.1);
+  lay(x, b[pick(r, GLASS)], 0, 1, between(r, 1.05, 1.35)); lay(x, b.glass2, 0.015, 0.5, between(r, 1.3, 1.6));
+  for (const f of [1870, 3120, 4630, 6900]) ring(x, 0, f * between(r, 0.95, 1.05), 0.03, 0.2);
+  tinkle(x, r, 0.02, 0.6, 45, 0.12);
+  return finish(x, 1.5);
+}
+
+/** Toilets, sinks, gnomes: a dull crack, then heavy shards knocking together. */
+export function ceramic(b: Bank, r: Rnd): Float32Array {
+  const x = secs(1.4);
+  thump(x, 0, 240, 95, 0.04, 0.7);
+  lay(x, b.crack1, 0, 0.9, between(r, 0.6, 0.8)); lay(x, b[pick(r, GLASS)], 0, 0.8, between(r, 0.5, 0.66));
+  lay(x, b[pick(r, STONE)], 0, 1, 0.8);
+  for (let i = 0; i < 26; i++) {
+    const u = r(), t = 0.03 + 0.85 * u * u, f = between(r, 900, 3400), g = 0.28 * (1 - u * 0.7) * r();
+    for (const k of [1, 1.73, 2.61]) ring(x, t, f * k, 0.022 / k, g / k);
+    if (i % 4 === 0) lay(x, b[pick(r, STONE)], t, g * 1.4, between(r, 1, 1.7));
+  }
+  return finish(x, 1.7);
+}
+
+export function masonry(b: Bank, r: Rnd, broke: boolean): Float32Array {
+  const x = secs(broke ? 1.1 : 0.4);
+  thump(x, 0, 150, 62, 0.05, 0.8);
+  lay(x, b[pick(r, STONE)], 0, 1.1, between(r, 0.55, 0.8)); lay(x, b[pick(r, STONE)], 0.008, 0.7, between(r, 0.8, 1.1));
+  hush(x, r, 0, 300, 3500, 0.001, 0.035, 0.9);
+  if (broke) for (let i = 0; i < 16; i++) {
+    const u = r();
+    lay(x, b[pick(r, i % 3 ? STONE : GRAVEL)], 0.02 + 0.6 * u * u, (1 - u) * between(r, 0.2, 0.7), between(r, 0.7, 1.7));
+  }
+  return finish(x, 1.8);
+}
+
+/** Heavy steel: rings, unlike a car panel. */
+export function clang(b: Bank, r: Rnd, size: number): Float32Array {
+  const x = secs(1.5), f = 480 / size;
+  thump(x, 0, 200, 80, 0.035, 0.5);
+  for (const [k, d] of [[1, 0.4], [1.59, 0.3], [2.76, 0.22], [3.9, 0.16], [5.4, 0.12], [7.1, 0.07], [8.93, 0.05]])
+    ring(x, 0, f * k * between(r, 0.98, 1.02), d * size, 0.3 / Math.sqrt(k), r() * 6);
+  lay(x, b[pick(r, ['steel1', 'steel2', 'steel3', 'steel4'])], 0, 1, between(r, 0.8, 1.1));
+  return finish(x, 1.5);
+}
+
+/** Thin metal and wire: cans, trolleys, hubcaps. */
+export function rattle(b: Bank, r: Rnd): Float32Array {
+  const x = secs(1);
+  lay(x, b.tin1, 0, 0.8, between(r, 0.8, 1.1)); lay(x, b.clatter, 0, 0.8, between(r, 0.9, 1.2));
+  for (let i = 0; i < 9; i++) lay(x, b[pick(r, ['tin1', 'steel1', 'steel3', 'sheet2'])], r() * r() * 0.6, between(r, 0.15, 0.5), between(r, 1, 1.9));
+  for (let i = 0; i < 8; i++) ring(x, r() * 0.15, between(r, 900, 5200), between(r, 0.03, 0.14), 0.1);
+  return finish(x, 1.4);
+}
+
+export function splat(b: Bank, r: Rnd): Float32Array {
+  const x = secs(0.9);
+  thump(x, 0, 190, 68, 0.05, 0.9);
+  hush(x, r, 0, 200, 2600, 0.002, 0.045, 1.2);
+  lay(x, b.squish, 0.005, 1.1, between(r, 1, 1.35)); lay(x, b.squish, 0.05, 0.6, between(r, 1.4, 1.9));
+  for (let i = 0; i < 22; i++) { const t = 0.06 + r() * 0.6; hush(x, r, t, 700, 5000, 0.001, 0.006, 0.3 * (1 - t)); }
+  return finish(x, 1.6);
+}
+
+export function woodHit(b: Bank, r: Rnd, broke: boolean): Float32Array {
+  const x = secs(broke ? 1 : 0.4);
+  thump(x, 0, 180, 85, 0.05, 0.8);
+  for (const k of [1, 2.2, 3.6, 5.1]) ring(x, 0, between(r, 170, 230) * k, 0.03, 0.35 / k);
+  lay(x, b[pick(r, WOOD)], 0, 1, between(r, 0.65, 0.95));
+  if (broke) for (let i = 0; i < 11; i++) lay(x, b[pick(r, i % 2 ? SNAP : WOOD)], r() * r() * 0.5, between(r, 0.2, 0.7), between(r, 0.6, 1.2));
+  return finish(x, 1.6);
+}
+
+export function rubber(r: Rnd): Float32Array {
+  const x = secs(0.5);
+  thump(x, 0, 145, 78, 0.06, 1); ring(x, 0, 118, 0.09, 0.4); ring(x, 0, 243, 0.045, 0.25); ring(x, 0, 415, 0.02, 0.2);
+  hush(x, r, 0, 400, 2500, 0.001, 0.012, 1);
+  return finish(x, 1.4);
+}
+
+/** Flour bags, cushions, cardboard. */
+export function soft(r: Rnd, puff: boolean): Float32Array {
+  const x = secs(puff ? 0.8 : 0.4);
+  thump(x, 0, 120, 60, 0.05, 0.8); hush(x, r, 0, 120, 1100, 0.004, 0.04, 1.3);
+  if (puff) hush(x, r, 0.01, 500, 5200, 0.03, 0.13, 0.8);
+  return finish(x, 1.3);
+}
+
+export function pop(b: Bank, r: Rnd): Float32Array {
+  const x = secs(1.4);
+  thump(x, 0, 260, 60, 0.07, 1); hush(x, r, 0, 200, 9000, 0.0005, 0.03, 2.4); hush(x, r, 0.02, 900, 9000, 0.02, 0.16, 0.7);
+  lay(x, b.boom, 0, 0.35, 1.7);
+  return finish(x, 2.2);
+}
+
+export function whoosh(r: Rnd): Float32Array {
+  const x = secs(0.42);
+  let a = 0, b = 0, c = 0;
+  for (let i = 0; i < x.length; i++) {
+    const u = i / x.length, env = Math.sin(Math.PI * Math.pow(u, 0.7)) ** 2, k = 1 - Math.exp((-TAU * (300 + 1300 * env)) / RATE);
+    a += (r() * 2 - 1 - a) * k; b += (a - b) * k; c += (b - c) * 0.02;
+    x[i] = (b - c) * env;
+  }
+  return finish(x);
+}
+
+/** Tyres on tarmac at speed: a broad hiss that peaks near 900 Hz, over a low rumble. */
+export function tyreRoar(r: Rnd): Float32Array {
+  const x = secs(3.25), y = secs(3.25);
+  hum(x, r, 420, 1500); hum(y, r, 40, 170);
+  for (let i = 0; i < x.length; i++) x[i] = x[i] * (1 + 0.12 * Math.sin((i / RATE) * TAU * 7.3)) + y[i] * 1.5;
+  return finish(seamless(x), 1, true);
+}
+
+function hum(out: Float32Array, r: Rnd, lo: number, hi: number): void {
+  const kl = 1 - Math.exp((-TAU * hi) / RATE), kh = 1 - Math.exp((-TAU * lo) / RATE);
+  let a = 0, a2 = 0, b = 0, b2 = 0;
+  for (let i = 0; i < out.length; i++) {
+    a += (r() * 2 - 1 - a) * kl; a2 += (a - a2) * kl; b += (a2 - b) * kh; b2 += (a2 - b - b2) * kh;
+    out[i] = a2 - b - b2;
+  }
+}
+
+/** A four-cylinder heard from outside. Whole cycles, so it loops. */
+export function engine(r: Rnd): Float32Array {
+  const x = secs(2), base = 42, amp = Array.from({ length: 26 }, (_, h) => ((h % 2 ? 0.55 : 1) * between(r, 0.5, 1)) / Math.pow(h + 1, 0.95));
+  for (let h = 0; h < amp.length; h++) {
+    const f = base * (h + 1) * 0.5, p = r() * 6, w = (TAU * Math.round(f * 2)) / 2 / RATE, m = TAU * (1 + (h % 3)) / 2 / RATE;
+    for (let i = 0; i < x.length; i++) x[i] += Math.sin(w * i + p + 0.25 * Math.sin(m * i)) * amp[h];
+  }
+  return finish(x, 1.8, true);
+}
+
+/** Two-tone car horn. Whole numbers of cycles, so it loops for as long as it is held. */
+export function horn(low: number, high: number): Float32Array {
+  const x = secs(1);
+  for (const f of [Math.round(low), Math.round(high)]) for (let h = 1; h * f < 9000; h++) {
+    // The trumpet favours the band from 1.5 to 3.5 kHz.
+    const g = (0.35 + 1.5 * Math.exp(-(((h * f - 2400) / 1100) ** 2))) / Math.pow(h, 0.75), w = (TAU * h * f) / RATE;
+    for (let i = 0; i < x.length; i++) x[i] += Math.sin(w * i + h * h * 0.7) * g;
+  }
+  return finish(x, 1.3, true);
+}
+
+/** Bare metal dragged along tarmac or concrete. */
+export function scrape(b: Bank, r: Rnd): Float32Array {
+  const x = secs(2.75);
+  for (let t = 0; t < 2.7; t += between(r, 0.008, 0.035)) lay(x, b[pick(r, SHEET)], t, between(r, 0.08, 0.35), between(r, 0.8, 1.9));
+  const h = secs(2.75); hum(h, r, 1300, 5200);
+  for (let i = 0; i < x.length; i++) x[i] += h[i] * 0.55;
+  for (const f of [1420, 2210, 3170]) { const w = (TAU * f) / RATE; let g = 0, p = 0; for (let i = 0; i < x.length; i++) { g += (r() - 0.5 - g) * 0.002; p += w * (1 + g * 0.6); x[i] += Math.sin(p) * Math.abs(g) * 1.4; } }
+  return finish(seamless(x), 1.6, true);
+}
+
+/** Steam and leaking tyres. */
+export function hiss(r: Rnd): Float32Array {
+  const x = secs(2.25); hum(x, r, 2600, 9000);
+  return finish(seamless(x), 1, true);
+}
+
+/** Traffic far away and a little wind, for the bed under everything. */
+export function distance(r: Rnd): Float32Array {
+  const x = secs(8.5), y = secs(8.5);
+  hum(x, r, 60, 420); hum(y, r, 250, 900);
+  for (let i = 0; i < x.length; i++) { const t = i / RATE; x[i] = x[i] * (1 + 0.25 * Math.sin(t * 0.9)) + y[i] * (0.4 + 0.25 * Math.sin(t * 1.7 + 1)); }
+  return finish(seamless(x, 0.5), 1, true);
+}
+
+export type VoiceKind = 'gasp' | 'scream' | 'shout' | 'groan';
+
+/** Two-pole band-pass whose centre can move: one resonance of a mouth. */
+class Formant {
+  private a = 0; private b = 0;
+  run(x: number, f: number, bw: number): number {
+    const d = Math.exp((-Math.PI * bw) / RATE), y = x * (1 - d) + 2 * d * Math.cos((TAU * f) / RATE) * this.a - d * d * this.b;
+    this.b = this.a; this.a = y;
+    return y;
+  }
+}
+
+/** A wordless human voice: vocal folds and breath, shaped by a moving mouth. */
+export function voice(r: Rnd, kind: VoiceKind, pitch: number, seconds: number): Float32Array {
+  const len = Math.max(0.25, Math.min(3, seconds)), x = secs(len + 0.08), size = pitch > 160 ? 1.16 : 1;
+  // Vowel targets, Hz: a (father), e (hey), o (oh), schwa.
+  const V = { a: [800, 1250, 2700, 3600], e: [520, 1850, 2550, 3500], o: [480, 880, 2500, 3400], u: [520, 1350, 2450, 3400] };
+  const plan = { gasp: ['u', 'a'], scream: ['a', 'a'], shout: ['e', 'o'], groan: ['o', 'u'] }[kind] as (keyof typeof V)[];
+  const lift = { gasp: 1.2, scream: 2.7, shout: 1.8, groan: 0.85 }[kind], breath = { gasp: 1.6, scream: 0.35, shout: 0.2, groan: 0.35 }[kind];
+  const F = [0, 1, 2, 3].map(() => new Formant()), loud = [1, 0.8, 0.5, 0.3];
+  let phase = 0, drift = 0, last = 0, rough = 1;
+  for (let i = 0; i < x.length; i++) {
+    const t = i / RATE, u = Math.min(1, t / len);
+    drift += (r() - 0.5) * 0.006 - drift * 0.0006;
+    const bend = kind === 'scream' ? 0.75 + 0.35 * Math.sin(Math.PI * Math.min(1, u * 1.25)) - 0.2 * u : kind === 'shout' ? 1.08 - 0.3 * u * u : kind === 'groan' ? 1.1 - 0.35 * u : 1 + 0.4 * u;
+    const f0 = pitch * lift * bend * (1 + drift + 0.012 * Math.sin(t * TAU * 5.6));
+    phase += f0 / RATE;
+    if (phase >= 1) { phase -= 1; rough = 1 - r() * (kind === 'scream' ? 0.45 : 0.18); }
+    // Folds open slowly and snap shut; the snap is what carries.
+    const open = phase < 0.6 ? 0.5 * (1 - Math.cos((Math.PI * phase) / 0.42)) * (phase < 0.42 ? 1 : Math.max(0, 1 - (phase - 0.42) / 0.05)) : 0;
+    const folds = (open - last) * 9 * rough; last = open;
+    const src = (kind === 'gasp' ? 0.12 : 1) * folds + (r() * 2 - 1) * breath * (0.25 + open * 0.4);
+    const m = Math.min(1, Math.max(0, (u - 0.25) / 0.5));
+    let s = 0;
+    for (let k = 0; k < 4; k++) s += F[k].run(src, (V[plan[0]][k] * (1 - m) + V[plan[1]][k] * m) * size, 80 + 45 * k) * loud[k] * (k + 1);
+    x[i] = s * Math.min(1, t / 0.035) * Math.min(1, Math.max(0, (len + 0.06 - t) / (len * 0.35))) ** 1.3;
+  }
+  return finish(x, kind === 'scream' ? 2 : 1.4);
+}
+
+/** Echo of the open cutting and the bridge: a few hard reflections, then a thin tail. Left or right ear. */
+export function echo(r: Rnd): Float32Array {
+  const x = secs(1.6);
+  for (let i = 0; i < 9; i++) x[Math.floor((0.012 + 0.11 * r()) * RATE)] += (r() - 0.5) * 0.9;
+  let a = 0;
+  for (let i = 0; i < x.length; i++) {
+    const t = i / RATE; a += (r() * 2 - 1 - a) * (0.5 * Math.exp(-t * 2.2) + 0.05);
+    x[i] += a * 0.16 * Math.min(1, t / 0.05) * Math.exp(-t / 0.3);
+  }
+  return x;
+}

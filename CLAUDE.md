@@ -53,6 +53,11 @@ Work is split across parallel threads. Stay in your folders. If you need a chang
 - Assets come from `scripts/bake-assets.py`; list new ones in `CREDITS.md`. Use CC0 or MIT only.
 - The game lowers its own resolution when frames take over 24 ms (`adaptive`), except with `?manual`.
 
+## How items, effects and sound work
+- An item is rigid. `crush` (newtons) makes it soft metal: `Item.crumple()` turns the energy of a blow into a dent, in the model and in its collision spheres. `sheds` names model parts that fly off, `breakAt` and `breaks` split it with `fracture.ts`, `spill` is what leaks out. Pieces over about a kilo stay real physics items (`id: 'piece'`), lighter ones go to `Effects`.
+- `Effects` owns everything small: `Chunks` and `Shards` (`debris.ts`), `Smoke` and `Sparks` (`smoke.ts`), `Marks` on the road (`marks.ts`). Smoke is lit by the scene's sun, so give `color` as the colour of the stuff itself.
+- `GameAudio` layers short recordings (`src/fx/sounds`, sources in its `CREDITS.md`) with sound built in `synth.ts`. To give an event a sound, add a recipe in `audio.ts`.
+
 ## How a round works
 - `RoundRules` counts throws (5) and crashes and decides when the pile-up has settled. Then `RoundSystem` moves through `play`, `aftermath` and `getaway`, and announces each with the `roundPhase` event.
 - In the last two it sets `player.enabled = false` and owns the camera. `player.armed` is false once the throws are used up.

@@ -50,13 +50,15 @@ describe('traffic', () => {
     expect(seen.crashed).toBe(0);
   });
   it('keeps coming after a crash: some pile in, others get past', () => {
+    // One throw can wreck one car or ten, so it takes this many roads for the average to hold still.
     let crashed = 0, passed = 0;
-    for (const seed of [1, 2, 3, 4]) {
+    const seeds = [1, 2, 3, 4, 5, 6, 7, 8];
+    for (const seed of seeds) {
       const { run, drop, seen } = road(seed);
       run(4); drop(); run(22);
       crashed += seen.crashed; passed += seen.passed.size;
     }
-    expect(crashed / 4).toBeGreaterThan(4);
-    expect(passed / 4).toBeGreaterThan(16);
+    expect(crashed / seeds.length).toBeGreaterThan(4);
+    expect(passed / seeds.length).toBeGreaterThan(16);
   }, 60000);
 });

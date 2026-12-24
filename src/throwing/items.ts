@@ -1,24 +1,36 @@
-import { Quaternion, Vector3 } from 'three';
+import { Group, Quaternion, type Mesh, Vector3, type Object3D } from 'three';
 import type { GameContext, System } from '../core/context';
-import { wheelDef, type ItemDef } from './catalog';
+import { corners, wheelDef, type ItemDef } from './catalog';
+import { fracture, splitParts, type Piece } from './fracture';
 import { Item } from './item';
 
-const MAX_ITEMS = 40;
+const MAX_ITEMS = 70;
+/** Pieces lighter than this are drawn and tumble, but are too small to trouble a car. kg */
+const SOLID = 1.1;
+/** Most solid pieces one break may add. */
+const SOLID_COUNT = 9;
 
-/** Owns loose objects: spawning, breaking, tidying up. */
+const at = new Vector3(), vel = new Vector3(), arm = new Vector3();
+
+/** A light broken-off bit for the effects module to throw about. */
+export interface Shard { object: Object3D; position: Vector3; velocity: Vector3; quaternion: Quaternion; half: Vector3 }
+
+/** Owns loose objects: spawning, breaking, shedding parts, tidying up. */
 export class ItemSystem implements System {
-  private doomed = new Set<Item>();
+  /** Effects takes the light pieces from here. */
+  onShard?: (s: Shard) => void;
+  private hurt = new Map<Item, { impulse: number; point: Vector3; normal: Vector3 }>();
+  private broken = new Map<string, Piece[][]>();
 
   init(ctx: GameContext): void {
-    const touch = (i: Item, impulse: number, point: Vector3) => {
+    const touch = (i: Item, impulse: number, point: Vector3, normal: Vector3) => {
       i.airborne = false;
-      if (i.def.breakAt && impulse > i.def.breakAt && !this.doomed.has(i)) {
-        this.doomed.add(i);
-        ctx.events.emit('itemBroke', { item: i, point, velocity: i.velocity });
-      }
+      const h = this.hurt.get(i);
+      if (!h) this.hurt.set(i, { impulse, point: point.clone(), normal: normal.clone() });
+      else if (impulse > h.impulse) { h.impulse = impulse; h.point.copy(point); h.normal.copy(normal); }
     };
-    ctx.events.on('itemHitVehicle', (e) => touch(e.item, e.impulse, e.point));
-    ctx.events.on('itemHitWorld', (e) => touch(e.item, e.impulse, e.point));
+    ctx.events.on('itemHitVehicle', (e) => touch(e.item, e.impulse, e.point, e.normal));
+    ctx.events.on('itemHitWorld', (e) => touch(e.item, e.impulse, e.point, e.normal));
     ctx.events.on('wheelDetached', ({ vehicle: v, wheel: w }) => {
       const it = this.spawn(ctx, wheelDef(v.spec.wheelRadius), w.pos, new Quaternion().setFromRotationMatrix(v.matrix),
         v.velocity.clone().add(new Vector3(0, 1.5, 0)).addScaledVector(new Vector3().setFromMatrixColumn(v.matrix, 0), Math.sign(w.x) * 3),
@@ -28,13 +40,18 @@ export class ItemSystem implements System {
   }
 
   spawn(ctx: GameContext, def: ItemDef, p: Vector3, q: Quaternion, v: Vector3, spin: Vector3): Item {
-    if (ctx.items.length >= MAX_ITEMS) this.remove(ctx, ctx.items[0]);
+    if (ctx.items.length >= MAX_ITEMS) this.remove(ctx, this.leastMissed(ctx));
     const it = new Item(def);
     it.launch(p, q, v, spin);
     ctx.items.push(it);
     ctx.physics.add(it.body);
     ctx.scene.add(it.object);
     return it;
+  }
+
+  /** Old rubble goes before anything the player threw whole. */
+  private leastMissed(ctx: GameContext): Item {
+    return ctx.items.find((i) => i.def.id === 'piece') ?? ctx.items[0];
   }
 
   remove(ctx: GameContext, it: Item): void {
@@ -44,15 +61,76 @@ export class ItemSystem implements System {
     ctx.scene.remove(it.object);
   }
 
-  clear(ctx: GameContext): void { for (const i of [...ctx.items]) this.remove(ctx, i); }
+  clear(ctx: GameContext): void { this.hurt.clear(); for (const i of [...ctx.items]) this.remove(ctx, i); }
+
+  /** Cuts an item's model up ahead of time, so breaking it costs nothing. */
+  prepare(ctx: GameContext, def: ItemDef): Piece[] | null {
+    if (!def.breaks) return null;
+    let sets = this.broken.get(def.id);
+    if (!sets) this.broken.set(def.id, (sets = []));
+    if (sets.length < 3) {
+      const o = def.build();
+      sets.push(def.breaks.how === 'parts' ? splitParts(o) : fracture(o, def.breaks.count, def.breaks.inside(), ctx.random));
+      return sets[sets.length - 1];
+    }
+    return sets[Math.floor(ctx.random() * sets.length)];
+  }
 
   postStep(ctx: GameContext, dt: number): void {
-    for (const it of this.doomed) this.remove(ctx, it);
-    this.doomed.clear();
+    for (const [it, h] of this.hurt) this.damage(ctx, it, h.impulse, h.point, h.normal);
+    this.hurt.clear();
     for (const it of [...ctx.items]) {
       it.age += dt;
       it.sync();
       if (it.age > 90 || it.position.y < -10) this.remove(ctx, it);
     }
   }
+
+  render(ctx: GameContext): void { for (const it of ctx.items) it.bend(); }
+
+  private damage(ctx: GameContext, it: Item, impulse: number, point: Vector3, normal: Vector3): void {
+    const d = it.def, r = ctx.random, blow = impulse / d.mass;
+    if (!ctx.items.includes(it)) return;
+    if (blow > 1.2) it.crumple(point, normal, impulse);
+    // Loose parts go one at a time, the next one only to a hard enough knock.
+    if (d.sheds && it.shed < d.sheds.length && blow > 2.4 + it.shed * 0.7) {
+      const { part, mass } = d.sheds[it.shed++], o = it.detach(part);
+      if (o) this.release(ctx, it, { ...o, share: mass / d.mass }, r, 1.6);
+    }
+    if (!d.breakAt || it.spent || impulse < d.breakAt) return;
+    it.spent = true;
+    ctx.events.emit('itemBroke', { item: it, point, velocity: it.velocity });
+    if (!d.breaks) return;
+    const pieces = this.prepare(ctx, d)!;
+    pieces.forEach((p, i) => this.release(ctx, it, { ...p, object: p.object.clone() }, r, 0.6 + blow * 0.12, i < SOLID_COUNT));
+    this.remove(ctx, it);
+  }
+
+  /** Sets a piece free where it sat, moving with the whole plus a push outward. */
+  private release(ctx: GameContext, from: Item, p: Piece, r: () => number, burst: number, maySolid = true): void {
+    const mass = p.share * from.def.mass, q = from.object.quaternion;
+    from.toWorld(p.centre, at);
+    arm.copy(at).sub(from.position);
+    const l = arm.length() || 1;
+    vel.copy(from.velocity).addScaledVector(arm, (burst / l) * (0.4 + r()));
+    vel.x += (r() - 0.5) * burst; vel.y += r() * burst * 0.9; vel.z += (r() - 0.5) * burst;
+    const half = p.half.clone(), spin = new Vector3(r() - 0.5, r() - 0.5, r() - 0.5).multiplyScalar(burst * 7);
+    // Move the mesh so the piece's middle is its origin (cut pieces already are).
+    let object = p.object;
+    if ((object as Mesh).isMesh || object.name) object = centred(object, p.centre);
+    if (!maySolid || mass < SOLID) { this.onShard?.({ object, position: at.clone(), velocity: vel.clone(), quaternion: q.clone(), half }); return; }
+    const rad = Math.max(0.018, Math.min(half.x, half.y, half.z) * 0.8), k = (v: number) => Math.max(rad * 1.15, v * 0.88);
+    const def: ItemDef = {
+      id: 'piece', name: from.def.name, mass, size: Math.max(half.x, half.y, half.z) * 0.8, spheres: corners(k(half.x), k(half.y), k(half.z), rad),
+      sharpness: from.def.sharpness, friction: Math.max(0.5, from.def.friction), restitution: 0.06, sound: from.def.sound, build: () => object,
+    };
+    this.spawn(ctx, def, at.clone(), q.clone(), vel.clone(), spin).airborne = false;
+  }
+}
+
+/** Wraps a detached part so that `centre` (in the old parent's frame) becomes the origin. */
+function centred(o: Object3D, centre: Vector3): Object3D {
+  const g = new Group();
+  o.position.sub(centre); g.add(o);
+  return g;
 }

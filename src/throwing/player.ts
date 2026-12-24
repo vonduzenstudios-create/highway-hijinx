@@ -119,6 +119,5 @@ export class Player implements System {
     h.visible = this.armed && this.kick < 0.12;
     h.position.set(0.27 + size * 0.9, -0.27 - size * 0.8 + this.charge * 0.05, -near + this.charge * 0.13);
     h.rotation.set(0.25 - this.charge * 0.5, 0.5, 0.1);
-    h.scale.setScalar(CATALOG[this.selected].id === 'tyre' ? 0.33 : 1);
   }
 }
