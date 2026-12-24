@@ -305,46 +305,6 @@ export function distance(r: Rnd): Float32Array {
   return finish(seamless(x, 0.5), 1, true);
 }
 
-export type VoiceKind = 'gasp' | 'scream' | 'shout' | 'groan';
-
-/** Two-pole band-pass whose centre can move: one resonance of a mouth. */
-class Formant {
-  private a = 0; private b = 0;
-  run(x: number, f: number, bw: number): number {
-    const d = Math.exp((-Math.PI * bw) / RATE), y = x * (1 - d) + 2 * d * Math.cos((TAU * f) / RATE) * this.a - d * d * this.b;
-    this.b = this.a; this.a = y;
-    return y;
-  }
-}
-
-/** A wordless human voice: vocal folds and breath, shaped by a moving mouth. */
-export function voice(r: Rnd, kind: VoiceKind, pitch: number, seconds: number): Float32Array {
-  const len = Math.max(0.25, Math.min(3, seconds)), x = secs(len + 0.08), size = pitch > 160 ? 1.16 : 1;
-  // Vowel targets, Hz: a (father), e (hey), o (oh), schwa.
-  const V = { a: [800, 1250, 2700, 3600], e: [520, 1850, 2550, 3500], o: [480, 880, 2500, 3400], u: [520, 1350, 2450, 3400] };
-  const plan = { gasp: ['u', 'a'], scream: ['a', 'a'], shout: ['e', 'o'], groan: ['o', 'u'] }[kind] as (keyof typeof V)[];
-  const lift = { gasp: 1.2, scream: 2.7, shout: 1.8, groan: 0.85 }[kind], breath = { gasp: 1.6, scream: 0.35, shout: 0.2, groan: 0.35 }[kind];
-  const F = [0, 1, 2, 3].map(() => new Formant()), loud = [1, 0.8, 0.5, 0.3];
-  let phase = 0, drift = 0, last = 0, rough = 1;
-  for (let i = 0; i < x.length; i++) {
-    const t = i / RATE, u = Math.min(1, t / len);
-    drift += (r() - 0.5) * 0.006 - drift * 0.0006;
-    const bend = kind === 'scream' ? 0.75 + 0.35 * Math.sin(Math.PI * Math.min(1, u * 1.25)) - 0.2 * u : kind === 'shout' ? 1.08 - 0.3 * u * u : kind === 'groan' ? 1.1 - 0.35 * u : 1 + 0.4 * u;
-    const f0 = pitch * lift * bend * (1 + drift + 0.012 * Math.sin(t * TAU * 5.6));
-    phase += f0 / RATE;
-    if (phase >= 1) { phase -= 1; rough = 1 - r() * (kind === 'scream' ? 0.45 : 0.18); }
-    // Folds open slowly and snap shut; the snap is what carries.
-    const open = phase < 0.6 ? 0.5 * (1 - Math.cos((Math.PI * phase) / 0.42)) * (phase < 0.42 ? 1 : Math.max(0, 1 - (phase - 0.42) / 0.05)) : 0;
-    const folds = (open - last) * 9 * rough; last = open;
-    const src = (kind === 'gasp' ? 0.12 : 1) * folds + (r() * 2 - 1) * breath * (0.25 + open * 0.4);
-    const m = Math.min(1, Math.max(0, (u - 0.25) / 0.5));
-    let s = 0;
-    for (let k = 0; k < 4; k++) s += F[k].run(src, (V[plan[0]][k] * (1 - m) + V[plan[1]][k] * m) * size, 80 + 45 * k) * loud[k] * (k + 1);
-    x[i] = s * Math.min(1, t / 0.035) * Math.min(1, Math.max(0, (len + 0.06 - t) / (len * 0.35))) ** 1.3;
-  }
-  return finish(x, kind === 'scream' ? 2 : 1.4);
-}
-
 /** Echo of the open cutting and the bridge: a few hard reflections, then a thin tail. Left or right ear. */
 export function echo(r: Rnd): Float32Array {
   const x = secs(1.6);
