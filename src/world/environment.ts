@@ -1,194 +1,181 @@
 import {
-  BoxGeometry, BufferAttribute, BufferGeometry, CanvasTexture, CylinderGeometry, Group, IcosahedronGeometry, InstancedMesh, Matrix4, Mesh,
-  MeshStandardMaterial, PlaneGeometry, Quaternion, Shape, ExtrudeGeometry, SRGBColorSpace, Vector2, Vector3, Color, type Material,
+  BackSide, BoxGeometry, BufferAttribute, BufferGeometry, CanvasTexture, CylinderGeometry, ExtrudeGeometry, Group, Mesh, MeshStandardMaterial,
+  PlaneGeometry, ShaderMaterial, Shape, SRGBColorSpace, Vector2, type Material,
 } from 'three';
-import { mergeGeometries, mergeVertices } from 'three/addons/utils/BufferGeometryUtils.js';
+import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import type { GameContext, System } from '../core/context';
-import { asphalt, concrete, grass, type SurfaceMaps } from '../graphics/textures';
-import { addStatics, BRIDGE, groundHeight, INNER_EDGE, LANE_WIDTH, LANES, OUTER_EDGE, RAIL_X } from './road';
+import { HAZE } from '../graphics/sky';
+import { loadMaterials, type Materials } from './materials';
+import { addStatics, BRIDGE, INNER_EDGE, RAIL_X } from './road';
+import { terrainHeight, Woods } from './woods';
 
 const FAR = -1500, NEAR = 1000;
 
-/** Texture coordinates from world position, so every surface has the same grain size. */
-function worldUV(g: BufferGeometry, metres: number): BufferGeometry {
-  g.computeVertexNormals();
-  const p = g.attributes.position, n = g.attributes.normal, uv = new Float32Array(p.count * 2);
-  for (let i = 0; i < p.count; i++) {
-    const ax = Math.abs(n.getX(i)), ay = Math.abs(n.getY(i)), az = Math.abs(n.getZ(i));
-    const [a, b] = ay >= ax && ay >= az ? [p.getX(i), p.getZ(i)] : ax > az ? [p.getZ(i), p.getY(i)] : [p.getX(i), p.getY(i)];
-    uv[i * 2] = a / metres; uv[i * 2 + 1] = b / metres;
-  }
-  g.setAttribute('uv', new BufferAttribute(uv, 2));
-  return g;
-}
+/** Drops texture coordinates: the scenery shaders work from world position. */
+const bare = (g: BufferGeometry): BufferGeometry => { const n = g.index ? g.toNonIndexed() : g; n.deleteAttribute('uv'); return n; };
+const outline = (pts: number[][]) => new Shape(pts.map(([x, y]) => new Vector2(x, y)));
+/** Stretches an outline in x and y along z. */
+const along = (pts: number[][], z0: number, z1: number, steps = 1) => bare(new ExtrudeGeometry(outline(pts), { depth: z1 - z0, bevelEnabled: false, steps }).translate(0, 0, z0));
 
-const mat = (m: SurfaceMaps, normal: number, extra = {}) => new MeshStandardMaterial({ ...m, normalScale: new Vector2(normal, normal), ...extra });
-
-/** Everything that stands still: road, bridge, verge, trees, signs. */
+/** Everything that stands still: road, bridge, verge, woods, signs. */
 export class Environment implements System {
   readonly group = new Group();
+  private woods = new Woods();
+  /** Tree trunks within about 115 m of the road's middle and 130 m of the bridge, for anything that has to walk or fly between them. */
+  readonly trunks = this.woods.trunks;
 
-  init(ctx: GameContext): void {
+  async init(ctx: GameContext): Promise<void> {
     addStatics(ctx.physics);
+    this.group.userData.scenery = true; // appears in car reflections
     ctx.scene.add(this.group);
-    const road = mat(asphalt(), 0.7), conc = mat(concrete(), 0.6), turf = mat(grass(), 1);
-    const steel = new MeshStandardMaterial({ color: 0x9da3a8, roughness: 0.42, metalness: 0.85 });
-    this.road(road);
-    this.markings();
-    this.barriers(conc, steel);
-    this.bridge(conc, road, steel);
-    this.terrain(turf);
-    this.trees(ctx);
-    this.sign(steel);
+    const [m] = await Promise.all([loadMaterials(), this.woods.init(ctx)]);
+    this.group.add(this.woods.group);
+    this.put(new PlaneGeometry(RAIL_X * 2 + 1.6, NEAR - FAR, 1, 50).rotateX(-Math.PI / 2).translate(0, 0, (NEAR + FAR) / 2), m.road, false);
+    this.barriers(m);
+    this.bridge(m);
+    this.terrain(m);
+    this.lamps(m);
+    this.sign(m);
+    this.hills();
   }
+
+  render(ctx: GameContext): void { this.woods.update(ctx.camera.position, ctx.time); }
 
   private put(g: BufferGeometry, m: Material, cast = true): Mesh {
     const o = new Mesh(g, m); o.castShadow = cast; o.receiveShadow = true; this.group.add(o); return o;
   }
 
-  private road(m: Material): void {
-    const g = new PlaneGeometry(RAIL_X * 2 + 1.6, NEAR - FAR, 1, 40).rotateX(-Math.PI / 2).translate(0, 0, (NEAR + FAR) / 2);
-    this.put(worldUV(g, 7), m, false);
-  }
-
-  private markings(): void {
-    const quads: BufferGeometry[] = [];
-    const line = (x: number, w: number, z0: number, z1: number) => quads.push(new PlaneGeometry(w, z1 - z0).rotateX(-Math.PI / 2).translate(x, 0.006, (z0 + z1) / 2));
-    const yellow: BufferGeometry[] = [];
+  private barriers(m: Materials): void {
+    const right = [[0.3, 0], [0.3, 0.075], [0.175, 0.255], [0.105, 0.82], [0.085, 0.93], [0.06, 0.95]];
+    this.put(along([...right, ...right.map(([x, y]) => [-x, y]).reverse()], FAR, NEAR, 70), m.barrier);
+    // Rolled steel rail: two ridges facing the road, on posts with spacer blocks.
+    const z0 = -800, z1 = 500, parts: BufferGeometry[] = [];
+    const wave = [[0, 0.44], [0.012, 0.455], [0.075, 0.49], [0.082, 0.53], [0.02, 0.57], [0.004, 0.6], [0.02, 0.63], [0.082, 0.67], [0.075, 0.71], [0.012, 0.745], [0, 0.76]];
     for (const s of [-1, 1]) {
-      line(s * OUTER_EDGE, 0.14, FAR, NEAR);
-      yellow.push(new PlaneGeometry(0.14, NEAR - FAR).rotateX(-Math.PI / 2).translate(s * (INNER_EDGE - 0.02), 0.006, (NEAR + FAR) / 2));
-      for (let l = 1; l < LANES; l++) for (let z = -700; z < 500; z += 12) line(s * (INNER_EDGE + l * LANE_WIDTH), 0.13, z, z + 3.6);
+      const face = wave.map(([d, y]) => [s * (RAIL_X + 0.02 - d), y]), back = wave.map(([d, y]) => [s * (RAIL_X + 0.028 - d), y]).reverse();
+      parts.push(along(s > 0 ? [...back, ...face] : [...face, ...back], z0, z1, 60));
+      for (let z = z0; z < z1; z += 3.81) {
+        parts.push(bare(new BoxGeometry(0.16, 0.34, 0.12).translate(s * (RAIL_X + 0.115), 0.6, z)));
+        // I-section post
+        parts.push(bare(new BoxGeometry(0.012, 0.9, 0.1).translate(s * (RAIL_X + 0.2), 0.38, z)), bare(new BoxGeometry(0.012, 0.9, 0.1).translate(s * (RAIL_X + 0.35), 0.38, z)), bare(new BoxGeometry(0.15, 0.9, 0.01).translate(s * (RAIL_X + 0.275), 0.38, z)));
+        if (z > -160 && z < 120) for (const y of [0.55, 0.65]) parts.push(bare(new CylinderGeometry(0.016, 0.016, 0.02, 6).rotateZ(Math.PI / 2).translate(s * (RAIL_X + 0.008), y, z)));
+      }
     }
-    const o = { roughness: 0.6, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2 };
-    this.put(mergeGeometries(quads)!, new MeshStandardMaterial({ color: 0xd4d3cc, ...o }), false);
-    this.put(mergeGeometries(yellow)!, new MeshStandardMaterial({ color: 0xc99a2a, ...o }), false);
-    // Darker, polished wheel tracks and oil down the middle of each lane.
-    const c = document.createElement('canvas'); c.width = 256; c.height = 4;
-    const g = c.getContext('2d')!, img = g.createImageData(256, 4);
-    for (let i = 0; i < 1024; i++) {
-      const u = (i % 256) / 255 - 0.5, a = 0.42 * Math.exp(-(((Math.abs(u) - 0.21) / 0.07) ** 2)) + 0.3 * Math.exp(-((u / 0.05) ** 2));
-      img.data.set([14, 13, 12, a * 255], i * 4);
-    }
-    g.putImageData(img, 0, 0);
-    const wear: BufferGeometry[] = [];
-    for (const s of [-1, 1]) for (let l = 0; l < LANES; l++)
-      wear.push(new PlaneGeometry(LANE_WIDTH, NEAR - FAR).rotateX(-Math.PI / 2).translate(s * (INNER_EDGE + (l + 0.5) * LANE_WIDTH), 0.004, (NEAR + FAR) / 2));
-    this.put(mergeGeometries(wear)!, new MeshStandardMaterial({
-      map: new CanvasTexture(c), transparent: true, opacity: 0.6, roughness: 0.6, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -1, polygonOffsetUnits: -1,
-    }), false);
+    this.put(mergeGeometries(parts)!, m.steel);
   }
 
-  private barriers(conc: Material, steel: Material): void {
-    const s = new Shape([[-0.3, 0], [0.3, 0], [0.3, 0.08], [0.14, 0.33], [0.085, 0.95], [-0.085, 0.95], [-0.14, 0.33], [-0.3, 0.08]].map(([x, y]) => new Vector2(x, y)));
-    this.put(worldUV(new ExtrudeGeometry(s, { depth: NEAR - FAR, bevelEnabled: false, steps: 60 }).translate(0, 0, FAR), 3), conc);
-    const rail: BufferGeometry[] = [], z0 = -800, z1 = 500;
-    for (const side of [-1, 1]) {
-      for (const [y, h] of [[0.68, 0.09], [0.5, 0.09]]) rail.push(new CylinderGeometry(h, h, z1 - z0, 8, 1).scale(0.45, 1, 1).rotateX(Math.PI / 2).translate(side * RAIL_X, y, (z0 + z1) / 2));
-      rail.push(new BoxGeometry(0.02, 0.2, z1 - z0).translate(side * (RAIL_X + 0.03), 0.59, (z0 + z1) / 2));
-      for (let z = z0; z < z1; z += 3.8) rail.push(new BoxGeometry(0.09, 0.85, 0.13).translate(side * (RAIL_X + 0.1), 0.4, z));
-    }
-    this.put(mergeGeometries(rail.map((g) => g.toNonIndexed()))!, steel);
-  }
-
-  private bridge(conc: Material, road: Material, steel: Material): void {
+  private bridge(m: Materials): void {
     const { under, deck, halfWidth: w, parapet, reach } = BRIDGE, parts: BufferGeometry[] = [];
-    const box = (x: number, y: number, z: number, a: number, b: number, c: number) => parts.push(new BoxGeometry(a, b, c, Math.ceil(a / 4), 1, 1).translate(x, y, z).toNonIndexed());
+    const box = (x: number, y: number, z: number, a: number, b: number, c: number) => parts.push(bare(new BoxGeometry(a, b, c, Math.ceil(a / 4), 1, 1).translate(x, y, z)));
     box(0, deck - 0.17, 0, reach * 2, 0.34, w * 2 + 0.3);
-    for (const z of [-4.2, -2.1, 0, 2.1, 4.2]) box(0, (under + deck - 0.34) / 2, z, reach * 2, deck - 0.34 - under, 0.6);
-    for (const z of [-1, 1]) {
-      box(0, deck + parapet * 0.36, z * w, reach * 2, parapet * 0.72, 0.22);
-      box(0, deck + 0.08, z * (w - 1), reach * 2, 0.16, 2);
+    // I-shaped girders with stiffeners.
+    for (const z of [-4.2, -2.1, 0, 2.1, 4.2]) {
+      const h = deck - 0.34 - under;
+      box(0, under + h / 2, z, reach * 2, h, 0.26); box(0, under + 0.1, z, reach * 2, 0.2, 0.66); box(0, under + h - 0.06, z, reach * 2, 0.12, 0.72);
+    }
+    for (let x = -reach + 4; x < reach; x += 6) box(x, under + 0.45, 0, 0.25, 0.7, w * 2 - 1.6);
+    for (const s of [-1, 1]) {
+      // Parapet with a sloped cap that throws the rain off, and a drip edge under the slab.
+      const top = deck + parapet * 0.72, z = s * w;
+      const g = along([[-0.11, deck], [0.11, deck], [0.11, top - 0.09], [0.15, top - 0.08], [0.15, top - 0.012], [-0.15, top], [-0.15, top - 0.08], [-0.11, top - 0.09]], -reach, reach, 17);
+      parts.push(g.rotateY(Math.PI / 2).translate(0, 0, z));
+      box(0, deck + 0.08, s * (w - 1), reach * 2, 0.16, 2);
     }
     for (const x of [0, -1, 1]) {
       const px = x * (RAIL_X + 2.6);
       box(px, under - 0.45, 0, 1.3, 0.9, w * 2 - 0.6);
       const rad = x ? 0.42 : 0.36;
-      for (const z of [-3, 0, 3]) parts.push(new CylinderGeometry(rad, rad, under - 0.9, 24).translate(px, (under - 0.9) / 2, z).toNonIndexed());
+      for (const z of [-3, 0, 3]) parts.push(bare(new CylinderGeometry(rad, rad, under - 0.9, 28).translate(px, (under - 0.9) / 2, z)));
     }
-    this.put(worldUV(mergeGeometries(parts)!, 3), conc);
-    this.put(worldUV(new PlaneGeometry(400, (w - 2) * 2).rotateX(-Math.PI / 2).translate(0, deck + 0.012, 0), 7), road, false);
+    this.put(mergeGeometries(parts)!, m.bridge);
+    this.put(bare(new PlaneGeometry(400, (w - 2) * 2, 40, 1).rotateX(-Math.PI / 2).translate(0, deck + 0.012, 0)), m.deck, false);
     const rail: BufferGeometry[] = [];
-    for (const z of [-1, 1]) {
-      rail.push(new CylinderGeometry(0.035, 0.035, reach * 2, 12).rotateZ(Math.PI / 2).translate(0, deck + parapet, z * w));
-      for (let x = -reach; x <= reach; x += 2) rail.push(new CylinderGeometry(0.022, 0.022, parapet * 0.3, 8).translate(x, deck + parapet * 0.86, z * w));
+    for (const s of [-1, 1]) {
+      rail.push(bare(new CylinderGeometry(0.035, 0.035, reach * 2, 16, 34).rotateZ(Math.PI / 2).translate(0, deck + parapet, s * w)));
+      for (let x = -reach; x <= reach; x += 2) {
+        rail.push(bare(new CylinderGeometry(0.022, 0.022, parapet * 0.28, 10).translate(x, deck + parapet * 0.86, s * w)));
+        rail.push(bare(new BoxGeometry(0.13, 0.012, 0.13).translate(x, deck + parapet * 0.72 + 0.003, s * w)), bare(new CylinderGeometry(0.043, 0.043, 0.07, 12).rotateZ(Math.PI / 2).translate(x, deck + parapet, s * w)));
+        for (const [a, b] of [[-1, -1], [1, -1], [-1, 1], [1, 1]]) rail.push(bare(new CylinderGeometry(0.009, 0.009, 0.022, 6).translate(x + a * 0.045, deck + parapet * 0.72 + 0.016, s * w + b * 0.045)));
+      }
     }
-    this.put(mergeGeometries(rail)!, steel);
+    this.put(mergeGeometries(rail)!, m.steel);
   }
 
-  private terrain(m: Material): void {
+  private terrain(m: Materials): void {
     for (const s of [-1, 1]) {
-      const xs = [0, 0.7, 1.6, 3, 5, 7.5, 10, 13, 17, 22, 30, 42, 60, 90, 140, 220, 360, 600].map((d) => RAIL_X + 0.35 + d);
+      const xs = [0, 0.7, 1.6, 3, 5, 7.5, 10, 13, 16, 19, 22, 26, 30, 34, 38, 42, 50, 60, 74, 90, 115, 140, 180, 220, 290, 360, 480, 600].map((d) => RAIL_X + 0.35 + d);
       const zs: number[] = [];
-      for (let z = FAR; z < -40; z += 30) zs.push(z);
-      for (let z = -40; z <= 40; z += 2) zs.push(z);
-      for (let z = 60; z <= NEAR; z += 30) zs.push(z);
+      for (let z = FAR; z < -120; z += 20) zs.push(z);
+      for (let z = -120; z < 120; z += z > -40 && z < 40 ? 1.5 : 5) zs.push(z);
+      for (let z = 120; z <= NEAR; z += 20) zs.push(z);
       const pos: number[] = [], idx: number[] = [];
-      for (const z of zs) for (const x of xs) {
-        const far = Math.max(0, x - 110);
-        pos.push(s * x, x === xs[0] ? -0.02 : groundHeight(s * x, z) + far * 0.1 * (1 + 0.5 * Math.sin(z * 0.006 + s)), z);
-      }
+      for (const z of zs) for (const x of xs) pos.push(s * x, x === xs[0] ? -0.02 : terrainHeight(s * x, z), z);
       for (let j = 0; j + 1 < zs.length; j++) for (let i = 0; i + 1 < xs.length; i++) {
         const a = j * xs.length + i, b = a + 1, c = a + xs.length, d = c + 1;
         if (s > 0) idx.push(a, c, b, b, c, d); else idx.push(a, b, c, b, d, c);
       }
       const g = new BufferGeometry();
-      g.setAttribute('position', new BufferAttribute(new Float32Array(pos), 3)); g.setIndex(idx);
-      this.put(worldUV(g, 9), m, false);
+      g.setAttribute('position', new BufferAttribute(new Float32Array(pos), 3)); g.setIndex(idx); g.computeVertexNormals();
+      this.put(g, m.turf, false);
     }
   }
 
-  private trees(ctx: GameContext): void {
-    const r = ctx.random, bark = new MeshStandardMaterial({ color: 0x4a3b2c, roughness: 1 });
-    const leaf = new MeshStandardMaterial({ roughness: 0.9, vertexColors: true });
-    for (let kind = 0; kind < 3; kind++) {
-      const blobs: BufferGeometry[] = [];
-      for (let i = 0; i < 13; i++) {
-        const rad = 0.7 + r() * 0.95, a = r() * 6.28, d = r() * 1.7, y = 3 + r() * 3.6;
-        const ico = new IcosahedronGeometry(rad, 2); ico.deleteAttribute('normal'); ico.deleteAttribute('uv');
-        const g = mergeVertices(ico), p = g.attributes.position, c = new Float32Array(p.count * 3);
-        for (let k = 0; k < p.count; k++) {
-          const x = p.getX(k), q = p.getY(k), z = p.getZ(k);
-          const n = Math.sin(x * 9 + i) * Math.sin(q * 11 + kind) * Math.sin(z * 10), j = 1 + 0.17 * n + 0.1 * Math.sin(x * 31 + q * 27) * Math.sin(z * 29 + q * 5);
-          p.setXYZ(k, x * j, q * j * 0.82, z * j);
-          const l = 0.35 + 0.65 * Math.max(0, Math.min(1, (q / rad + 1) / 2 + (y - 4.5) * 0.09)) + n * 0.2;
-          c.set([0.075 * l, 0.125 * l, 0.035 * l], k * 3);
-        }
-        g.setAttribute('color', new BufferAttribute(c, 3));
-        blobs.push(g.translate(Math.cos(a) * d, y, Math.sin(a) * d));
+  /** Twin-arm lamps standing on the median barrier, above anything a car can reach. */
+  private lamps(m: Materials): void {
+    const parts: BufferGeometry[] = [];
+    for (let z = -1010; z < 420; z += 58) {
+      if (Math.abs(z) < 12) continue;
+      parts.push(bare(new CylinderGeometry(0.055, 0.1, 10.2, 12).translate(0, 5.95, z)), bare(new BoxGeometry(0.2, 0.025, 0.3).translate(0, 0.96, z)));
+      for (const s of [-1, 1]) {
+        parts.push(bare(new CylinderGeometry(0.035, 0.05, 2.3, 8).rotateZ(-s * 1.36).translate(s * 1.12, 11.2, z)));
+        parts.push(bare(new BoxGeometry(0.72, 0.09, 0.26).rotateZ(s * 0.1).translate(s * 2.5, 11.46, z)));
       }
-      const crown = mergeGeometries(blobs)!; crown.computeVertexNormals();
-      const trunk = new CylinderGeometry(0.12, 0.24, 4.4, 9).translate(0, 2.1, 0);
-      const count = 85, a = new InstancedMesh(crown, leaf, count), b = new InstancedMesh(trunk, bark, count);
-      const M = new Matrix4(), q = new Quaternion(), tint = new Color();
-      for (let i = 0; i < count; i++) {
-        let x = 0, z = 0;
-        do { x = (r() < 0.5 ? -1 : 1) * (RAIL_X + 9 + Math.pow(r(), 1.6) * 75); z = -470 + r() * 700; } while (Math.abs(z) < 20 && Math.abs(x) < 70);
-        const s = 0.8 + r() * 0.95;
-        M.compose(new Vector3(x, groundHeight(x, z) - 0.2, z), q.setFromAxisAngle(new Vector3(0, 1, 0), r() * 6.28), new Vector3(s, s * (0.85 + r() * 0.4), s));
-        a.setMatrixAt(i, M); b.setMatrixAt(i, M); a.setColorAt(i, tint.setRGB(0.8 + r() * 0.6, 0.85 + r() * 0.35, 0.7 + r() * 0.5));
-      }
-      a.castShadow = b.castShadow = a.receiveShadow = true; a.frustumCulled = b.frustumCulled = false;
-      this.group.add(a, b);
     }
+    this.put(mergeGeometries(parts)!, m.steel);
   }
 
-  private sign(steel: Material): void {
+  private sign(m: Materials): void {
     const z = -95, c = document.createElement('canvas'); c.width = 1024; c.height = 384;
     const g = c.getContext('2d')!;
     g.fillStyle = '#0b5a3a'; g.fillRect(0, 0, 1024, 384);
-    g.strokeStyle = '#eef3ee'; g.lineWidth = 9; g.strokeRect(14, 14, 996, 356);
-    g.fillStyle = '#eef3ee'; g.font = '600 104px Arial, sans-serif'; g.fillText('Overpass Rd', 60, 150);
+    g.strokeStyle = '#dfe5df'; g.lineWidth = 9; g.beginPath(); g.roundRect(14, 14, 996, 356, 28); g.stroke();
+    g.fillStyle = '#dfe5df'; g.font = '600 104px Arial, sans-serif'; g.fillText('Overpass Rd', 60, 150);
     g.font = '600 84px Arial, sans-serif'; g.fillText('EXIT 27', 60, 300); g.fillText('1/4 MILE', 560, 300);
+    // Weather: dirt runs down from the top edge.
+    for (let i = 0; i < 90; i++) {
+      const x = (i * 379) % 1024, h = 60 + ((i * 97) % 300), k = g.createLinearGradient(0, 0, 0, h);
+      k.addColorStop(0, 'rgba(30,28,22,.16)'); k.addColorStop(1, 'rgba(30,28,22,0)'); g.fillStyle = k; g.fillRect(x, 0, 6 + (i % 5) * 7, h);
+    }
     const t = new CanvasTexture(c); t.colorSpace = SRGBColorSpace; t.anisotropy = 16;
     const x0 = INNER_EDGE - 1.4, x1 = RAIL_X + 1.2, parts: BufferGeometry[] = [];
-    for (const y of [6.6, 7.7]) parts.push(new CylinderGeometry(0.07, 0.07, x1, 10).rotateZ(Math.PI / 2).translate(x1 / 2, y, z));
-    for (let x = x0; x < x1; x += 1.1) parts.push(new CylinderGeometry(0.03, 0.03, 1.55, 6).rotateZ(0.78).translate(x + 0.5, 7.15, z));
-    parts.push(new CylinderGeometry(0.17, 0.2, 7.9, 16).translate(x1, 3.95, z));
-    this.put(mergeGeometries(parts)!, steel);
+    for (const dz of [-0.5, 0]) {
+      for (const y of [6.6, 7.7]) parts.push(new CylinderGeometry(0.06, 0.06, x1, 10).rotateZ(Math.PI / 2).translate(x1 / 2, y, z + dz));
+      for (let x = x0, i = 0; x < x1; x += 1.1, i++) parts.push(new CylinderGeometry(0.028, 0.028, 1.55, 6).rotateZ(i % 2 ? 0.78 : -0.78).translate(x + 0.5, 7.15, z + dz));
+    }
+    parts.push(new CylinderGeometry(0.17, 0.2, 7.9, 20).translate(x1, 3.95, z - 0.25), new BoxGeometry(0.6, 0.03, 0.6).translate(x1, 0.12, z - 0.25));
+    for (let y = 6.05; y < 8.3; y += 0.45) parts.push(new BoxGeometry(6.4, 0.07, 0.05).translate(7.4, y, z + 0.13));
+    this.put(mergeGeometries(parts.map(bare))!, m.steel);
     // Faces drivers heading toward -z, who see it from the bridge side.
-    const face = this.put(new PlaneGeometry(6.4, 2.4), new MeshStandardMaterial({ map: t, roughness: 0.4 }));
-    face.position.set(7.4, 7.1, z + 0.2);
-    this.put(new BoxGeometry(6.4, 2.4, 0.05), steel).position.set(7.4, 7.1, z + 0.16);
+    this.put(new PlaneGeometry(6.4, 2.4), new MeshStandardMaterial({ map: t, roughness: 0.45 })).position.set(7.4, 7.1, z + 0.2);
+    this.put(new BoxGeometry(6.4, 2.4, 0.03), new MeshStandardMaterial({ color: 0x8f959a, roughness: 0.5, metalness: 0.7 })).position.set(7.4, 7.1, z + 0.175);
+  }
+
+  /** Far wooded hills, mostly haze. */
+  private hills(): void {
+    const n = 360, pos: number[] = [], h: number[] = [], idx: number[] = [];
+    for (let ring = 0; ring < 2; ring++) for (let i = 0; i <= n; i++) {
+      const a = (i / n) * Math.PI * 2, R = ring ? 2300 : 1750;
+      const y = (ring ? 62 : 26) + (ring ? 34 : 15) * (Math.sin(a * 5 + ring * 2) * 0.6 + Math.sin(a * 11 + ring) * 0.35 + Math.sin(a * 23 + 1) * 0.2) + Math.sin(a * 171) * 1.6 + Math.sin(a * 283 + 2) * 1.2;
+      for (const top of [0, 1]) { pos.push(Math.sin(a) * R, top ? y : -30, Math.cos(a) * R); h.push(ring); }
+      if (i < n) { const b = (ring * (n + 1) + i) * 2; idx.push(b, b + 1, b + 2, b + 1, b + 3, b + 2); }
+    }
+    const g = new BufferGeometry();
+    g.setAttribute('position', new BufferAttribute(new Float32Array(pos), 3)); g.setAttribute('aRing', new BufferAttribute(new Float32Array(h), 1)); g.setIndex(idx);
+    const m = new Mesh(g, new ShaderMaterial({
+      side: BackSide, toneMapped: false,
+      vertexShader: 'attribute float aRing; varying float vR; varying vec3 vD; void main() { vR = aRing; vec4 w = modelMatrix * vec4(position, 1.); vD = w.xyz - cameraPosition; gl_Position = projectionMatrix * viewMatrix * w; }',
+      fragmentShader: `varying float vR; varying vec3 vD; ${HAZE} void main() { vec3 d = normalize(vD); gl_FragColor = vec4(mix(vec3(.05, .075, .05), hhHaze(normalize(vec3(d.x, 0., d.z))), vR > .5 ? .90 : .80), 1.); }`,
+    }));
+    m.frustumCulled = false; this.group.add(m);
   }
 }

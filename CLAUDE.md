@@ -12,7 +12,7 @@ Work is split across parallel threads. Stay in your folders. If you need a chang
 
 | Area | Folders | Main entry points |
 |---|---|---|
-| Graphics and environment | `src/graphics`, `src/world` | `Graphics.draw()` (post effects go here), `Environment`, `textures.ts` |
+| Graphics and environment | `src/graphics`, `src/world`, `src/assets` | `Graphics`, `Post` (`post.ts`), `Environment`, `worldMaterial()` (`materials.ts`), `Woods` |
 | Vehicles, damage, crash physics | `src/physics`, `src/vehicles` | `PhysicsWorld`, `SoftBody`, `Vehicle`, `DamageSystem`, `carMaterial.ts`, `bodyMesh.ts` |
 | Drivers | `src/drivers` | `DriverBrain.think()`, `DriverFigures` |
 | Throwing, items, effects, sound, HUD | `src/throwing`, `src/fx`, `src/main.ts`, `src/style.css` | `CATALOG`, `ItemSystem`, `Player`, `Effects`, `GameAudio` |
@@ -40,7 +40,17 @@ Work is split across parallel threads. Stay in your folders. If you need a chang
 - Small hits add a `Dent`, finer than the grid. Glass, seams, lights and scratches are drawn per pixel in `carMaterial.ts` from rest-pose position. `paneAt()` in `damage.ts` must match `hhPane()` there.
 - Game time moves in whole 1/960 s substeps, so slow motion is the same simulation, not a blend. More than 40 substeps in a frame slows the game instead of piling up.
 
+## How the picture is made
+- The scene is drawn in high range to `Post`, which adds corner shading, glow, optional depth of field (`gfx.post.focus` in metres, `null` for off), film response and grain. Materials must not tone map themselves.
+- `sky.jpg` is a photograph. Its sun was removed and measured, and `Graphics.sun` replaces it, so sun and sky have true relative strength. Both use `SUN` in `sky.ts`.
+- The first `draw()` photographs everything in `scene` marked `userData.scenery` into the reflection map. Moving things are left out.
+- `chunks.ts` changes three's own shaders for every material: haze by direction, less skylight under the bridge, no infinite pixels.
+- Road, concrete, steel and ground have no texture coordinates. `worldMaterial()` decides each pixel from world position. Lane paint, cracks and stains are in the `ROAD` shader.
+- Trees within 85 m of the camera are models, the rest are pictures taken of those models at start. Grass follows the camera. Tree trunks are listed in `environment.trunks`.
+- Assets come from `scripts/bake-assets.py`; list new ones in `CREDITS.md`. Use CC0 or MIT only.
+- The game lowers its own resolution when frames take over 24 ms (`adaptive`), except with `?manual`.
+
 ## Known gaps
 - Doors, bonnets and bumpers bend but do not come off. No fire, no airbags.
 - Drivers are simple stand-in figures and never leave the car.
-- No post effects. Trees and road textures are generated placeholders.
+- Trees and lamps have no collision; only the listed statics in `road.ts` do.

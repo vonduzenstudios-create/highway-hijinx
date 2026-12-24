@@ -15,7 +15,7 @@ import { Environment } from './world/environment';
 /** Most substeps in one frame. Past this the game slows down instead of stuttering. */
 const MAX_SUBSTEPS = 40;
 
-export interface GameOptions { seed?: number; pixelRatio?: number; shadowSize?: number }
+export interface GameOptions { seed?: number; pixelRatio?: number; shadowSize?: number; adaptive?: boolean }
 
 /** Wires the modules together and runs the clock. */
 export class Game {
@@ -45,6 +45,7 @@ export class Game {
   }
 
   async init(): Promise<void> {
+    await this.gfx.init();
     for (const s of this.systems) await s.init?.(this.ctx);
   }
 
