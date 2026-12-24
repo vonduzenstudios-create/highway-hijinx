@@ -6,14 +6,14 @@ import { makeLooseMaterial } from './carMaterial';
 import { bodyFor } from './fleet';
 import { partCentre, placeHinge, type Part } from './parts';
 import { partId, type PartName } from './shape';
-import type { VehicleSpec } from './spec';
+import { lookOf, type VehicleSpec } from './spec';
 import type { Vehicle } from './vehicle';
 
 const MAX_PANELS = 48, LIFE = 150;
 
 /** Rest-frame points a loose panel collides with, picked from its own mesh. */
 function probes(s: VehicleSpec, part: PartName): Vector3[] {
-  const key = s.id + part, known = probeCache.get(key);
+  const key = lookOf(s) + part, known = probeCache.get(key);
   if (known) return known;
   const g = bodyFor(s, 1).shell, p = g.attributes.position, info = g.attributes.aInfo, id = partId(part), all: Vector3[] = [];
   for (let i = 0; i < p.count; i++) if (info.getX(i) === id) all.push(new Vector3().fromBufferAttribute(p, i));
@@ -111,7 +111,7 @@ interface Slice { rest: Float32Array; nor: Float32Array; info: Float32Array; idx
 const slices = new Map<string, Slice>();
 /** One part's share of the body mesh, renumbered. */
 function sliceOf(s: VehicleSpec, part: PartName): Slice {
-  const key = s.id + part, known = slices.get(key);
+  const key = lookOf(s) + part, known = slices.get(key);
   if (known) return known;
   const g = bodyFor(s, 0).shell, I = g.index!, id = partId(part), P = g.attributes.position, N = g.attributes.normal, F = g.attributes.aInfo;
   const map = new Map<number, number>(), idx: number[] = [], rest: number[] = [], nor: number[] = [], info: number[] = [];
