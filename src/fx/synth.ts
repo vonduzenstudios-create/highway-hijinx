@@ -279,6 +279,35 @@ export function fart(r: Rnd, seconds: number): Float32Array {
   return finish(y, 1.7);
 }
 
+/** A face going into an airbag: a flat, dull slap of taut cloth, and a grunt that the bag swallows. */
+export function faceSlap(r: Rnd): Float32Array {
+  const x = secs(0.55);
+  thump(x, 0, 190, 78, 0.03, 0.9); hush(x, r, 0, 350, 3200, 0.0008, 0.016, 2.2); hush(x, r, 0.006, 150, 1100, 0.002, 0.04, 1.3);
+  hush(x, r, 0.04, 700, 3800, 0.03, 0.05, 0.3); // skin and cloth sliding
+  // The grunt: a voice falling from its first push, with only its lowest colours left.
+  const from = 0.035, len = between(r, 0.15, 0.2), hz = between(r, 135, 165), n = Math.floor(len * RATE), k = 1 - Math.exp((-TAU * 520) / RATE), o = Math.floor(from * RATE);
+  let p = 0, a = 0, b = 0;
+  for (let i = 0; i < n; i++) {
+    const u = i / n;
+    p += (hz * (1.12 - 0.4 * u)) / RATE;
+    const buzz = Math.pow(1 - (p % 1), 2) - 1 / 3 + (r() - 0.5) * 0.7;
+    a += (buzz - a) * k; b += (a - b) * k;
+    x[o + i] += b * 1.1 * Math.min(1, u / 0.12) * (1 - u) ** 0.8;
+  }
+  return finish(x, 1.6);
+}
+
+/** Spectacles skittering over a dashboard: light plastic, each bounce sooner and softer than the last. */
+export function glassesFall(r: Rnd): Float32Array {
+  const x = secs(0.9);
+  for (let t = 0.13, gap = between(r, 0.13, 0.17), g = 1; gap > 0.012; t += gap, gap *= between(r, 0.6, 0.75), g *= 0.72)
+    for (const [f, d] of [[1650, 0.007], [2900, 0.005], [4700, 0.004], [7300, 0.002]]) {
+      ring(x, t, f * between(r, 0.88, 1.12), d, g * 0.5, r() * 6);
+      ring(x, t + between(r, 0.006, 0.014), f * between(r, 0.95, 1.25), d, g * 0.3, r() * 6); // the other arm of the frame
+    }
+  return finish(x, 1.2);
+}
+
 export function pop(b: Bank, r: Rnd): Float32Array {
   const x = secs(1.4);
   thump(x, 0, 260, 60, 0.07, 1); hush(x, r, 0, 200, 9000, 0.0005, 0.03, 2.4); hush(x, r, 0.02, 900, 9000, 0.02, 0.16, 0.7);
