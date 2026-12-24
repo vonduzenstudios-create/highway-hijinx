@@ -136,6 +136,13 @@ export class Crowd {
     for (const [bin, map, normalMap] of people) this.add(bin.head, bin.data, map, normalMap);
   }
 
+  /** Loads one more person, who is not a driver, from files of the same kind. Returns their model number. */
+  async enlist(bin: string, map: string, normalMap: string): Promise<number> {
+    const [b, m, n] = await Promise.all([unpack(bin), image(map, true), image(normalMap, false)]);
+    this.add(b.head, b.data, m, n);
+    return this.models.length - 1;
+  }
+
   private add(h: any, data: ArrayBuffer, map: Texture, normalMap: Texture): void {
     const at = <T>(k: string, C: new (b: ArrayBuffer, o: number, n: number) => T) => new C(data, h.views[k][0], h.views[k][1]);
     const attrs: Record<string, BufferAttribute> = {
@@ -172,17 +179,28 @@ export class Crowd {
     this.models.push(model); this.batches.push({ model, meshes, who });
   }
 
+  /** How many of each model at each level, and whether any of those is outdoors. */
+  private counts: number[][] = []; private outside: boolean[][] = [];
+  private rows = 0;
+
   /** Sends this frame's poses to the GPU. */
   draw(people: readonly Figure[], camera: PerspectiveCamera): void {
-    const d = this.bones.image.data as unknown as Float32Array, zoom = Math.tan((camera.fov * Math.PI) / 360) / 0.64;
-    const counts = this.batches.map(() => [0, 0, 0]), outside = this.batches.map(() => [false, false, false]);
+    this.counts = this.batches.map(() => [0, 0, 0]); this.outside = this.batches.map(() => [false, false, false]);
+    this.rows = 0;
+    this.append(people, camera);
+  }
+
+  /** Adds people to what `draw` was given this frame. */
+  append(people: readonly Figure[], camera: PerspectiveCamera): void {
+    const d = this.bones.image.data as unknown as Float32Array, zoom = Math.tan((camera.fov * Math.PI) / 360) / 0.64, { counts, outside } = this;
     VIEW.setFromProjectionMatrix(M.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse));
-    people.forEach((f, row) => {
+    for (const f of people) {
+      const row = this.rows++;
       if (row >= MAX_PEOPLE) return;
       const { pose } = f, sk = this.models[f.model].skeleton, e = f.matrix.elements;
       const dist = Math.hypot(e[12] - camera.position.x, e[13] - camera.position.y, e[14] - camera.position.z) * zoom;
       // Behind the camera, or a couple of pixels behind a windscreen: not worth the triangles.
-      if (dist > (f.indoors > 0.5 ? 130 : 260) || !VIEW.intersectsSphere(BALL.set(P.set(e[12], e[13] + 1, e[14]), 4))) return;
+      if (dist > (f.indoors > 0.5 ? 130 : 260) || !VIEW.intersectsSphere(BALL.set(P.set(e[12], e[13] + 1, e[14]), 4))) continue;
       QA.setFromRotationMatrix(f.matrix);
       let o = row * ROW * 4;
       for (let b = 0; b < BONES; b++) {
@@ -204,7 +222,7 @@ export class Crowd {
       const lod = dist < 5.5 ? 0 : dist < 20 ? 1 : 2, c = counts[f.model];
       this.batches[f.model].who[lod].array[c[lod]++] = row;
       if (f.indoors < 0.5) outside[f.model][lod] = true;
-    });
+    }
     this.batches.forEach((b, i) => b.meshes.forEach((m, l) => {
       const g = m.geometry as InstancedBufferGeometry;
       g.instanceCount = counts[i][l]; m.visible = counts[i][l] > 0;

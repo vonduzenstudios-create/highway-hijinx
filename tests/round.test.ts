@@ -49,7 +49,7 @@ describe('the getaway', () => {
   it('plants its feet, keeps its bones and never sinks into the ground', () => {
     const r = new Runner(), thigh = new Vector3(...REST.hip).distanceTo(new Vector3(...REST.knee));
     r.stand(-6.4, -4.45, Math.PI);
-    r.run(planRoute(r.pos, trunks));
+    r.skip(planRoute(r.pos, trunks));
     const last = [r.joints.footL.p.clone(), r.joints.footR.p.clone()];
     let slid = 0, planted = 0;
     for (let i = 0; i < 60 * 12; i++) {

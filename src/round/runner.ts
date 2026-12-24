@@ -1,13 +1,9 @@
 import { Euler, Matrix4, Quaternion, Vector3 } from 'three';
 import { BRIDGE, groundHeight, RAIL_X } from '../world/road';
 import { Gloat } from './gloat';
+import { Cartwheel, ease, FORE, REST, SHIN, THIGH, UPPER, type Stance } from './stance';
 
-/** Joints of the figure at rest: standing, arms held a little away. x left, y up, z forward, feet on y = 0. */
-export const REST = {
-  pelvis: [0, 0.95, 0], spine: [0, 1.08, 0], chest: [0, 1.27, -0.01], head: [0, 1.52, -0.01], pack: [0, 1.36, -0.13],
-  hip: [0.092, 0.92, 0], knee: [0.112, 0.505, 0.008], ankle: [0.122, 0.09, -0.02],
-  shoulder: [0.18, 1.42, -0.02], elbow: [0.352, 1.186, -0.03], wrist: [0.512, 0.99, -0.005],
-} as const;
+export { REST };
 
 export const BONES = ['pelvis', 'spine', 'chest', 'head', 'pack', 'thighL', 'thighR', 'shinL', 'shinR', 'footL', 'footR',
   'armL', 'armR', 'foreL', 'foreR', 'handL', 'handR'] as const;
@@ -15,14 +11,12 @@ export type BoneName = (typeof BONES)[number];
 export interface Joint { p: Vector3; q: Quaternion }
 
 const v = (a: readonly number[], s = 1) => new Vector3(a[0] * s, a[1], a[2]);
-const THIGH = v(REST.hip).distanceTo(v(REST.knee)), SHIN = v(REST.knee).distanceTo(v(REST.ankle));
-const UPPER = v(REST.shoulder).distanceTo(v(REST.elbow)), FORE = v(REST.elbow).distanceTo(v(REST.wrist));
 
-/** Where he runs: a line of points about a metre apart, plus how far along it leaves the bridge. */
+/** Where he goes: a line of points about a metre apart, plus how far along it leaves the bridge. */
 export interface Route { points: Vector3[]; offBridge: number }
 export interface Trunk { x: number; z: number; r: number }
 
-/** Height of the surface he runs on: footpath, road deck or grass. */
+/** Height of the surface he goes on: footpath, road deck or grass. */
 export function footing(x: number, z: number): number {
   const deck = Math.abs(z) > 3.02 && Math.abs(z) < BRIDGE.halfWidth ? BRIDGE.deck + 0.16 : BRIDGE.deck + 0.012;
   if (Math.abs(x) < BRIDGE.reach && Math.abs(z) < BRIDGE.halfWidth + 0.2) return deck;
@@ -75,28 +69,34 @@ export function planRoute(start: Vector3, trunks: readonly Trunk[], height = foo
   return { points, offBridge };
 }
 
-/** Swing of one ankle relative to the hips while running: [phase, forward, height, foot pitch]. */
-const SWING = [
-  [0, -0.6, 0.2, 0.95], [0.16, -0.72, 0.42, 1.35], [0.36, -0.46, 0.6, 1.3], [0.56, 0.06, 0.5, 0.7], [0.76, 0.5, 0.36, 0.05], [0.9, 0.56, 0.2, -0.22], [1, 0.38, 0.09, -0.06],
+type Track = readonly (readonly [number, number, number, number])[];
+/** Paths of an ankle under the hips while skipping: [phase, forward, height, foot pitch]. First the free leg, knee driven up high. */
+const SWING: Track = [
+  [0, -0.36, 0.17, 0.9], [0.2, -0.34, 0.36, 1.2], [0.42, 0.02, 0.56, 0.75], [0.6, 0.2, 0.58, 0.35], [0.8, 0.32, 0.32, 0.05], [1, 0.26, 0.09, -0.1],
 ];
-function swing(u: number, k: number): number {
+/** Then the hop on the leg he stands on. */
+const HOP: Track = [[0, -0.22, 0.15, 0.8], [0.45, -0.05, 0.26, 0.75], [0.8, 0.12, 0.16, 0.35], [1, 0.14, 0.09, 0.05]];
+/** Parts of a stride for one foot: step, hop, land again, then swing through while the other foot does the same. */
+const STEP = 0.14, LAND = 0.35, SWAP = 0.5;
+function trace(path: Track, u: number, k: number): number {
   let i = 0;
-  while (i < SWING.length - 2 && u > SWING[i + 1][0]) i++;
-  const a = SWING[Math.max(0, i - 1)], b = SWING[i], c = SWING[i + 1], d = SWING[Math.min(SWING.length - 1, i + 2)];
+  while (i < path.length - 2 && u > path[i + 1][0]) i++;
+  const a = path[Math.max(0, i - 1)], b = path[i], c = path[i + 1], d = path[Math.min(path.length - 1, i + 2)];
   const w = c[0] - b[0], t = Math.max(0, Math.min(1, (u - b[0]) / w)), t2 = t * t, t3 = t2 * t;
-  const m0 = i ? ((c[k] - a[k]) / (c[0] - a[0])) * w : c[k] - b[k], m1 = i + 2 < SWING.length ? ((d[k] - b[k]) / (d[0] - b[0])) * w : c[k] - b[k];
+  const m0 = i ? ((c[k] - a[k]) / (c[0] - a[0])) * w : c[k] - b[k], m1 = i + 2 < path.length ? ((d[k] - b[k]) / (d[0] - b[0])) * w : c[k] - b[k];
   return (2 * t3 - 3 * t2 + 1) * b[k] + (t3 - 2 * t2 + t) * m0 + (3 * t2 - 2 * t3) * c[k] + (t3 - t2) * m1;
 }
+/** Height of the hips over their usual place: down into each step, then up with the hop. `u` is the way through one side. */
+const bounce = (u: number) => (u > 0.24 && u < 0.76 ? 0.13 * Math.sin((Math.PI * (u - 0.24)) / 0.52) : -0.045 * Math.sin((Math.PI * ((u + 0.24) % 1)) / 0.48));
 
 interface Foot { down: boolean; plant: Vector3; off: Vector3; yaw: number; ankle: Vector3; pitch: number }
 
 const X = new Vector3(), Y = new Vector3(), Z = new Vector3(), T = new Vector3(), M = new Matrix4(), B = new Matrix4(), E = new Euler(), Q = new Quaternion();
 const UP = new Vector3(0, 1, 0);
-const ease = (t: number) => { const u = Math.max(0, Math.min(1, t)); return u * u * (3 - 2 * u); };
 
 /**
- * The player's character from outside. Feet are planted on the ground and stay there while the body
- * passes over them, legs and arms are solved from that, so he never skates, at any speed or slope.
+ * The player's character from outside: he skips, turns cartwheels, and can be held in any stance. Feet are planted
+ * on the ground and stay there while the body passes over them, legs and arms are solved from that, so he never skates.
  */
 export class Runner {
   readonly joints = Object.fromEntries(BONES.map((b) => [b, { p: new Vector3(), q: new Quaternion() }])) as Record<BoneName, Joint>;
@@ -104,7 +104,7 @@ export class Runner {
   readonly pos = new Vector3();
   yaw = 0;
   speed = 0;
-  /** Metres run along the route. */
+  /** Metres along the route. */
   along = 0;
   /** Seconds left of a glance back over the shoulder. */
   glance = 0;
@@ -121,6 +121,13 @@ export class Runner {
   private readonly act = new Gloat();
   /** How much of the pose is the gloating, 0..1. */
   private proud = 0;
+  /** A stance somebody else puts him in, and how much of the pose it is, 0..1. */
+  hold: Stance | null = null;
+  held = 0;
+  private wheel = new Cartwheel();
+  /** Seconds into a cartwheel, or -1. */
+  private turning = -1;
+  private wheelWanted = false;
 
   constructor(private height: (x: number, z: number) => number = footing) {
     const foot = (): Foot => ({ down: true, plant: new Vector3(), off: new Vector3(), yaw: 0, ankle: new Vector3(), pitch: 0 });
@@ -131,19 +138,26 @@ export class Runner {
   stand(x: number, z: number, yaw: number): void {
     this.pos.set(x, this.height(x, z), z);
     this.yaw = yaw; this.speed = 0; this.along = 0; this.glance = 0; this.look = 0; this.lean = 1; this.stride = 0; this.route = null; this.gloating = -1; this.proud = 0;
+    this.release();
     this.settle();
   }
 
   /** Lets go of the rail, dabs, and laughs three times. */
   gloat(): void { this.gloating = 0; }
 
-  run(route: Route): void { this.route = route; this.along = 0; this.gloating = -1; }
+  skip(route: Route): void { this.route = route; this.along = 0; this.gloating = -1; }
+
+  /** Turns a cartwheel as soon as his feet are right for it. */
+  cartwheel(): void { this.wheelWanted = true; }
+  get upsideDown(): boolean { return this.turning >= 0; }
+
+  private release(): void { this.hold = null; this.held = 0; this.turning = -1; this.wheelWanted = false; }
 
   /** Jumps along the route at full speed, for a cut. */
   skipTo(metres: number): void {
     // Start a second early so the legs are in rhythm by the time he gets there.
     this.along = Math.max(0, metres - TOP); this.speed = TOP; this.lean = this.proud = 0;
-    this.follow();
+    this.release(); this.follow();
     this.yaw = this.heading();
     this.settle();
     for (let i = 0; i < 90; i++) this.update(1 / 90);
@@ -192,31 +206,46 @@ export class Runner {
       // He turns first and only then gets going.
       const want = this.along >= this.length - 1 ? 0 : TOP * Math.max(0, Math.cos(turn)) * (this.lean > 0.5 ? 0 : 1);
       this.speed += Math.max(-9 * dt, Math.min(5.2 * dt, want - this.speed));
-      this.along = Math.min(this.length, this.along + this.speed * dt);
+      if (this.turning < 0) this.along = Math.min(this.length, this.along + this.speed * dt);
       this.follow();
     }
+    this.flip(dt);
     this.pose(dt);
+  }
+
+  private flip(dt: number): void {
+    // His right foot leads, so wait until it comes down.
+    if (this.wheelWanted && this.turning < 0 && this.speed > TOP * 0.8 && this.stride > SWAP - 0.08 && this.stride < SWAP + 0.06) { this.turning = 0; this.wheelWanted = false; this.wheel.start(); }
+    if (this.turning < 0) return;
+    const T = Cartwheel.SECONDS, was = this.turning / T, now = Math.min(1, (this.turning += dt) / T);
+    this.along = Math.min(this.length, this.along + Cartwheel.travel(now) - Cartwheel.travel(was));
+    this.follow();
+    this.hold = this.wheel.pose(now, this.pos, this.yaw, this.height);
+    // He comes out of it backwards, and turns round into the next skip.
+    this.held = Math.min(1, this.turning / 0.16, (T - this.turning) / 0.24);
+    if (now >= 1) { this.turning = -1; this.hold = null; this.held = 0; }
   }
 
   private pose(dt: number): void {
     const amp = Math.min(1, this.speed / TOP), sn = Math.sin(this.yaw), cs = Math.cos(this.yaw), j = this.joints;
-    // One stride is two steps. Slow running takes shorter steps at nearly the same rhythm.
-    const rate = 1.05 + 0.4 * amp, reach = Math.pow(amp, 0.7);
-    const contact = SWING[SWING.length - 1][1] - SWING[0][1] + 0.115; // the ankle gains 11.5 cm as the heel lifts
-    const duty = Math.min(0.62, (contact * reach * rate) / Math.max(0.3, this.speed));
+    // One stride is a step and a hop on each foot.
+    const rate = 0.98, reach = Math.pow(amp, 0.7);
     if (this.speed > 0.15) this.stride = (this.stride + dt * rate) % 1;
+    // Coming out of a cartwheel his right foot is down and the left one free.
+    if (this.turning >= 0) this.stride = SWAP + 0.06;
     this.feet.forEach((f, i) => {
-      const s = i ? -1 : 1, ph = (this.stride + (i ? 0.5 : 0)) % 1, wide = 0.055 + 0.075 * (1 - amp);
+      const s = i ? -1 : 1, ph = (this.stride + (i ? 0.5 : 0)) % 1, wide = 0.075 + 0.055 * (1 - amp);
       const place = (fwd: number, out: Vector3) => out.set(this.pos.x + sn * fwd + cs * s * wide, 0, this.pos.z + cs * fwd - sn * s * wide);
       if (this.speed <= 0.15) { if (!f.down) { f.down = true; f.plant.y = this.height(f.plant.x, f.plant.z); } this.rest(f, 0); return; }
-      if (ph < duty) {
+      const step = ph < STEP, land = ph >= LAND && ph < SWAP;
+      if (step || land) {
         if (!f.down) { f.down = true; f.plant.copy(f.ankle); f.plant.y = this.height(f.plant.x, f.plant.z); f.yaw = this.yaw + s * 0.06; }
-        this.rest(f, ease((ph / duty - 0.45) / 0.55) * amp);
+        this.rest(f, ease(((step ? ph / STEP : (ph - LAND) / (SWAP - LAND)) - 0.4) / 0.6) * amp);
       } else {
-        const u = (ph - duty) / (1 - duty);
+        const hop = ph < LAND, path = hop ? HOP : SWING, u = hop ? (ph - STEP) / (LAND - STEP) : (ph - SWAP) / (1 - SWAP);
         const y0 = this.height(this.pos.x, this.pos.z);
-        place(swing(u, 1) * reach, T);
-        const lift = swing(u, 2);
+        place(trace(path, u, 1) * reach, T);
+        const lift = trace(path, u, 2);
         T.y = y0 + 0.09 + (lift - 0.09) * (0.35 + 0.65 * amp);
         // Come down on the real ground under the foot, not the ground under the hips.
         const g = this.height(T.x, T.z);
@@ -224,31 +253,37 @@ export class Runner {
         if (f.down) { f.down = false; f.off.copy(f.ankle).sub(T); }
         const k = 1 - ease(u / 0.6);
         f.ankle.copy(T).addScaledVector(f.off, k);
-        f.pitch += (swing(u, 3) * amp - f.pitch) * Math.min(1, dt * 40);
+        f.pitch += (trace(path, u, 3) * amp - f.pitch) * Math.min(1, dt * 40);
         f.yaw = this.yaw;
       }
     });
 
-    // Hips ride over the stance leg, highest in flight.
-    const beat = Math.cos((this.stride - duty / 2) * Math.PI * 4), slopeY = (this.feet[0].plant.y + this.feet[1].plant.y) / 2;
+    const beat = bounce((this.stride * 2) % 1), slopeY = (this.feet[0].plant.y + this.feet[1].plant.y) / 2;
     const ground = amp > 0.3 ? this.pos.y : slopeY;
     this.hipY += (ground - this.hipY) * Math.min(1, dt * 14);
     const breathe = Math.sin(this.breath * 2.1) * (1 - amp);
-    // +1 with the left leg out in front.
-    const swingTurn = Math.cos((this.stride + 0.06) * Math.PI * 2) * amp;
-    const drop = 0.035 * amp + 0.05 * this.lean + beat * 0.032 * amp;
+    // +1 with the left knee up.
+    const swingTurn = Math.cos((this.stride - 0.78) * Math.PI * 2) * amp;
+    const drop = 0.03 * amp + 0.05 * this.lean - beat * amp;
     const w = ease(this.proud), { body: g, hips: h } = this.act, set = 0.12 * this.lean + h[1] * w;
     j.pelvis.p.set(this.pos.x - sn * set + cs * h[2] * w, this.hipY + REST.pelvis[1] - drop - h[0] * w, this.pos.z - cs * set - sn * h[2] * w);
-    j.pelvis.q.setFromEuler(E.set(0.14 * amp + 0.2 * this.lean + g[0] * w, this.yaw - swingTurn * 0.13, 0.03 * swingTurn, 'YXZ'));
-    this.hang('spine', 'pelvis', 0.28 * amp + 0.42 * this.lean + g[1] * w, this.yaw + swingTurn * 0.03 + g[4] * 0.5 * w, g[6] * 0.5 * w);
+    j.pelvis.q.setFromEuler(E.set(0.07 * amp + 0.2 * this.lean + g[0] * w, this.yaw - swingTurn * 0.2, 0.05 * swingTurn, 'YXZ'));
+    this.hang('spine', 'pelvis', 0.08 * amp + 0.42 * this.lean + g[1] * w, this.yaw + swingTurn * 0.03 + g[4] * 0.5 * w, g[6] * 0.5 * w);
     const back = ease(Math.min(this.glance, 1.2 - this.glance) / 0.35);
     this.look += (back - this.look) * Math.min(1, dt * 12);
-    this.hang('chest', 'spine', 0.35 * amp + 0.52 * this.lean + breathe * 0.012 + g[2] * w, this.yaw + swingTurn * 0.24 + this.look * 0.4 + g[4] * w, -0.02 * swingTurn + g[6] * w);
-    this.hang('head', 'chest', 0.08 * amp + 0.62 * this.lean - this.look * 0.05 + g[3] * w, this.yaw + this.look * 1.5 + g[5] * w, g[7] * w);
-    this.hang('pack', 'chest', 0.35 * amp + 0.52 * this.lean - beat * 0.05 * amp + g[2] * w, this.yaw + swingTurn * 0.16 + this.look * 0.35 + g[4] * w, 0.05 * swingTurn + g[6] * w);
+    this.hang('chest', 'spine', (0.07 - beat * 0.7) * amp + 0.52 * this.lean + breathe * 0.012 + g[2] * w, this.yaw + swingTurn * 0.24 + this.look * 0.4 + g[4] * w, -0.05 * swingTurn + g[6] * w);
+    this.hang('head', 'chest', (beat * 0.5 - 0.06) * amp + 0.62 * this.lean - this.look * 0.05 + g[3] * w, this.yaw + this.look * 1.5 + g[5] * w, 0.11 * swingTurn + g[7] * w);
+    this.hang('pack', 'chest', (0.07 + beat * 0.9) * amp + 0.52 * this.lean + g[2] * w, this.yaw + swingTurn * 0.16 + this.look * 0.35 + g[4] * w, 0.05 * swingTurn + g[6] * w);
 
-    this.feet.forEach((f, i) => this.leg(f, i ? 'R' : 'L', i ? -1 : 1));
-    for (const s of [1, -1]) this.arm(s, amp, swingTurn * s);
+    const hold = this.hold, k = hold ? ease(this.held) : 0;
+    if (hold && k > 0) {
+      j.pelvis.p.lerp(hold.hips, k); j.pelvis.q.slerp(hold.pelvis, k);
+      for (const [b, from, q] of [['spine', 'pelvis', hold.spine], ['chest', 'spine', hold.chest], ['head', 'chest', hold.head], ['pack', 'chest', hold.chest]] as const) {
+        this.join(b, from); j[b].q.slerp(q, k);
+      }
+    }
+    this.feet.forEach((f, i) => this.leg(f, i, k));
+    for (const s of [1, -1]) this.arm(s, amp, swingTurn * s, k);
   }
 
   /** Foot on the ground, rolling up onto the toes by `roll`. */
@@ -261,34 +296,42 @@ export class Runner {
 
   /** Places a torso bone at its rest offset from its parent, with its own absolute lean and turn. */
   private hang(b: BoneName, parent: BoneName, pitch: number, yaw: number, roll: number): void {
-    const a = REST[b as 'spine'], o = REST[parent as 'spine'], j = this.joints[b], q = this.joints[parent];
-    j.p.set(a[0] - o[0], a[1] - o[1], a[2] - o[2]).applyQuaternion(q.q).add(q.p);
-    j.q.setFromEuler(E.set(pitch, yaw, roll, 'YXZ'));
+    this.join(b, parent);
+    this.joints[b].q.setFromEuler(E.set(pitch, yaw, roll, 'YXZ'));
   }
 
-  private leg(f: Foot, side: 'L' | 'R', s: number): void {
+  private join(b: BoneName, parent: BoneName): void {
+    const a = REST[b as 'spine'], o = REST[parent as 'spine'], q = this.joints[parent];
+    this.joints[b].p.set(a[0] - o[0], a[1] - o[1], a[2] - o[2]).applyQuaternion(q.q).add(q.p);
+  }
+
+  /** `held` is how much of the pose is the stance he is held in. */
+  private leg(f: Foot, i: number, held: number): void {
+    const side = i ? 'R' : 'L', s = i ? -1 : 1, h = this.hold;
     const j = this.joints, hip = j[`thigh${side}`].p, knee = j[`shin${side}`].p;
     hip.set((REST.hip[0]) * s, REST.hip[1] - REST.pelvis[1], REST.hip[2]).applyQuaternion(j.pelvis.q).add(j.pelvis.p);
     const pole = X.set(Math.sin(this.yaw + s * 0.08), 0.1, Math.cos(this.yaw + s * 0.08));
     const foot = j[`foot${side}`];
     foot.p.copy(f.ankle);
+    if (h && held > 0) { foot.p.lerp(h.ends[2 + i], held); pole.lerp(h.poles[2 + i], held); }
     bend(hip, foot.p, THIGH, SHIN, pole, knee);
     aim(j[`thigh${side}`].q, v(REST.hip, s), v(REST.knee, s), hip, knee, foot.p, -1);
     aim(j[`shin${side}`].q, v(REST.knee, s), v(REST.ankle, s), knee, foot.p, hip, -1);
     foot.q.setFromEuler(E.set(f.pitch, f.yaw, 0, 'YXZ'));
+    if (h && held > 0) foot.q.slerp(h.soles[i], held);
   }
 
-  private arm(s: number, amp: number, drive: number): void {
+  private arm(s: number, amp: number, drive: number, held: number): void {
     const j = this.joints, side = s > 0 ? 'L' : 'R', sh = j[`arm${side}`].p, el = j[`fore${side}`].p, hand = j[`hand${side}`];
     sh.set(REST.shoulder[0] * s, REST.shoulder[1] - REST.chest[1], REST.shoulder[2] - REST.chest[2]).applyQuaternion(j.chest.q).add(j.chest.p);
     sh.y += 0.034 * this.act.shake * this.proud;
-    // Running: the elbow drives back as the same-side leg goes forward. `drive` is +1 with that leg ahead.
-    const a = 0.12 - drive * 0.85, flex = 1.65 - drive * 0.3;
-    const up = X.set(s * (0.2 + 0.1 * drive), -Math.cos(a), Math.sin(a)).normalize().applyQuaternion(Q.setFromEuler(E.set(0.15, this.yaw - drive * s * 0.1, 0, 'YXZ')));
+    // Skipping: the arms swing high and wide against the legs. `drive` is +1 with the knee on this side up.
+    const a = 0.2 - drive * 1.2, flex = 1.05 - drive * 0.35;
+    const up = X.set(s * (0.34 + 0.1 * drive), -Math.cos(a), Math.sin(a)).normalize().applyQuaternion(Q.setFromEuler(E.set(0, this.yaw - drive * s * 0.1, 0, 'YXZ')));
     const across = Y.set(Math.cos(this.yaw), 0, -Math.sin(this.yaw)).applyAxisAngle(UP, -s * 0.35);
-    const runEl = Z.copy(sh).addScaledVector(up, UPPER);
+    const skipEl = Z.copy(sh).addScaledVector(up, UPPER);
     const fore = up.applyAxisAngle(across, -flex);
-    const runHand = runEl.clone().addScaledVector(fore, FORE);
+    const skipHand = skipEl.clone().addScaledVector(fore, FORE);
     // Watching: both hands on the parapet rail.
     const sn = Math.sin(this.yaw), cs = Math.cos(this.yaw);
     T.set(this.pos.x + sn * 0.5 + cs * s * 0.27, this.pos.y + 0.9, this.pos.z + cs * 0.5 - sn * s * 0.27);
@@ -301,13 +344,18 @@ export class Runner {
     const loose = new Vector3(s * 0.22, -1, 0.02 - drive * 0.3).normalize().applyAxisAngle(UP, this.yaw);
     const hangEl = sh.clone().addScaledVector(loose, UPPER), hangHand = hangEl.clone().addScaledVector(loose.add(new Vector3(sn * 0.35, 0, cs * 0.35)).normalize(), FORE);
     const go = ease(amp * 1.6), hold = ease(this.lean);
-    el.copy(hangEl).lerp(runEl, go).lerp(rail, hold);
-    hand.p.copy(hangHand).lerp(runHand, go).lerp(T, hold);
+    el.copy(hangEl).lerp(skipEl, go).lerp(rail, hold);
+    hand.p.copy(hangHand).lerp(skipHand, go).lerp(T, hold);
     if (this.proud > 0) {
       const to = new Vector3(), out = new Vector3(), mid = new Vector3(), w = ease(this.proud);
       this.act.hand(s, sh, j.pelvis.p, this.yaw, to, out);
       bend(sh, to, UPPER, FORE, out, mid);
       el.lerp(mid, w); hand.p.lerp(to, w);
+    }
+    if (this.hold && held > 0) {
+      const i = s > 0 ? 0 : 1, to = this.hold.ends[i].clone(), mid = new Vector3();
+      bend(sh, to, UPPER, FORE, this.hold.poles[i], mid);
+      el.lerp(mid, held); hand.p.lerp(to, held);
     }
     // Blending shortens limbs a little; put the lengths back.
     el.sub(sh).setLength(UPPER).add(sh);
@@ -318,8 +366,8 @@ export class Runner {
   }
 }
 
-/** Running speed at full tilt, m/s. */
-export const TOP = 6.1;
+/** How fast he skips, m/s. */
+export const TOP = 3.4;
 
 /** Middle joint of a two-bone limb. Pulls the end in when it is out of reach. */
 function bend(a: Vector3, c: Vector3, l1: number, l2: number, pole: Vector3, out: Vector3): void {

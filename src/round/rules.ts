@@ -1,6 +1,9 @@
 /** Throws the player gets before the road goes quiet and the camera leaves. */
 export const THROWS = 5;
 
+/** Odds that a policeman ends the getaway: 10% for the first round, 10 points more for each one after it. */
+export const bustChance = (round: number): number => Math.min(1, Math.max(0, round) / 10);
+
 /** What the round has to show for itself. */
 export interface Tally { wrecked: number; windows: number; wheels: number; fastest: number }
 
