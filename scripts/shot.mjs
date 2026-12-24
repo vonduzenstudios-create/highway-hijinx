@@ -21,6 +21,8 @@ const SCENES = {
   pileup: 'go(1); const v = pick(); v.controls.brake = 1; drop("washing-machine", v, 0.6); go(4); follow(v, 7, 4, 9)',
   // The instant replay of a washing machine on a bonnet: from the driver's seat, then all of it up to the bridge, then the dab.
   replay: 'hit(); while (game.round.show?.angle?.name !== "The driver") go(1 / 30); go(5)',
+  // A car runs into the barrier, and the bag meets the driver's face.
+  airbag: 'game.round.enabled = true; go(2); const v = pick(); throwNear(v); go(0.6); v.place(-1.9, v.position.z, 0.9, 24); go(4); game.round.aftermath(ctx); while (game.round.show && game.round.show.angle?.name !== "Airbag") go(1 / 30); go(3.2)',
   dab: 'hit(); while (game.round.phase === "aftermath") go(1 / 30); go(1.2)',
   getaway: 'hit(); while (game.round.phase === "aftermath") go(1 / 30); go(10.8)',
   // A minute of throwing everything at the road: looks for blow-ups.
@@ -55,12 +57,13 @@ for (const name of want.length ? want : ['view']) {
     const pick = () => { while (true) { const v = ctx.vehicles.find((c) => c.dir > 0 && c.position.z > -60 && c.position.z < -35 && !c.crashed); if (v) return v; go(0.1); } };
     const V = ctx.camera.position.constructor;
     const follow = (v, x, y, z, tx = 0, ty = 0.7, tz = 0.4) => { cam = () => { const l = v.toWorld(tx, ty, tz); ctx.camera.position.copy(v.position).add(new V(x, y, z).applyMatrix4(v.matrix.clone().setPosition(0, 0, 0))); ctx.camera.position.y = Math.max(0.4, ctx.camera.position.y); ctx.camera.lookAt(l); ctx.camera.children.forEach((c) => (c.visible = false)); }; };
-    const drop = (id, v, ahead) => {
-      const def = game.catalog.find((d) => d.id === id), t = 0.3, p = v.toWorld(0.2, 0, ahead).addScaledVector(v.velocity, t);
-      p.y = 1.3 + 4 * t + 4.9 * t * t; const item = game.items.spawn(ctx, def, p, ctx.camera.quaternion.clone().identity(), new V(0, -4, 0), new V(1, 2, 0));
+    const drop = (id, v, ahead, t = 0.3, down = 4) => {
+      const def = game.catalog.find((d) => d.id === id), p = v.toWorld(0.2, 0, ahead).addScaledVector(v.velocity, t);
+      p.y = 1.3 + down * t + 4.9 * t * t; const item = game.items.spawn(ctx, def, p, ctx.camera.quaternion.clone().identity(), new V(0, -down, 0), new V(1, 2, 0));
       ctx.events.emit('itemThrown', { item }); go(t);
     };
-    const hit = () => { game.round.enabled = true; go(2.5); drop('washing-machine', pick(), 0.9); go(5); game.round.aftermath(ctx); };
+    const throwNear = (v) => { const item = game.items.spawn(ctx, game.catalog.find((d) => d.id === 'bowling-ball'), v.position.clone().add(new V(0, 6, 5)), ctx.camera.quaternion.clone().identity(), v.velocity.clone(), new V()); ctx.events.emit('itemThrown', { item }); };
+    const hit = () => { game.round.enabled = true; go(2.5); drop('washing-machine', pick(), 0.9, 1.1, 0); go(5); game.round.aftermath(ctx); };
     await eval(`(async () => { ${code} })()`);
     game.effects.render(ctx, 0); cam?.(); ctx.camera.updateMatrixWorld();
     game.gfx.draw();
