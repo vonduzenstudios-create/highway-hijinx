@@ -50,6 +50,9 @@ export class RoundHud {
 
   cinematic(on: boolean): void { document.body.classList.toggle('cinematic', on); }
 
+  /** The player has the wheel: still none of the throwing display, but nothing to skip either. */
+  driving(on: boolean): void { document.body.classList.toggle('driving', on); }
+
   private keys(replay: boolean): void { this.skip.textContent = replay ? 'Space: next shot, Enter: skip replay' : 'Space to skip'; }
 
   /** Names the replay angle on screen, and which one of how many it is. Empty when there is no replay. */

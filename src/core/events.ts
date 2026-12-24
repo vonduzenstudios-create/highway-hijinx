@@ -57,8 +57,8 @@ export interface GameEvents {
    * act on it, 'hit' the moment they are struck. `source` is what they are looking at or hit by.
    */
   driverReacted: { vehicle: Vehicle; kind: 'startle' | 'brake' | 'swerve' | 'brace' | 'horn' | 'notice' | 'panic' | 'hit'; source?: Vector3 };
-  /** The round moved on: throwing, the camera's look at the damage, the character's escape. */
-  roundPhase: { phase: 'play' | 'aftermath' | 'getaway'; round: number };
+  /** The round moved on: throwing, the camera's look at the damage, the character's escape, the player at the wheel, the police getting him. */
+  roundPhase: { phase: 'play' | 'aftermath' | 'getaway' | 'drive' | 'arrest'; round: number };
 }
 
 type Handler<T> = (e: T) => void;
