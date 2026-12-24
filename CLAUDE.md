@@ -17,7 +17,7 @@ Work is split across parallel threads. Stay in your folders. If you need a chang
 | Vehicles, damage, crash physics | `src/physics`, `src/vehicles` | `PhysicsWorld`, `SoftBody`, `Vehicle`, `DamageSystem`, `shape.ts`, `carMaterial.ts` |
 | Drivers | `src/drivers` | `DriverBrain.think()`, `Person`, `DriverFigures`, `people/` |
 | Throwing, items, effects, sound, HUD | `src/throwing`, `src/fx`, `src/style.css` | `CATALOG`, `ItemSystem`, `Player`, `Effects`, `GameAudio` |
-| Rounds, instant replay, getaway | `src/round` | `RoundSystem`, `rules.ts` (pacing, bust odds), `shots.ts` (camera moves), `Getaway`, `Bust`, `Runner`, `Figure`, `Cop` |
+| Rounds, instant replay, getaway | `src/round` | `RoundSystem`, `rules.ts` (pacing, bust odds), `shots.ts` (camera moves), `Getaway`, `Hijack`, `Arrest`, `Bust`, `Runner`, `Figure`, `Cop` |
 | Police chase | `src/police`, `src/vehicles/policeCar.ts` | `Pursuit`, `Officer` |
 | Driving the getaway car | `src/drive`, `src/world/bend.ts` | `Drive`, `Handling`, `DriveHud` |
 | Menu, settings, main loop | `src/menu`, `src/main.ts` | `Menu`, `Settings`, `Pace` |
@@ -121,7 +121,10 @@ Work is split across parallel threads. Stay in your folders. If you need a chang
 - The tape holds 32 s. `Tape.pin()` keeps older seconds for good: `Witness.worth()` pins hard collisions (up to `HELD` seconds a round), and an ejection is always pinned. So `tape.start` is where the unbroken recording begins, and `tape.first(t)` is where the piece around `t` begins.
 - Whoever is thrown out (`driverEjected`) always gets an angle. `Witness.watch()` notes the way of the body through `drivers.body()`, the replay waits until they lie still, and `chase.ts` plans a camera beside them that knows the whole way in advance and keeps cars out of the line of sight.
 - The laughs on the bridge and the moves that go with them are timed in `gloat.ts`.
-- `Getaway` films what follows: dab and laughs, skipping, cartwheels, then either the woods or the policeman. The odds are `bustChance(round)`, drawn with `ctx.random()` when the getaway starts. A bust sets the round count back to 1. To see it at once, open the page with `?busted` or set `round.fate = true`.
+- `Getaway` films what follows: dab and laughs, skipping, down round the hill in cartwheels. `Hijack` takes over at the guard rail: he vaults it, stops a car, throws the driver out and gets in. `getaway.settle()` jumps to the end of that from any moment, which is what Space does.
+- The odds are `bustChance(round)`, drawn with `ctx.random()` when the getaway starts, and handed to the drive as `pursued`. When the police catch him, `Arrest` plays the tackle beside his car, wherever that stands: it reads every place from the car and `ctx.vehicles`. A bust sets the round count back to 1. Without a drive, the car leaves by itself and the arrest follows down the road. To have the police every time, open the page with `?busted` or set `round.fate = true`.
+- Body moves are told as keyframes in the frame of a car or a spot on the ground: `Move` in `keys.ts`.
+- `traffic.closed` shuts lanes for a scene, so nobody drives through the camera. `drivers.bystanders` are people drivers must not run over.
 - The character is built from distance fields in `figure.ts` and posed by `Runner`, which plants each foot on the ground and solves the legs from that. To put him in any other position, fill a `Stance` (trunk, hands, feet, in world space) and set `runner.hold` and `runner.held`.
 - The cartwheel is motion capture (`moves.json`, made by `scripts/people/moves.py`). `Cartwheel` pins hands and feet to the real ground.
 - `Bust` times the tackle and what follows with keys in seconds from the hit. `LAND` (0.35 s) must match the sound of the `tackle` event.

@@ -1,6 +1,7 @@
 import {
   Bone, BufferAttribute, BufferGeometry, Color, Group, Matrix4, Mesh, MeshStandardMaterial, Quaternion, Skeleton, SkinnedMesh, Vector3, type IUniform,
 } from 'three';
+import type { Vehicle } from '../vehicles/vehicle';
 import { BONES, REST, type BoneName, type Runner } from './runner';
 
 export type { Field, P3 };
@@ -255,6 +256,8 @@ export class Figure {
   /** The cap on his head, and the same cap once it has been knocked off. */
   private worn!: Mesh;
   private bag!: Mesh;
+  /** The bag once it is off his back. */
+  private parcel = new Mesh();
   readonly hat = new Mesh();
 
   constructor() {
@@ -268,18 +271,27 @@ export class Figure {
       m.bindMode = 'detached';
       m.bindMatrixInverse.identity();
       this.group.add(m);
-      if (p.field === pack) this.bag = m;
+      if (p.field === pack) { this.bag = m; this.parcel.geometry = m.geometry; this.parcel.material = m.material; }
       if (p.field === cap) { this.worn = m; this.hat.geometry = m.geometry; this.hat.material = m.material; }
     }
     this.hat.castShadow = true; this.hat.visible = false; this.hat.matrixAutoUpdate = false;
-    this.group.add(this.hat);
+    this.parcel.castShadow = this.parcel.receiveShadow = true; this.parcel.visible = false; this.parcel.matrixAutoUpdate = false;
+    this.group.add(this.hat, this.parcel);
   }
 
   /** Takes the cap off his head, to fly on its own, or puts it back. */
   set bareheaded(off: boolean) { this.worn.visible = !off; this.hat.visible = off; }
 
-  /** Takes the bag off his back. */
-  set unburdened(on: boolean) { this.bag.visible = !on; }
+  /** Takes the bag off his back and puts it on the passenger seat of a car, or back on. */
+  stow(car: Vehicle | null): void { this.ride = car; this.bag.visible = !car; this.parcel.visible = !!car; this.load(); }
+  private ride: Vehicle | null = null;
+
+  private load(): void {
+    if (!this.ride) return;
+    const [x, y, z] = this.ride.spec.seat;
+    // The bag is modelled on his back: its middle is at 1.235, -0.24 and it is 41 cm tall.
+    this.parcel.matrix.copy(this.ride.matrix).multiply(OFF.makeRotationX(-0.3).setPosition(-x, y + 0.15, z - 0.02)).multiply(OFF.makeTranslation(0, -1.235, 0.24));
+  }
 
   /** Leaves out his head, for a camera that sits in it. */
   headless = false;
@@ -292,6 +304,7 @@ export class Figure {
 
   follow(r: Runner): void {
     BONES.forEach((b, i) => { this.bones[i].position.copy(r.joints[b].p); this.bones[i].quaternion.copy(r.joints[b].q); });
+    this.load();
     this.bones[HEAD].scale.setScalar(this.headless ? 1e-3 : 1);
   }
 

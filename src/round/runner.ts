@@ -24,19 +24,18 @@ export function footing(x: number, z: number): number {
   return Math.abs(z) < 3 ? Math.max(g, BRIDGE.deck + 0.012) : g;
 }
 
-/** Off the nearest end of the bridge, down the bank and into the thickest trees within reach. */
-export function planRoute(start: Vector3, trunks: readonly Trunk[], height = footing): Route {
-  const sx = start.x >= 0 ? 1 : -1, near = Math.sign(start.z) || -1;
-  let goal = new Vector3(sx * 84, 0, near * 52), best = -Infinity;
-  for (const sz of [near, -near]) for (let x = 66; x <= 96; x += 6) for (let z = 26; z <= 66; z += 8) {
-    let s = sz === near ? 1.5 : 0;
-    for (const t of trunks) s += Math.max(0, 1 - Math.hypot(t.x - sx * x, t.z - sz * z) / 18);
-    if (s > best) { best = s; goal = new Vector3(sx * x, 0, sz * z); }
-  }
-  const points: Vector3[] = [], sz = Math.sign(goal.z), lane = 3.75;
-  const p = start.clone(), edge = BRIDGE.reach + 1.6;
+/** Which way the traffic goes on the side of the road he comes down on. */
+export const sideDir = (x: number): 1 | -1 => (x >= 0 ? -1 : 1);
+
+/**
+ * Off the nearest end of the bridge, round the shoulder of the hill and down to the guard rail at `z`, on the side
+ * of the bridge where the traffic drives away from it. Ends an arm's length short of the rail.
+ */
+export function planRoute(start: Vector3, trunks: readonly Trunk[], z: number, height = footing): Route {
+  const sx = start.x >= 0 ? 1 : -1, sz = sideDir(start.x), lane = 3.75, end = new Vector3(sx * (RAIL_X + VAULT), 0, sz * Math.abs(z));
+  const points: Vector3[] = [], p = start.clone(), edge = BRIDGE.reach + 1.6;
   const push = () => points.push(new Vector3(p.x, height(p.x, p.z), p.z));
-  // Along the footpath, crossing the road first when the woods are on the other side.
+  // Along the footpath, crossing the road first when the way down is on the other side.
   push();
   while (Math.abs(p.x) < edge || p.x * sx < 0) {
     p.x += sx * 0.9;
@@ -44,15 +43,14 @@ export function planRoute(start: Vector3, trunks: readonly Trunk[], height = foo
   }
   const offBridge = points.length - 1;
   let heading = Math.atan2(p.x - points[points.length - 2].x, p.z - points[points.length - 2].z);
-  for (let i = 0; i < 130; i++) {
+  // Round the end of the parapet, along the brow of the hill, then slanting down to the road.
+  const goals = [new Vector3(sx * (edge + 2.5), 0, sz * 10), new Vector3(sx * 30, 0, sz * Math.max(17, Math.abs(z) - 19)), new Vector3(sx * (RAIL_X + 4.5), 0, end.z - sz * 3), end];
+  for (let i = 0; i < 260; i++) {
+    const last = goals.length === 1, goal = goals[0];
     let dx = goal.x - p.x, dz = goal.z - p.z;
     const l = Math.hypot(dx, dz);
-    if (l < 4) {
-      // Keep going past it, deeper in, for as long as anyone might be watching.
-      if (points.length - offBridge > 75) break;
-      goal = goal.clone().add(X.set(Math.sin(heading), 0, Math.cos(heading)).multiplyScalar(14));
-      continue;
-    }
+    if (last && l < 1.4) break;
+    if (!last && l < 4) { goals.shift(); continue; }
     dx /= l; dz /= l;
     for (const t of trunks) {
       const ax = p.x - t.x, az = p.z - t.z, d = Math.hypot(ax, az), clear = t.r + 1.1;
@@ -63,11 +61,18 @@ export function planRoute(start: Vector3, trunks: readonly Trunk[], height = foo
     }
     let turn = Math.atan2(dx, dz) - heading;
     turn = Math.atan2(Math.sin(turn), Math.cos(turn));
-    heading += Math.max(-0.24, Math.min(0.24, turn));
-    p.x += Math.sin(heading); p.z += Math.cos(heading); push();
+    const bend = last ? 0.45 : 0.24;
+    heading += Math.max(-bend, Math.min(bend, turn));
+    p.x += Math.sin(heading); p.z += Math.cos(heading);
+    // Only the vault takes him over the rail.
+    if (p.z * sz > BRIDGE.halfWidth + 2) p.x = sx * Math.max(p.x * sx, RAIL_X + VAULT);
+    push();
   }
+  points.push(end.setY(height(end.x, end.z)));
   return { points, offBridge };
 }
+/** How far short of the guard rail his way down ends. */
+export const VAULT = 0.75;
 
 type Track = readonly (readonly [number, number, number, number])[];
 /** Paths of an ankle under the hips while skipping: [phase, forward, height, foot pitch]. First the free leg, knee driven up high. */
@@ -124,6 +129,8 @@ export class Runner {
   /** A stance somebody else puts him in, and how much of the pose it is, 0..1. */
   hold: Stance | null = null;
   held = 0;
+  /** Quicker than usual, as down a hill: 1 is TOP. */
+  pace = 1;
   /** Off his feet: he goes no further along the route. */
   downed = false;
   private wheel = new Cartwheel();
@@ -144,6 +151,11 @@ export class Runner {
     this.settle();
   }
 
+  /** Stands him upright somewhere else, for a cut or after a move that carried him there. */
+  place(x: number, z: number, yaw: number): void {
+    this.stand(x, z, yaw); this.lean = 0; this.pose(0);
+  }
+
   /** Lets go of the rail, dabs, and laughs three times. */
   gloat(): void { this.gloating = 0; }
 
@@ -153,13 +165,13 @@ export class Runner {
   cartwheel(): void { this.wheelWanted = true; }
   get upsideDown(): boolean { return this.turning >= 0; }
 
-  private release(): void { this.hold = null; this.held = 0; this.turning = -1; this.wheelWanted = this.downed = false; }
+  private release(): void { this.hold = null; this.held = 0; this.turning = -1; this.wheelWanted = this.downed = false; this.pace = 1; }
 
   /** Jumps along the route at full speed, for a cut. */
-  skipTo(metres: number): void {
+  skipTo(metres: number, pace = 1): void {
     // Start a second early so the legs are in rhythm by the time he gets there.
-    this.along = Math.max(0, metres - TOP); this.speed = TOP; this.lean = this.proud = 0;
-    this.release(); this.follow();
+    this.along = Math.max(0, metres - TOP * pace); this.speed = TOP * pace; this.lean = this.proud = 0;
+    this.release(); this.follow(); this.pace = pace;
     this.yaw = this.heading();
     this.settle();
     for (let i = 0; i < 90; i++) this.update(1 / 90);
@@ -207,7 +219,7 @@ export class Runner {
       const turn = Math.atan2(Math.sin(this.heading() - this.yaw), Math.cos(this.heading() - this.yaw));
       this.yaw += turn * Math.min(1, dt * (Math.abs(turn) > 0.5 ? 6 : 9));
       // He turns first and only then gets going.
-      const want = this.along >= this.length - 1 ? 0 : TOP * Math.max(0, Math.cos(turn)) * (this.lean > 0.5 ? 0 : 1);
+      const want = this.along >= this.length - 1 ? 0 : TOP * this.pace * Math.max(0, Math.cos(turn)) * (this.lean > 0.5 ? 0 : 1);
       this.speed += Math.max(-9 * dt, Math.min(5.2 * dt, want - this.speed));
       if (this.turning < 0) this.along = Math.min(this.length, this.along + this.speed * dt);
       this.follow();
@@ -232,7 +244,7 @@ export class Runner {
   private pose(dt: number): void {
     const amp = Math.min(1, this.speed / TOP), sn = Math.sin(this.yaw), cs = Math.cos(this.yaw), j = this.joints;
     // One stride is a step and a hop on each foot.
-    const rate = 0.98, reach = Math.pow(amp, 0.7);
+    const rate = 0.98 * (0.5 + 0.5 * this.pace), reach = Math.pow(amp, 0.7);
     if (this.speed > 0.15) this.stride = (this.stride + dt * rate) % 1;
     // Coming out of a cartwheel his right foot is down and the left one free.
     if (this.turning >= 0) this.stride = SWAP + 0.06;

@@ -14,7 +14,7 @@ export class DriverSystem implements System {
   readonly figures = typeof document === 'undefined' ? null : new DriverFigures();
   private scene: Scene = { culprit: null, falling: [], blocks: [], walls: [], ejectOdds: EJECT_ODDS };
   private blocks = new Map<Vehicle, CarBlock>();
-  private walkers: Person[] = [];
+  private walkers: { position: Vector3; velocity: Vector3 }[] = [];
   private unrest = false;
   /** On a drive only those who are in trouble lose their heads, or the whole highway would pile up behind the player. */
   private calm = false;
@@ -83,6 +83,7 @@ export class DriverSystem implements System {
     }
     for (const v of ctx.vehicles) S.blocks.push(this.blocks.get(v)!);
     for (const p of this.people.values()) if (p.out) this.walkers.push(p);
+    this.walkers.push(...this.bystanders);
     for (const b of this.brains.values()) { b.onFoot = this.walkers; b.unrest = this.unrest; b.think(ctx, dt); }
     for (const p of this.people.values()) p.step(ctx, S, dt);
   }
@@ -94,11 +95,17 @@ export class DriverSystem implements System {
     this.brains.set(v, b); this.people.set(v, new Person(b, v.police && (this.figures?.crowd.models.length ?? 0) > OFFICER ? OFFICER : this.pick(ctx), ctx.random)); this.blocks.set(v, new CarBlock(v));
   }
 
-  /** Takes the driver out of a car that somebody else wants: thrown with that speed, or already standing beside it. */
-  oust(ctx: GameContext, car: Vehicle, throwAt: Vector3 | null = null): void {
+  /** Takes the driver out of a car that somebody else wants: pulled out over `seconds` and thrown with that speed, or already standing beside it. */
+  oust(ctx: GameContext, car: Vehicle, throwAt: Vector3 | null = null, seconds = 0): void {
     this.meet(ctx, car);
-    this.people.get(car)!.oust(ctx, this.scene, throwAt);
+    this.people.get(car)!.oust(ctx, this.scene, throwAt, seconds);
   }
+
+  /** The person who belongs to a car, wherever they are now. */
+  driverOf(car: Vehicle): Person | undefined { return this.people.get(car); }
+
+  /** Others on the road whom drivers should not run over. */
+  readonly bystanders: { position: Vector3; velocity: Vector3 }[] = [];
 
   /** Two recorded moments to show instead of the live road, and how far between them. */
   replay: { a: PeopleFrame; b: PeopleFrame; t: number } | null = null;
