@@ -19,6 +19,8 @@ export interface Lattice {
   radius: Float64Array;
   beams: BeamDef[];
   skin: number[];
+  /** Per skin triangle: 1 for the plastic in front of and around the front wheels. */
+  flimsy: number[];
   /** Eight strong floor nodes used to read the car's position and rotation. */
   frameNodes: number[];
 }
@@ -122,7 +124,11 @@ function build(s: VehicleSpec): Lattice {
   const near = (z: number) => stations.reduce((b, v, k) => (Math.abs(v - z) < Math.abs(stations[b] - z) ? k : b), 0);
   const kf = near(Math.min(s.cowl - 0.2, s.frontAxle - 0.7)), kr = near(s.rearAxle + 0.55);
   const frameNodes = [kf, kr].flatMap((k) => [0, 1].flatMap((j) => [nodeIndex(0, j, k), nodeIndex(NX - 1, j, k)]));
-  return { nz, stations, rest, mass, radius, beams, skin, frameNodes };
+  const flimsy = Array.from({ length: skin.length / 3 }, (_, t) => +[0, 1, 2].every((c) => {
+    const q = skin[t * 3 + c], i = q % NX;
+    return rest[q * 3 + 2] > s.frontAxle - 0.75 && (Math.floor(q / NX) % NY < 2 || rest[q * 3 + 1] < 0.62) && (i < 2 ? skin[t * 3] % NX < 2 : skin[t * 3] % NX > 1);
+  }));
+  return { nz, stations, rest, mass, radius, beams, skin, flimsy, frameNodes };
 }
 
 /** Grid coordinates (i, j, k as fractions) of a point in the car's rest frame. May run past the edges. */
@@ -148,6 +154,6 @@ export function buildVehicleBody(s: VehicleSpec, owner: unknown): SoftBody {
   const l = latticeFor(s);
   return new SoftBody({
     kind: 'vehicle', rest: l.rest, mass: l.mass, radius: l.radius, beams: l.beams,
-    skin: l.skin, skinThickness: INSET, friction: 0.35, restitution: 0.03, owner,
+    skin: l.skin, flimsy: l.flimsy, skinThickness: INSET, friction: 0.35, restitution: 0.03, owner,
   });
 }

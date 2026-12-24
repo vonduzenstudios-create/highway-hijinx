@@ -8,6 +8,10 @@ import type { Vehicle } from './vehicle';
 const MAX_FIRES = 6, TONGUES = 46, PUFFS = 70, LIGHTS = 2;
 const p = new Vector3();
 
+interface Blaze { v: Vehicle; age: number; life: number }
+/** The fires of one moment. How big each is, the car itself remembers. */
+export type FireFrame = Blaze[];
+
 const NOISE = /* glsl */ `
 float h(vec3 p) { p = fract(p * .3183099 + .1); p *= 17.; return fract(p.x * p.y * p.z * (p.x + p.y + p.z)); }
 float n(vec3 x) { vec3 i = floor(x), f = fract(x); f = f * f * (3. - 2. * f);
@@ -19,7 +23,8 @@ float fbm(vec3 x) { return n(x) * .55 + n(x * 2.1 + 3.) * .28 + n(x * 4.3 + 7.) 
 /** Engine fires: they smoulder, take hold, blacken the car and burn out. */
 export class Fires {
   private due = new Map<Vehicle, number>();
-  private burning: { v: Vehicle; age: number; life: number }[] = [];
+  private burning: Blaze[] = [];
+  private drawn = 0;
   private flames: Mesh | null = null;
   private smoke: Mesh | null = null;
   private fA!: InstancedBufferAttribute; private fB!: InstancedBufferAttribute;
@@ -87,6 +92,9 @@ export class Fires {
     for (const q of this.puffs) q.age = q.life;
   }
 
+  snapshot(): FireFrame { return this.burning.map((b) => ({ ...b })); }
+  restore(a: FireFrame): void { this.burning = a.map((b) => ({ ...b })); }
+
   postStep(ctx: GameContext, dt: number): void {
     for (const [v, t] of this.due) {
       if (v.body.removed) { this.due.delete(v); continue; }
@@ -110,6 +118,17 @@ export class Fires {
 
   render(ctx: GameContext, dt: number): void {
     if (!this.flames || !this.smoke) return;
+    // The replay jumps about in time: let the smoke of that moment build up again unseen.
+    if (ctx.time < this.drawn - 1e-3 || ctx.time > this.drawn + dt + 0.2) {
+      for (const q of this.puffs) q.age = q.life;
+      if (this.burning.length) for (let i = 0; i < 40; i++) this.draw(0.12);
+    }
+    this.drawn = ctx.time;
+    this.draw(dt);
+  }
+
+  private draw(dt: number): void {
+    if (!this.flames || !this.smoke) return;
     const T = (this.flames.material as ShaderMaterial).uniforms.t;
     T.value = (T.value + dt) % 1000;
     const t = T.value as number;
@@ -132,8 +151,8 @@ export class Fires {
       if (l) { v.deform(0, s.noseY + 0.6, s.frontAxle, l.position); l.intensity = f * (16 + 5 * Math.sin(t * 17) + 4 * Math.sin(t * 29.3)); }
       for (let i = 0; i < spawn; i++) {
         const q = this.puffs[this.head]; this.head = (this.head + 1) % this.puffs.length;
-        v.deform((ctx.random() - 0.5) * 1.1, s.noseY + 0.25 + f * 0.6, z0 + (z1 - z0) * ctx.random(), p);
-        Object.assign(q, { x: p.x, y: p.y, z: p.z, vx: v.velocity.x * 0.4 + (ctx.random() - 0.5) * 0.5, vy: 1.6 + f * 2.2 + ctx.random(), vz: v.velocity.z * 0.4 + (ctx.random() - 0.5) * 0.5, age: 0, life: 3.5 + ctx.random() * 2.5, size: 0.5 + f * 0.7, dark: Math.min(1, f * 2.5) });
+        v.deform((Math.random() - 0.5) * 1.1, s.noseY + 0.25 + f * 0.6, z0 + (z1 - z0) * Math.random(), p);
+        Object.assign(q, { x: p.x, y: p.y, z: p.z, vx: v.velocity.x * 0.4 + (Math.random() - 0.5) * 0.5, vy: 1.6 + f * 2.2 + Math.random(), vz: v.velocity.z * 0.4 + (Math.random() - 0.5) * 0.5, age: 0, life: 3.5 + Math.random() * 2.5, size: 0.5 + f * 0.7, dark: Math.min(1, f * 2.5) });
       }
     });
     for (let i = this.burning.length; i < LIGHTS; i++) this.lights[i].intensity = 0;

@@ -33,10 +33,14 @@ export interface SoftBodyDef {
   beams: BeamDef[];
   /** Outer skin as node-index triples, wound outward. Small things collide with this. */
   skin?: ArrayLike<number>;
+  /** One flag per skin triangle: 1 is only plastic, and lets round things through to the wheel behind it. */
+  flimsy?: ArrayLike<number>;
   /** How far the visible surface sits outside the skin triangles. */
   skinThickness?: number;
   /** Never bends: internal motion is removed every substep. For thrown objects. */
   rigid?: boolean;
+  /** Rolls: a car's front end gives way to it until a wheel meets it. */
+  round?: boolean;
   friction?: number;
   restitution?: number;
   /** Back-reference to the Vehicle or Item that owns the body. */
@@ -77,7 +81,11 @@ export class SoftBody {
   readonly beamWork: Float64Array;
 
   readonly rigid: boolean;
+  readonly round: boolean;
+  /** Hard objects within reach during this step. Only kept for bodies with a skin. */
+  readonly near: SoftBody[] = [];
   readonly skin: Int32Array;
+  readonly flimsy: Uint8Array;
   readonly skinThickness: number;
   friction: number;
   restitution: number;
@@ -137,8 +145,11 @@ export class SoftBody {
       this.beamBreak[i] = b.breakStrain ?? Infinity;
     });
     this.skin = Int32Array.from(def.skin ?? []);
+    this.flimsy = new Uint8Array(this.skin.length / 3);
+    if (def.flimsy) this.flimsy.set(def.flimsy);
     this.skinThickness = def.skinThickness ?? 0;
     this.rigid = def.rigid ?? false;
+    this.round = def.round ?? false;
     this.friction = def.friction ?? 0.5;
     this.restitution = def.restitution ?? 0.05;
     this.owner = def.owner;

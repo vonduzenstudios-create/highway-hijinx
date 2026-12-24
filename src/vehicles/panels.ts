@@ -45,8 +45,9 @@ export class Panel {
   readonly body: SoftBody;
   mesh: Mesh | null = null;
   age = 0;
+  /** From where it was torn off to where it lies. */
+  readonly matrix = new Matrix4();
   private home = new Matrix4();
-  private now = new Matrix4();
   private pick = [0, 1, 2];
 
   constructor(readonly vehicle: Vehicle, readonly part: Part, kick: Vector3, r: () => number) {
@@ -95,9 +96,16 @@ export class Panel {
   }
 
   sync(): void {
-    if (this.mesh) { this.mesh.matrix.multiplyMatrices(basis(this.body.x, this.pick, this.now), this.home); this.mesh.matrixWorldNeedsUpdate = true; }
+    basis(this.body.x, this.pick, this.matrix).multiply(this.home);
+    this.place();
   }
+
+  /** Moves the picture to where `matrix` says. */
+  place(): void { if (this.mesh) { this.mesh.matrix.copy(this.matrix); this.mesh.matrixWorldNeedsUpdate = true; } }
 }
+
+/** Where every panel lay at one moment. */
+export type PanelFrame = Map<Panel, Float64Array>;
 
 interface Slice { rest: Float32Array; nor: Float32Array; info: Float32Array; idx: Uint16Array }
 const slices = new Map<string, Slice>();
@@ -125,6 +133,8 @@ function sliceOf(s: VehicleSpec, part: PartName): Slice {
 /** Everything that has been torn off. */
 export class Panels {
   readonly list: Panel[] = [];
+  /** Panels since cleared away that the replay has brought back. */
+  private guests = new Set<Panel>();
 
   detach(ctx: GameContext, v: Vehicle, p: Part, kick: Vector3): Panel {
     placeHinge(v, p);
@@ -144,6 +154,20 @@ export class Panels {
   }
 
   clear(ctx: GameContext): void { while (this.list.length) this.remove(ctx, this.list[0]); }
+
+  snapshot(): PanelFrame { return new Map(this.list.map((p) => [p, Float64Array.from(p.matrix.elements)])); }
+
+  /** Shows the panels as they lay between two moments. Only the picture moves, never the bodies. */
+  restore(ctx: GameContext, a: PanelFrame, b: PanelFrame, k: number): void {
+    for (const p of this.list) if (p.mesh) p.mesh.visible = a.has(p);
+    for (const p of this.guests) if (!a.has(p)) { ctx.scene.remove(p.mesh!); this.guests.delete(p); }
+    for (const [p, m] of a) {
+      const n = b.get(p) ?? m, e = p.matrix.elements;
+      for (let i = 0; i < 16; i++) e[i] = m[i] + (n[i] - m[i]) * k;
+      p.place();
+      if (p.mesh && !p.mesh.parent) { ctx.scene.add(p.mesh); this.guests.add(p); }
+    }
+  }
 
   postStep(ctx: GameContext, dt: number): void {
     for (const p of [...this.list]) {

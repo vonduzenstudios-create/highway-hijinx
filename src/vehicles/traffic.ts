@@ -34,6 +34,7 @@ export class Traffic implements System {
     const v = new Vehicle(spec, spec.colors[Math.floor(ctx.random() * spec.colors.length)]);
     v.lane = lane; v.dir = dir;
     v.dirt = ctx.random() ** 2 * 0.9; v.plate = Math.floor(ctx.random() * 32);
+    v.airbags = v.dirt < 0.45;
     v.place(laneX(lane, dir), z, dir > 0 ? 0 : Math.PI, 32 - lane * 2.6 + ctx.random() * 2);
     ctx.vehicles.push(v);
     ctx.physics.add(v.body);
