@@ -4,7 +4,7 @@ Three.js + TypeScript + Vite, WebGL 2. The goal is photoreal looks, realistic cr
 
 ## Commands
 - `npm run check` runs types, tests and the build. CI runs the same on every PR.
-- `npm run build && npm run shot shots close wall` saves pictures of named scenes (`SCENES` in `scripts/shot.mjs`), or pass your own code as the scene. It fails on shader errors, page errors or NaN positions. Look at the pictures after any visual change. `LEVEL=low` in front draws at that graphics level. It uses software rendering, so ignore its draw speed.
+- `npm run build && npm run shot shots close wall` saves pictures of named scenes (`SCENES` in `scripts/shot.mjs`), or pass your own code as the scene. It fails on shader errors, page errors or NaN positions. Look at the pictures after any visual change. `LEVEL=low` in front draws at that graphics level. It uses software rendering, so ignore its draw speed. `STRICT=1` in front finds maths that software rendering forgives and some graphics cards do not: run it after any shader change.
 - Every merge to `main` is checked and published to https://vonduzenstudios-create.github.io/highway-hijinx/ by `.github/workflows/pages.yml`. The site sits in a subfolder, so load files by relative path.
 - Page options: `?seed=7` replays the same traffic, `?pr=1` sets pixel ratio, `?manual` stops the clock so scripts step it, and turns rounds off unless you add `?rounds`. `?level=low` picks a graphics level; `?manual` and `?measure` use high unless told. `?drive` starts at the wheel of the getaway car, with the usual odds of police (`?busted&drive` makes them certain). `window.game` is the running game.
 
@@ -71,6 +71,7 @@ Work is split across parallel threads. Stay in your folders. If you need a chang
 - `chunks.ts` changes three's own shaders for every material: haze by direction, less skylight under the bridge, no infinite pixels.
 - Road, concrete, steel and ground have no texture coordinates. `worldMaterial()` decides each pixel from world position. Lane paint, cracks and stains are in the `ROAD` shader.
 - Trees within `quality.trees` metres (`quality.ts`) are models, the rest are pictures taken of those models at start. The pictures also throw the shadows of every tree. Grass is laid in patches around the camera, so what is behind it is skipped. Tree trunks are listed in `environment.trunks`.
+- Pixels that hold no real number show up as black squares with white rims, on some cards only. In shaders, never raise a number that may be negative with `pow()` (multiply instead), and never let the two edges of `smoothstep()` meet, as `fwidth()` can be 0. `hhBroken()` in `chunks.ts` and `clean()` in `post.ts` catch what slips through by looking at the bits, because drivers may drop a test like `x != x`.
 - Assets come from `scripts/bake-assets.py`; list new ones in `CREDITS.md`. Use CC0 or MIT only.
 - Draw order (`renderOrder`): cars, then road and bridge, then tree pictures nearest first, then sky, so hidden pixels are not shaded. Keep it when adding large things.
 - `hhN()` and `hhF()` read a small noise texture. A shader that uses `NOISE` needs `NOISE_MAP` as `hhNoiseMap`.

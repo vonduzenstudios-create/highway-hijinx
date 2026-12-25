@@ -383,7 +383,7 @@ const fragmentShell = /* glsl */ `
     // Panel gaps. The real gap is a few millimetres; from afar it fades instead of crawling.
     float gap = hhLine(vEdge.x, .0022);
     // The folded lip beside it is too thin to catch the light cleanly from afar.
-    float px = fwidth(vEdge.x), lip = smoothstep(1.6 * px, 0., vEdge.x) * smoothstep(.003, .009, px);
+    float px = max(fwidth(vEdge.x), 1e-6), lip = smoothstep(1.6 * px, 0., vEdge.x) * smoothstep(.003, .009, px);
     hhCoat *= 1. - lip; hhRough = mix(hhRough, .8, lip); hhMetal *= 1. - lip;
     col *= 1. - .95 * gap; hhCoat *= 1. - gap; hhRough = mix(hhRough, .9, gap); hhMetal *= 1. - gap;
   }
@@ -486,8 +486,7 @@ function patchFragment(sh: WebGLProgramParametersWithUniforms, body: string): vo
         if (dot(b, b) > 1e-7 && c > -.99) { vec3 w = b + cross(v, b) + cross(v, cross(v, b)) / (1. + c); normal = normalize(normal - w); }
         if (hhFlake > 0.) { vec3 k = floor(vRest * 900.); float near = smoothstep(.0016, .0004, length(fwidth(vRest))); normal = normalize(normal + (vec3(hhHash(k), hhHash(k + 7.), hhHash(k + 13.)) - .5) * .05 * near * hhFlake); }
       }`)
-    // The sun's mirror image can overflow to infinity on clear coat. Not-a-number fails every comparison.
-    .replace('#include <opaque_fragment>', 'if (!(dot(outgoingLight, vec3(1.)) < 200.)) outgoingLight = vec3(60.);\n// A glint on something thinner than a pixel turns into a row of white dots. Far away, no glint outshines white paint.\noutgoingLight = min(outgoingLight, hhGlow + mix(90., 1.6, smoothstep(6., 22., vViewPosition.z)));\n#include <opaque_fragment>')
+    .replace('#include <opaque_fragment>', '// A glint on something thinner than a pixel turns into a row of white dots. Far away, no glint outshines white paint.\nif (!hhBroken(vec4(outgoingLight, 1.))) outgoingLight = min(outgoingLight, hhGlow + mix(90., 1.6, smoothstep(6., 22., vViewPosition.z)));\n#include <opaque_fragment>')
     .replace('#include <lights_physical_fragment>', '#include <lights_physical_fragment>\n#ifdef USE_CLEARCOAT\n material.clearcoat *= hhCoat;\n#endif');
 }
 
