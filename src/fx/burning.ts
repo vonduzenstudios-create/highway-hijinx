@@ -64,6 +64,8 @@ export class Burning implements System {
       if (hit && ctx.time - hit.time < 0.05) this.douse(ctx, hit.car, hit.at, item.def.petrol);
       else this.pour(ctx, point, velocity, item.def.petrol);
     });
+    // What is left of the gas burns where the tank stood.
+    ctx.events.on('blast', ({ point }) => this.pour(ctx, point, V.set(0, 0, 0), 2.8));
     if (typeof document === 'undefined') return;
     this.flames = new Flames(ctx.scene, CAP);
     return kindle();

@@ -2,9 +2,12 @@ import { Color, MeshPhysicalMaterial, MeshStandardMaterial, SphereGeometry, Vect
 import type { GameContext, System } from '../core/context';
 import type { Spill } from '../throwing/catalog';
 import { quality } from '../graphics/quality';
+import type { Item } from '../throwing/item';
 import type { ItemSystem } from '../throwing/items';
 import { topline } from '../vehicles/shape';
 import { MAX_SPLATS, type Vehicle } from '../vehicles/vehicle';
+import type { Tricks } from '../throwing/tricks';
+import { Bees } from './bees';
 import type { Burning } from './burning';
 import { Chunks, crumb, Shards } from './debris';
 import { Marks } from './marks';
@@ -25,11 +28,15 @@ export class Effects implements System {
   private struck = new WeakMap<object, { vehicle: Vehicle; time: number }>();
   private leaking = new Map<Vehicle, number>();
   private jets: { item: { position: Vector3; velocity: Vector3 }; left: number; color: number }[] = [];
+  /** Gas or smoke that streams out of an item, seconds left. */
+  private vents: { item: Item; left: number; what: 'gas' | 'smoke' }[] = [];
+  private rockets: { at: Vector3; v: Vector3; left: number }[] = [];
+  private bees!: Bees;
 
   /** Someone breaking wind: where, and for how long it has gone on out of how long. */
   private wind = { at: new Vector3(), t: 1, seconds: 0 };
 
-  constructor(private items?: ItemSystem, private fires?: Burning) {}
+  constructor(private items?: ItemSystem, private fires?: Burning, private tricks?: Tricks) {}
 
   init(ctx: GameContext): void {
     const r = ctx.random, on = ctx.events, rnd = (s: number) => (r() - 0.5) * 2 * s;
@@ -38,7 +45,7 @@ export class Effects implements System {
     this.glass.mesh.castShadow = false;
     this.bits = new Chunks(1500, crumb(5, 0.55), new MeshStandardMaterial({ roughness: 0.85, metalness: 0.05, flatShading: true }), 0.25, 0.16);
     this.wet = new Chunks(700, new SphereGeometry(0.5, 7, 5).scale(1, 1.25, 1), new MeshPhysicalMaterial({ roughness: 0.12, clearcoat: 1 }), 0, 1, true);
-    this.shards = new Shards(ctx.scene); this.smoke = new Smoke(900, r); this.sparks = new Sparks(1400); this.marks = new Marks(ctx.scene, r);
+    this.shards = new Shards(ctx.scene); this.smoke = new Smoke(900, r); this.sparks = new Sparks(1400); this.marks = new Marks(ctx.scene, r); this.bees = new Bees(ctx.scene);
     ctx.scene.add(this.glass.mesh, this.bits.mesh, this.wet.mesh, this.smoke.mesh, this.sparks.mesh);
     this.wet.onLand = (x, _y, z, size, color, car) => { if (!car && r() < 0.75) this.marks.wet.add(x, z, size * (5 + r() * 9), color); };
     if (this.items) this.items.onShard = (s) => this.shards.add(s, r);
@@ -122,6 +129,28 @@ export class Effects implements System {
       this.marks.wet.add(p.x, p.z, radius * 0.9, 0x0a0805, radius * 2.7, 1.2);
       for (let i = 0; i < 3; i++) { const a = r() * 6.28; this.marks.wet.add(p.x + Math.cos(a) * radius * 0.55, p.z + Math.sin(a) * radius * 0.55, radius * 0.4, 0x0a0805, radius * (1.2 + r() * 0.6), 1.6); }
     });
+    on.on('itemVents', ({ item, seconds, what }) => { this.vents.push({ item, left: seconds, what }); });
+    on.on('rocketFired', ({ point, velocity, seconds }) => {
+      this.rockets.push({ at: point.clone(), v: velocity.clone(), left: seconds });
+      for (let i = 0; i < 3; i++) this.smoke.add({ x: point.x, y: point.y, z: point.z, vx: rnd(0.8), vy: 0.6, vz: rnd(0.8), size: 0.12, grow: 0.7, life: 0.9 + r(), color: 0xcfcac2, alpha: 0.25 }, r);
+    });
+    on.on('rocketBurst', ({ point: p, color }) => {
+      const n = quality.level === 'low' ? 60 : 110, speed = 8 + 4 * r();
+      for (let i = 0; i < n; i++) {
+        const y = 1 - (2 * (i + 0.5)) / n, a = i * 2.39996, q = Math.sqrt(1 - y * y), k = speed * (0.82 + 0.3 * r());
+        this.sparks.add(p.x, p.y, p.z, Math.cos(a) * q * k, y * k + 1.5, Math.sin(a) * q * k, 0.55 + r() * 0.75, i % 5 ? color : 0xffffff);
+      }
+      for (let i = 0; i < 4; i++) this.smoke.add({ x: p.x + rnd(0.3), y: p.y + rnd(0.3), z: p.z + rnd(0.3), vx: rnd(2), vy: rnd(1.5), vz: rnd(2), size: 0.35, grow: 1.4, life: 1.2 + r() * 1.2, color: 0xd8d4cc, alpha: 0.2 }, r);
+    });
+    on.on('blast', ({ point: p }) => {
+      const few = quality.level === 'low' ? 0.6 : 1;
+      // A ring of dust runs out along the road, black smoke climbs, and scraps of the tank and tarmac fly.
+      for (let i = 0; i < 26 * few; i++) { const a = r() * 6.28, k = 9 + r() * 7; this.smoke.add({ x: p.x + Math.cos(a), y: 0.2 + r() * 0.3, z: p.z + Math.sin(a), vx: Math.cos(a) * k, vy: 0.3 + r(), vz: Math.sin(a) * k, size: 0.4 + r() * 0.4, grow: 1.7, life: 0.9 + r() * 1.5, color: 0x9a9184, alpha: 0.3, drag: 3.2 }, r); }
+      for (let i = 0; i < 22 * few; i++) this.smoke.add({ x: p.x + rnd(1), y: p.y + 0.6 + r() * 1.6, z: p.z + rnd(1), vx: rnd(3), vy: 3 + r() * 5, vz: rnd(3), size: 0.7 + r() * 0.6, grow: 1.5, life: 2 + r() * 3, color: r() < 0.7 ? 0x25211d : 0x4a443d, alpha: 0.42, rise: 1.4, drag: 1.5 }, r);
+      for (let i = 0; i < 130 * few; i++) this.sparks.add(p.x + rnd(0.3), p.y + 0.3, p.z + rnd(0.3), rnd(16), 2 + r() * 13, rnd(16), 0.4 + r() * 1.1);
+      for (let i = 0; i < 70; i++) this.bits.add(p.x + rnd(0.4), 0.1 + r() * 0.4, p.z + rnd(0.4), rnd(11), 2 + r() * 11, rnd(11), 0.01 + r() * r() * 0.07, 80, r() < 0.4 ? 0xcfcfc8 : 0x2a2a2b, r);
+      this.marks.dry.add(p.x, p.z, 5.5, 0x0b0908);
+    });
     on.on('tyreBurst', ({ vehicle: v, point: p }) => {
       const vx = v.velocity.x, vz = v.velocity.z;
       for (let i = 0; i < 7; i++) this.smoke.add({ x: p.x + rnd(0.1), y: 0.15, z: p.z + rnd(0.1), vx: vx * 0.6 + rnd(2.4), vy: 0.5 + r(), vz: vz * 0.6 + rnd(2.4), size: 0.14, grow: 1.6, life: 0.6 + r() * 0.7, color: 0xb9b6b0, alpha: 0.3 }, r);
@@ -182,7 +211,7 @@ export class Effects implements System {
   /** Clean road for a new round. */
   clear(): void {
     for (const s of [this.glass, this.bits, this.wet, this.shards, this.smoke, this.sparks, this.marks]) s?.clear();
-    this.leaking.clear(); this.jets.length = 0; this.wind.seconds = 0;
+    this.leaking.clear(); this.jets.length = this.vents.length = this.rockets.length = 0; this.wind.seconds = 0;
   }
 
   render(ctx: GameContext, dt: number): void {
@@ -196,14 +225,47 @@ export class Effects implements System {
       this.shards.bounds(lo, hi);
       this.surfaces.use(ctx.vehicles, lo, hi);
       for (const c of [this.glass, this.bits, this.wet, this.shards]) c.update(dt, this.surfaces);
+      this.streak(dt, r, rnd);
       this.sparks.update(dt, ctx.camera.position); this.marks.update(dt, ctx.vehicles);
     }
     this.items?.rubble.sync();
+    this.bees.draw(this.tricks?.swarms ?? [], ctx.time);
     this.smoke.update(dt, ctx.time, ctx.camera, ctx.scene);
+  }
+
+  /** Rockets on their way: a hot tail and a thread of smoke. Moves them just as `Unruly` does. */
+  private streak(dt: number, r: () => number, rnd: (k: number) => number): void {
+    for (const q of this.rockets) {
+      q.left -= dt; q.v.y -= 2.5 * dt; q.at.addScaledVector(q.v, dt);
+      if (q.at.y < 0.1) { q.at.y = 0.1; q.v.y = Math.abs(q.v.y) * 0.4; }
+      for (let i = 0; i < 3; i++) this.sparks.add(q.at.x, q.at.y, q.at.z, q.v.x * 0.25 + rnd(1.2), q.v.y * 0.25 + rnd(1.2), q.v.z * 0.25 + rnd(1.2), 0.12 + r() * 0.3, 0xffb347);
+      if (r() < dt * 26) this.smoke.add({ x: q.at.x, y: q.at.y, z: q.at.z, vx: rnd(0.3), vy: 0.1, vz: rnd(0.3), size: 0.08, grow: 0.5, life: 0.9 + r() * 0.8, color: 0xd8d4cc, alpha: 0.2 }, r);
+    }
+    this.rockets = this.rockets.filter((q) => q.left > 0);
+  }
+
+  /** What streams out of tanks and tins. */
+  private vent(r: () => number, rnd: (k: number) => number): void {
+    const low = quality.level === 'low';
+    for (const o of this.vents) {
+      o.left -= 1 / 40;
+      const { item: { position: p, velocity: u } } = o;
+      if (o.what === 'gas') {
+        // White with cold, straight out of the valve.
+        const d = o.item.toWorld(v3.set(0, 1, 0), lo).sub(p), k = Math.min(1, o.left), s = o.item.def.size * 1.6;
+        for (let i = 0; i < 2; i++) this.smoke.add({ x: p.x + d.x * s, y: p.y + d.y * s, z: p.z + d.z * s, vx: u.x + d.x * 13 + rnd(1.2), vy: u.y + d.y * 13 + rnd(1.2), vz: u.z + d.z * 13 + rnd(1.2), size: 0.05, grow: 1.6, life: 0.35 + r() * 0.7, color: 0xf0f4f7, alpha: 0.4 * k, drag: 3.5 }, r);
+      } else if (r() < (low ? 0.55 : 0.9)) {
+        // Fewer but larger clouds where drawing is dear.
+        const a = r() * 6.28, k = 1 + r() * 2.6;
+        this.smoke.add({ x: p.x, y: Math.max(0.12, p.y), z: p.z, vx: Math.cos(a) * k, vy: 0.7 + r() * 1.3, vz: Math.sin(a) * k * 2.7, size: low ? 0.6 : 0.35, grow: low ? 0.85 : 0.75, life: 5 + r() * 3.5, color: r() < 0.7 ? 0xcf7034 : 0xb85a22, alpha: 0.62, rise: 0.1, drag: 0.55 }, r);
+      }
+    }
+    this.vents = this.vents.filter((o) => o.left > 0);
   }
 
   /** Steady sources, 40 times a second: tyres, radiators, leaks, extinguishers. */
   private trail(ctx: GameContext, r: () => number, rnd: (k: number) => number): void {
+    this.vent(r, rnd);
     const w = this.wind;
     if (w.t < w.seconds) {
       // Like its sound: it swells again halfway and ends in sputters.

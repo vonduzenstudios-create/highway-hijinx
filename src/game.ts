@@ -15,7 +15,7 @@ import { RoundSystem } from './round/round';
 import { CATALOG } from './throwing/catalog';
 import { ItemSystem } from './throwing/items';
 import { LOOT } from './throwing/loot';
-import { Tricks } from './throwing/tricks';
+import { Tricks, type TricksFrame } from './throwing/tricks';
 import { Player } from './throwing/player';
 import { WindowThrower } from './throwing/window';
 import { DamageSystem } from './vehicles/damage';
@@ -63,8 +63,8 @@ export class Game {
   readonly tricks = new Tricks();
   /** Burning petrol. After everyone has moved and the camera is placed; before effects and sound, which read it. */
   readonly burning = new Burning();
-  readonly effects = new Effects(this.items, this.burning);
-  readonly audio = new GameAudio(this.burning);
+  readonly effects = new Effects(this.items, this.burning, this.tricks);
+  readonly audio = new GameAudio(this.burning, this.tricks);
   /** Mirrors of the car the player looks out of. */
   readonly mirrors: Mirrors;
   /** The map in the dashboards. */
@@ -100,13 +100,13 @@ export class Game {
     const seed = opts.seed ?? (Math.random() * 1e9) | 0;
     this.dice = mulberry(seed ^ 0x5eed); this.wanted = opts.forecast ?? null; this.outside = this.wanted ?? nextForecast(this.dice, null);
     this.gfx = new Graphics(canvas, opts);
-    this.drivers.fires = this.burning.hearths; this.drivers.slicks = this.tricks.slicks; this.burning.torches = () => this.drivers.torches(); this.burning.lamps = this.damage.fires;
+    this.drivers.fires = this.burning.hearths; this.drivers.tricks = this.tricks; this.tricks.unruly.hearths = this.burning.hearths; this.tricks.unruly.outside = () => this.drivers.outside(); this.burning.torches = () => this.drivers.torches(); this.burning.lamps = this.damage.fires;
     type Wreck = ReturnType<DamageSystem['snapshot']>;
-    const { damage, burning } = this, wreckage = {
-      snapshot: (): [Wreck, BurningFrame] => [damage.snapshot(), burning.snapshot()],
+    const { damage, burning, tricks } = this, wreckage = {
+      snapshot: (): [Wreck, BurningFrame, TricksFrame] => [damage.snapshot(), burning.snapshot(), tricks.snapshot()],
       restore: (c: GameContext, a: unknown, b: unknown, k: number) => {
-        const [w, f] = a as [Wreck, BurningFrame];
-        damage.restore(c, w, (b as [Wreck, BurningFrame])[0], k); burning.restore(f);
+        const [w, f, s] = a as [Wreck, BurningFrame, TricksFrame], n = b as [Wreck, BurningFrame, TricksFrame];
+        damage.restore(c, w, n[0], k); burning.restore(f); tricks.restore(s, n[2], k);
       },
     };
     this.round = new RoundSystem({

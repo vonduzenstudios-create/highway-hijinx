@@ -241,6 +241,44 @@ export function balloon(r: Rnd): Float32Array {
   return finish(x, 1.2);
 }
 
+/** A tank going up: the crack, a chest full of low end, and the roll of it coming back off the hills. */
+export function explosion(b: Bank, r: Rnd): Float32Array {
+  const x = secs(4);
+  thump(x, 0, 120, 27, 0.42, 1.7); thump(x, 0.02, 75, 34, 0.7, 0.9);
+  hush(x, r, 0, 60, 8000, 0.0005, 0.05, 3); hush(x, r, 0.01, 40, 700, 0.01, 0.5, 2.4); hush(x, r, 0.25, 60, 420, 0.4, 0.8, 1.1);
+  lay(x, b.boom, 0, 1.2, 0.6); lay(x, b.boom, 0.35, 0.35, 0.45);
+  return finish(x, 2.6);
+}
+
+/** A rocket on its way: a rush of air with a whistle in it that climbs. */
+export function rocket(r: Rnd): Float32Array {
+  const x = secs(0.9), top = between(r, 2100, 3300);
+  hush(x, r, 0, 700, 7000, 0.02, 0.22, 1.6);
+  let p = 0;
+  for (let i = 0; i < x.length; i++) { const u = i / x.length; p += (TAU * (top * (0.55 + 0.45 * u) + 40 * Math.sin(u * 190))) / RATE; x[i] += 0.16 * Math.sin(p) * Math.sin(Math.PI * u); }
+  return finish(x, 1.2);
+}
+
+/** It bursts, and the stars crackle. */
+export function rocketBurst(b: Bank, r: Rnd): Float32Array {
+  const x = secs(1.6);
+  thump(x, 0, 170, 50, 0.09, 1.1); hush(x, r, 0, 200, 9000, 0.0005, 0.03, 2.2); lay(x, b.boom, 0, 0.5, 1.4);
+  for (let i = 0; i < 46; i++) hush(x, r, 0.12 + r() * 0.9, 2200, 11000, 0.0003, 0.004, 1.1 * r());
+  return finish(x, 1.9);
+}
+
+/** Bees, a good many: wing beats a little apart, each coming and going. A loop. */
+export function buzz(r: Rnd): Float32Array {
+  const x = secs(2.4);
+  for (let k = 0; k < 11; k++) {
+    const f = between(r, 205, 265), w = between(r, 2, 7), a = r() * 6, g = between(r, 0.4, 1); let p = r();
+    for (let i = 0; i < x.length; i++) { const t = i / RATE; p = (p + (f * (1 + 0.03 * Math.sin(t * w + a))) / RATE) % 1; x[i] += g * (p * 2 - 1) * (0.55 + 0.45 * Math.sin(t * w * 1.7 + a)); }
+  }
+  let a = 0, b = 0; const k = 1 - Math.exp((-TAU * 1500) / RATE);
+  for (let i = 0; i < x.length; i++) { a += (x[i] - a) * k; b += (a - b) * 0.012; x[i] = a - b; }
+  return finish(seamless(x, 0.3), 1, true);
+}
+
 /** A tyre letting go: the bang, the air behind it, and the rubber flapping round. */
 export function blowout(b: Bank, r: Rnd): Float32Array {
   const x = secs(1.3), beat = between(r, 0.055, 0.07);

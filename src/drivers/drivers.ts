@@ -9,7 +9,7 @@ import { glimpse } from './conditions';
 import { DriverFigures, type PeopleFrame } from './figures';
 import { EjectLuck } from './eject';
 import { MAX_PEOPLE } from './people/crowd';
-import { CarBlock, CAST, OFFICER, Person, Wall, type Scene } from './person';
+import { CarBlock, CAST, OFFICER, Person, Wall, type Mischief, type Scene } from './person';
 import { company } from './places';
 import { Rider } from './rider';
 
@@ -23,7 +23,7 @@ export class DriverSystem implements System {
   private minds = new Map<Vehicle, Rider[]>();
   /** Drawing needs a browser; the people themselves do not. */
   readonly figures = typeof document === 'undefined' ? null : new DriverFigures();
-  private scene: Scene = { culprit: null, falling: [], blocks: [], walls: [], standing: [], ejectOdds: 0, fires: [], slicks: [] };
+  private scene: Scene = { culprit: null, falling: [], blocks: [], walls: [], standing: [], ejectOdds: 0, fires: [], tricks: { slicks: [], clouds: [], swarms: [] } };
   private luck = new EjectLuck();
   /** The player is throwing, and what happens will be shown again. */
   private playing = true;
@@ -42,8 +42,10 @@ export class DriverSystem implements System {
   /** Burning petrol to brake for, run from and catch fire in. The game hands over the list once. */
   set fires(f: Scene['fires']) { this.scene.fires = f; }
 
-  /** Oil that people slip on. The game hands over the list once. */
-  set slicks(s: Scene['slicks']) { this.scene.slicks = s; }
+  /** Oil to slip on, smoke to get lost in and bees to run from. The game hands it over once. */
+  set tricks(t: Mischief) { this.scene.tricks = t; }
+  /** Everybody who is on their feet. */
+  *outside(): Generator<Person> { for (const p of this.everyone()) if (p.state === 'foot') yield p; }
 
   init(ctx: GameContext): Promise<void> | void {
     ctx.events.on('petrolLit', (e) => {
@@ -72,6 +74,25 @@ export class DriverSystem implements System {
         const seconds = Math.max(0.4, ahead / Math.max(5, b.car.speed)), x = e.point.x + e.vehicle.velocity.x * Math.min(1, seconds);
         const aside = Math.min(Math.abs(x - b.car.position.x), Math.abs(e.point.x - b.car.position.x));
         if (aside < 2.6) b.dodge(ctx, e.vehicle.position, x, e.vehicle.spec.width / 2, seconds, 0.9); else if (aside < 4.4) b.flinch(ctx, e.vehicle.position, Math.sign(b.car.position.x - x), 1);
+      }
+    });
+    ctx.events.on('blast', (e) => {
+      this.unrest = !this.calm;
+      for (const p of this.everyone()) p.blown(ctx, e.point, e.power);
+      for (const b of this.brains.values()) {
+        const d = b.car.position.distanceTo(e.point), ahead = (e.point.z - b.car.position.z) * b.car.dir;
+        if (d > 80) continue;
+        this.minds.get(b.car)?.forEach((r) => r.startle(ctx, e.point)); b.startle(ctx, e.point, false);
+        if (ahead > -4 && ahead < 45 && e.point.x * b.car.position.x > 0) b.dodge(ctx, e.point, e.point.x, 2.5, Math.max(0.4, ahead / Math.max(5, b.car.speed)), 1);
+      }
+    });
+    ctx.events.on('rocketBurst', (e) => {
+      for (const b of this.brains.values()) {
+        const d = b.car.position.distanceTo(e.point);
+        if (d > 45) continue;
+        this.minds.get(b.car)?.forEach((r) => r.startle(ctx, e.point)); b.startle(ctx, e.point, false);
+        const x = b.car.position.x - e.point.x;
+        if (d < 14 && e.point.y < 6 && ctx.random() < 0.75) { if (d < 7) b.dodge(ctx, e.point.clone(), e.point.x, 1.2, 0.5, 0.8); else b.flinch(ctx, e.point.clone(), Math.sign(x), 0.8); }
       }
     });
     ctx.events.on('tyreBurst', () => { this.unrest = !this.calm; });
@@ -134,7 +155,7 @@ export class DriverSystem implements System {
     S.standing.length = 0;
     for (const p of this.everyone()) if (p.out) { this.walkers.push(p); if (p.state === 'foot') S.standing.push(p); }
     this.walkers.push(...this.bystanders);
-    for (const b of this.brains.values()) { b.onFoot = this.walkers; b.fires = S.fires; b.unrest = this.unrest; b.think(ctx, dt); }
+    for (const b of this.brains.values()) { b.onFoot = this.walkers; b.fires = S.fires; b.tricks = S.tricks; b.unrest = this.unrest; b.think(ctx, dt); }
     for (const [v, minds] of this.minds) {
       const driver = this.people.get(v)!;
       driver.aside = null; driver.talking = false;
