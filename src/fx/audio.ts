@@ -23,7 +23,7 @@ const RECIPES: Record<string, [number, (b: S.Bank, r: () => number) => Float32Ar
   steel: [3, (b, r) => S.clang(b, r, 1)], tin: [3, S.rattle], wet: [3, S.splat], rubber: [2, (_b, r) => S.rubber(r)],
   wood: [2, (b, r) => S.woodHit(b, r, false)], woodBreak: [2, (b, r) => S.woodHit(b, r, true)],
   soft: [2, (_b, r) => S.soft(r, false)], softBreak: [2, (_b, r) => S.soft(r, true)], pop: [2, S.pop], tackle: [2, S.tackle],
-  bodyFall: [3, (_b, r) => S.bodyFall(r)], faceSlap: [3, (_b, r) => S.faceSlap(r)], glassesFall: [2, (_b, r) => S.glassesFall(r)],
+  bodyFall: [3, (_b, r) => S.bodyFall(r)], chime: [1, () => S.chime()], faceSlap: [3, (_b, r) => S.faceSlap(r)], glassesFall: [2, (_b, r) => S.glassesFall(r)],
 };
 
 const keep = (x: Float32Array) => { const b = new AudioBuffer({ length: x.length, numberOfChannels: 1, sampleRate: S.RATE }); b.getChannelData(0).set(x); return b; };
@@ -181,6 +181,7 @@ export class GameAudio implements System {
     e.on('fireStarted', ({ point }) => say('softBreak', point, 1.2, 0.5));
     e.on('bodyLanded', ({ position, speed }) => say('bodyFall', position, 0.45 + Math.min(1, speed / 12) * 0.9, 1.1 - Math.min(0.2, speed / 60)));
     e.on('tackle', ({ position }) => { if (this.ac && this.takes.tackle?.length) this.send(ctx, this.takes.tackle[Math.floor(Math.random() * this.takes.tackle.length)], position, 1.3, 1); });
+    e.on('policeReported', ({ position }) => say('chime', position, 0.5));
     // Made on the spot, so it is exactly as long as asked and never the same twice.
     e.on('fart', ({ position, seconds }) => { if (this.ac) this.send(ctx, keep(S.fart(Math.random, seconds)), position, 1.1, 1); });
     e.on('voice', (v) => { if (this.ac) this.voices.cry(ctx, this.ac, this.out, this.wet, v); });

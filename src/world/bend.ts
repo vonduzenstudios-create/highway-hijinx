@@ -31,6 +31,10 @@ export const shiftY = (z: number) => road[1] * (at(UP, z) - road[4] - road[5] * 
 /** Which way the road runs where the camera is, in radians from straight on. */
 export const heading = () => Math.atan(road[1] * road[3]);
 
+/** Seen from above: how far the road lies to the side of a straight one, metres, and how much further with each metre along it. */
+export const wayX = (z: number) => bending.amount * at(SIDE, z);
+export const wayTurn = (z: number) => bending.amount * slope(SIDE, z);
+
 /** How sharply the road turns, 1/m. Positive turns toward +x when z grows. */
 export const curvature = (z: number) => -SIDE.reduce((s, [a, l, p]) => s + a * ((2 * Math.PI) / l) ** 2 * Math.sin((z * 2 * Math.PI) / l + p), 0);
 

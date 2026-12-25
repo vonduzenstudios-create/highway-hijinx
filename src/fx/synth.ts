@@ -289,6 +289,16 @@ export function fart(r: Rnd, seconds: number): Float32Array {
   return finish(y, 1.7);
 }
 
+/** The two notes of a GPS with news. */
+export function chime(): Float32Array {
+  const x = secs(1.1);
+  for (const [at, hz] of [[0, 880], [0.15, 1318.5]]) for (let i = Math.floor(at * RATE), n = 0; i < x.length; i++, n++) {
+    const t = n / RATE;
+    x[i] += Math.min(1, t / 0.004) * (Math.sin(TAU * hz * t) * Math.exp(-t * 6) + 0.3 * Math.sin(TAU * hz * 2 * t) * Math.exp(-t * 11) + 0.1 * Math.sin(TAU * hz * 3.01 * t) * Math.exp(-t * 22));
+  }
+  return finish(x);
+}
+
 /** A face going into an airbag: a flat, dull slap of taut cloth, and a grunt that the bag swallows. */
 export function faceSlap(r: Rnd): Float32Array {
   const x = secs(0.55);
