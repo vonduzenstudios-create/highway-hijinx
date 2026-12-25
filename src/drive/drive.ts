@@ -10,6 +10,7 @@ import type { Vehicle } from '../vehicles/vehicle';
 import { bending, curvature } from '../world/bend';
 import { DriveHud } from './hud';
 import { GRIPPY, Handling, type Wish } from './handling';
+import { Reports } from './reports';
 
 /** The police, once they are after him. Moved, drawn and removed here; who drives them is their own business. */
 export interface Chase {
@@ -17,6 +18,8 @@ export interface Chase {
   /** 0..1: how near they are to arresting him, and to losing him. */
   readonly hold: number;
   readonly lost: number;
+  /** Metres to the nearest of them in front of him. */
+  readonly ahead?: number | null;
   start(ctx: GameContext, car: Vehicle): void;
   preStep(ctx: GameContext, dt: number): void;
   /** Off the road, all of them. */
@@ -68,6 +71,9 @@ export class Drive implements DriveAct, System {
   window: CarWindow | null = null;
   /** Metres driven, and seconds at the wheel. */
   gone = 0; time = 0;
+
+  /** What the GPS knows about police. */
+  readonly reports = new Reports();
 
   private from: Handover | null = null;
   private keys = new Set<string>();
@@ -124,6 +130,8 @@ export class Drive implements DriveAct, System {
     from.figure.headless = true; this.shade(false);
     this.host.environment.endless = true; bending.amount = 1;
     this.host.traffic.follow(ctx, from.car);
+    // Where they will turn up. Reports are not always right: some drives have one and no police.
+    this.reports.begin(from.pursued || from.car.plate % 3 === 0 ? HEAD_START : null);
     this.window?.enter(ctx, from.car);
     this.hud?.show(true);
   }
@@ -146,6 +154,7 @@ export class Drive implements DriveAct, System {
     const finished = !v.engineAlive || v.up.y < 0.35 || v.wheels.filter((w) => w.attached).length < 3;
     this.stuck = finished && v.speed < (v.engineAlive ? 2 : 9) ? this.stuck + dt : 0;
     if (this.from!.pursued && this.chase && !this.chased && (this.gone > HEAD_START || this.time > HESITATION || this.stuck > 0)) { this.chased = true; this.chase.start(ctx, v); }
+    if (this.reports.step(dt, this.gone, this.chased, this.chase?.ahead ?? null)) { const [x, y, z] = v.spec.seat; ctx.events.emit('policeReported', { position: v.toWorld(x - 0.4, y + 0.4, z + 0.6) }); }
     if (this.chased) {
       const s = this.chase!.state;
       if (s === 'escaped' || s === 'caught') this.end(ctx, s === 'caught' ? 'caught' : 'away');

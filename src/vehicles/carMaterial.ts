@@ -7,6 +7,7 @@ import { latticeFor, NX, NY } from './lattice';
 import { Mat, PARTS } from './shape';
 import type { VehicleSpec } from './spec';
 import { letter, liveryGlsl, SHEET_ROWS } from './policeCar';
+import { Gps } from './gps';
 import { dashSheet, DIAL, SHEET, type Rect } from './sheet';
 import { MAX_DENTS, MAX_SPLATS, type Splat } from './vehicle';
 
@@ -250,6 +251,7 @@ flat in ivec2 vRow;
 #define hhRun texelFetch(uNodes, ivec2(${STATE + 6}, vRow.x), 0).xy
 #endif
 uniform sampler2D uPlates;
+uniform sampler2D uGps;
 uniform sampler2D uSheet; // what is written on the dashboard
 uniform vec4 uSize;    // half length, half width, wheel radius, clearance
 uniform vec3 uCab;     // height of the window sill, back and front end of the cabin
@@ -410,7 +412,7 @@ const fragmentShell = /* glsl */ `
     case ${m('screen')}: {
       col = vec3(.004); hhRough = .12; hhCoat = 1.;
       #ifndef HH_LOOSE
-        vec2 uv = vec2(1. - vEdge.y, vEdge.x); vec3 pic = texture2D(uSheet, ${at(SHEET.screen)}).rgb;
+        vec2 uv = vec2(1. - vEdge.y, vEdge.x); vec3 pic = texture2D(uGps, uv).rgb;
         hhGlow = pic * hhRun.y * .85 * step(.0, 1. - vHurt.y * 8.);
       #endif
       break;
@@ -567,10 +569,12 @@ const SHINE = /* glsl */ `{
 `;
 /** Whole glass is not drawn from the seats. Cracks have to be. */
 const glassLook = (inside: boolean) => new MeshPhysicalMaterial({ side: inside ? DoubleSide : FrontSide, forceSinglePass: true, transparent: true, depthWrite: false, clearcoat: 1, clearcoatRoughness: 0 });
-let plates: CanvasTexture | null = null;
+let plates: CanvasTexture | null = null, screen: Gps | null = null;
+/** The navigation all cars share. Made with the first car. */
+export const gps = (): Gps => (screen ??= new Gps());
 
 const sizes = (s: VehicleSpec): Record<string, IUniform> => ({
-  uSize: { value: new Vector4(s.length / 2, s.width / 2, s.wheelRadius, s.clearance) }, uPlates: { value: (plates ??= plateTexture()) }, uSheet: { value: dashSheet() },
+  uSize: { value: new Vector4(s.length / 2, s.width / 2, s.wheelRadius, s.clearance) }, uPlates: { value: (plates ??= plateTexture()) }, uSheet: { value: dashSheet() }, uGps: { value: gps().picture },
   uCab: { value: new Vector3(s.beltY, s.sideGlassEnd - 0.15, s.cowl + 0.25) }, uLivery: { value: s.look === 'police' ? 1 : 0 },
 });
 
