@@ -1,9 +1,12 @@
-import { Scene, Vector3 } from 'three';
+import { Quaternion, Scene, Vector3 } from 'three';
 import { describe, expect, it } from 'vitest';
 import { mulberry, type GameContext } from '../src/core/context';
 import { EventBus } from '../src/core/events';
+import dan from '../src/drivers/people/assets/dan.bin?url&inline';
 import { DriverSystem } from '../src/drivers/drivers';
 import { DOWN, rolled, ROLLED, type Person } from '../src/drivers/person';
+import { FootBody } from '../src/drivers/people/onfoot';
+import { Pose, Skeleton } from '../src/drivers/people/rig';
 import { Burning } from '../src/fx/burning';
 import { H, PhysicsWorld } from '../src/physics/world';
 import { BURNS_FOR, Witness } from '../src/round/incident';
@@ -138,3 +141,32 @@ it('rolls over and back without a jump, and ends where it began', () => {
   for (let t = 0; t < ROLLED + 1; t += 0.02) { const r = rolled(t); expect(Math.abs(r - last)).toBeLessThan(0.05); last = r; }
   expect(rolled(DOWN)).toBe(0); expect(rolled(ROLLED)).toBeCloseTo(0, 6);
 });
+
+it('rolls like a wheel: the body turns the way it travels, to either side and back', async () => {
+  const b = await new Response((await fetch(dan)).body!.pipeThrough(new DecompressionStream('gzip'))).arrayBuffer();
+  const sk = new Skeleton(JSON.parse(new TextDecoder().decode(new Uint8Array(b, 4, new DataView(b).getUint32(0, true)))).joints);
+  for (const way of [1, -1] as const) {
+    const { ctx, cars: [v], drivers, run } = road(3, [1, -30, 0]), body = new FootBody(0.5), pose = new Pose();
+    drivers.oust(ctx, v);
+    const p = drivers.driverOf(v)!; p.ignite(ctx);
+    expect(run(() => p.state === 'douse', 15)).toBe(true);
+    // Somewhere with room to both sides, across the road, whatever way they face.
+    p.position.set(-8, 0, 60); p.yaw = 0.4; p.rollWay = way;
+    const was = p.position.clone(), back = new Vector3(), old = new Vector3(), q = new Quaternion(), go = new Vector3(), sides = new Set<number>();
+    let good = 0, bad = 0;
+    run(() => {
+      if (p.state !== 'douse') return true;
+      body.update(p, sk, null as never, DT, pose);
+      back.set(0, 0, -1).applyQuaternion(pose.rot[0]).applyQuaternion(q.setFromRotationMatrix(body.matrix));
+      go.subVectors(p.position, was);
+      if (p.time > DOWN + 0.3 && p.time < ROLLED && go.length() > 0.004) {
+        // What is on top moves by turn x up.
+        if (old.cross(back).cross(new Vector3(0, 1, 0)).dot(go) > 0) good++; else bad++;
+        sides.add(Math.sign(go.x));
+      }
+      was.copy(p.position); old.copy(back);
+      return false;
+    }, 8);
+    expect(sides.size).toBe(2); expect(good).toBeGreaterThan(50); expect(bad).toBe(0);
+  }
+}, 30000);
