@@ -24,6 +24,9 @@ export function lookFrom(z: number): void {
   road.set([z, amount, at(SIDE, z), slope(SIDE, z), at(UP, z), slope(UP, z)]);
 }
 
+/** For a picture of something that is not on the road, like a room: no bend, whatever the last drive left behind. */
+export function lookStraight(): void { road.fill(0); }
+
 /** How far the picture shows something at `z` from where it is: sideways and up, metres. */
 export const shiftX = (z: number) => road[1] * (at(SIDE, z) - road[2] - road[3] * (z - road[0]));
 export const shiftY = (z: number) => road[1] * (at(UP, z) - road[4] - road[5] * (z - road[0]));
