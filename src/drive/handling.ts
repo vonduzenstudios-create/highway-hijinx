@@ -43,6 +43,8 @@ export class Handling {
   reset(): void { this.turn = this.foot = this.was = this.since = this.turning = this.against = this.calm = 0; }
 
   step(car: Vehicle, w: Wish, dt: number): void {
+    // Everything a pair of hands knows about grip shrinks with it.
+    const g = car.footing, corner = CORNER * g;
     const c = car.controls, f = car.forward, v = car.velocity.dot(f), fast = Math.abs(v), base = car.spec.frontAxle - car.spec.rearAxle;
     // Angle between car and road, positive to the left, and how fast it changes.
     const off = Math.atan2(f.x * car.dir, f.z * car.dir), spin = this.since > 0 && Math.abs(off - this.was) < 0.5 ? (off - this.was) / this.since : 0;
@@ -51,7 +53,7 @@ export class Handling {
     this.was = off; this.since = dt;
     const want = (w.left ? 1 : 0) - (w.right ? 1 : 0), rate = (want ? 4 : 5) * dt;
     this.turn += clamp(want - this.turn, -rate, rate);
-    const lock = Math.min(0.55, Math.atan((base * CORNER) / Math.max(9, fast * fast)));
+    const lock = Math.min(0.55, Math.atan((base * corner) / Math.max(9, fast * fast)));
     let steer = this.turn * lock;
     const spun = Math.abs(off) > 0.9 || v < 3 || w.handbrake, guide = spun ? 0 : clamp((v - SLOW) / (QUICK - SLOW), want ? 0 : 0.6, 1);
     if (guide > 0) {
@@ -59,8 +61,8 @@ export class Handling {
       // Hands off, it straightens up, and from then on stays on that line through bends and bumps.
       this.calm = want || Math.abs(place - this.line) > 1.6 ? 0 : this.calm + (Math.abs(this.turn) < 0.02 ? dt : 0);
       if (this.calm < SETTLED && !(this.calm > 0 && Math.abs(across) < 0.3)) this.line = place; else this.calm = Math.max(this.calm, SETTLED);
-      const go = this.turn * Math.min(SLANT * v, ACROSS) + (want ? 0 : clamp((this.line - place) * 0.8, -1.2, 1.2));
-      const aim = clamp((go + (go - across) * 0.3) / v, -SLANT, SLANT), swing = clamp((aim - off) * 3, (-0.8 * CORNER) / v, (0.8 * CORNER) / v);
+      const go = this.turn * Math.min(SLANT * v, ACROSS * Math.sqrt(g)) + (want ? 0 : clamp((this.line - place) * 0.8, -1.2, 1.2));
+      const aim = clamp((go + (go - across) * 0.3) / v, -SLANT, SLANT), swing = clamp((aim - off) * 3, (-0.8 * corner) / v, (0.8 * corner) / v);
       // A bent car pulls to one side. Lean against that, but only a car that has been hit: it makes a sound one weave.
       // Only ever to straighten up: leaning on a wall with the key held must not wind it up.
       this.against = car.crashed && (aim - off) * off < 0 ? clamp(this.against + (swing - turning) * dt * 0.2, -0.09, 0.09) : this.against * Math.exp(-dt * 6);
@@ -77,6 +79,12 @@ export class Handling {
     c.throttle = this.foot > 0 ? this.foot * clamp((TOP - v) / 3, 0, 1) : v > -9 ? this.foot : 0;
     // Firm, but short of locking the wheels, so the car still steers.
     c.brake = w.brake && !back ? 0.8 : w.gas && v < -1 ? 0.7 : !w.gas && fast < 0.4 && !back ? 0.3 : 0;
+    if (car.slick) {
+      // The car's own electronics: no more push or brake than leaves the tyres something to steer with.
+      const spare = want || Math.abs(off) > 0.06 ? 0.6 : 0.9;
+      c.throttle = Math.min(c.throttle, (spare * car.holds) / (car.spec.power * car.tune));
+      c.brake = Math.min(c.brake, (spare * car.holds) / 11.3);
+    }
     c.handbrake = w.handbrake;
   }
 }

@@ -84,7 +84,7 @@ export class Fires {
       if (v.body.removed) { this.due.delete(v); continue; }
       if (t > dt) { this.due.set(v, t - dt); continue; }
       this.due.delete(v);
-      this.burning.push({ v, age: 0, life: 60 + ctx.random() * 50 });
+      this.burning.push({ v, age: 0, life: (60 + ctx.random() * 50) * (1 - 0.4 * v.weather.rain - 0.3 * v.weather.snow) });
       v.fire = 0.02;
       ctx.events.emit('fireStarted', { vehicle: v, point: v.deform(0, v.spec.noseY, v.spec.rearEngine ? -v.spec.length / 2 + 0.8 : v.spec.frontAxle, new Vector3()) });
     }

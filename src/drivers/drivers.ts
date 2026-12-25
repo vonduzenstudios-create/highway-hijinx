@@ -5,6 +5,7 @@ import type { Item } from '../throwing/item';
 import type { Vehicle } from '../vehicles/vehicle';
 import { appraise, heft, Threat } from './appraise';
 import { DriverBrain } from './brain';
+import { glimpse } from './conditions';
 import { DriverFigures, type PeopleFrame } from './figures';
 import { EjectLuck } from './eject';
 import { MAX_PEOPLE } from './people/crowd';
@@ -61,7 +62,7 @@ export class DriverSystem implements System {
       for (const b of this.brains.values()) {
         const d = b.car.position.distanceTo(e.point);
         // Heads turn on both sides of the road. Whether to brake is up to what each driver then sees.
-        if (b.car === e.vehicle || d > 70) continue;
+        if (b.car === e.vehicle || d > Math.min(70, 1.3 * b.car.weather.sight)) continue;
         this.minds.get(b.car)?.forEach((r) => r.startle(ctx, e.point));
         b.startle(ctx, e.point, false);
         // A crash ahead that is in their way or coming into it is something to get away from. In the next lane it
@@ -111,14 +112,14 @@ export class DriverSystem implements System {
       S.falling.push({ at: c, land: p, seconds: t });
       for (const b of this.brains.values()) {
         const v = b.car, ahead = (c.z - v.position.z) * v.dir;
-        if (ahead < 1 || ahead > 90 || v.crashed) continue;
+        if (ahead < 1 || ahead > glimpse(v.weather) || v.crashed) continue;
         // Where the car will be when it comes down, or gets there just after.
         const miss = (p.z - v.position.z - v.velocity.z * t) * v.dir, off = v.position.x + v.velocity.x * Math.min(t, 1) - p.x;
         if (Math.abs(off) > 8 || miss < -v.spec.length / 2 - 1.5 || miss > 34) continue;
         // The top of the windscreen hides what is still high up and close.
         if (c.y - 1.2 > 0.75 * ahead) continue;
         const left = t + Math.max(0, miss) / Math.max(5, v.speed);
-        if (ctx.random() < (0.35 + b.traits.attention) * dt * 9) b.see(ctx, it, it.def, c, off, left);
+        if (ctx.random() < (0.35 + b.traits.attention) * dt * (v.weather.night ? 5 : 9)) b.see(ctx, it, it.def, c, off, left);
         const minds = this.minds.get(v);
         if (!minds) continue;
         const as = appraise(Math.abs(off) - v.spec.width / 2 - it.def.size, heft(it.def));
