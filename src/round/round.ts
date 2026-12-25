@@ -103,6 +103,7 @@ export class RoundSystem implements System {
     if (this.drive) this.hud.risk = 'a police chase';
     this.hud.round(1, bustChance(1)); this.hud.throws(r.left);
     this.tape.listen(e); this.witness.listen(e, () => ctx.time);
+    e.on('driverEjected', () => { r.tally.flown++; });
     e.on('driverEjected', () => this.tape.pin(ctx.time - 1.2, ctx.time + 11));
     e.on('itemThrown', () => { if (playing()) { r.thrown(ctx.time); this.hud!.throws(r.left); } });
     // Counted through the aftermath too: the pile-up may still be growing.

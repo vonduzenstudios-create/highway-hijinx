@@ -44,7 +44,7 @@ export interface Scene {
   blocks: CarBlock[];
   /** Barriers, rails and bridge piers, for people who are thrown at them. */
   walls: Block[];
-  /** Share of people a hard crash can throw out of the car. */
+  /** Share of people whom a crash that is just hard enough throws out of the car. */
   ejectOdds: number;
 }
 
@@ -192,9 +192,11 @@ export class Person {
     // Turning about one of the two axes moves only the other, about anything else both.
     const spin = d.addScaledVector(l.crossVectors(v.up, v.forward), -0.5 * d.dot(l));
     this.wasForward.copy(v.forward); this.wasUp.copy(v.up);
-    if (!v.crashed || v.pilot !== 'traffic' || this.brain.absent || (this.quirk * 6547) % 1 >= scene.ejectOdds) return false;
-    const way = wayOut(v, rush, spin);
-    if (!way) return false;
+    if (!v.crashed || v.pilot !== 'traffic' || this.brain.absent) return false;
+    const push = wayOut(v, rush, spin);
+    // Everyone sits a little differently: how hard a push it takes is theirs from the start.
+    if (!push || (this.quirk * 6547) % 1 >= scene.ejectOdds * push.force ** 2) return false;
+    const { way } = push;
     this.cabin = new Cabin(v, way);
     this.ragdoll = thrownFrom(v, way, rush, spin, ctx.random);
     this.yaw = Math.atan2(v.forward.x, v.forward.z);

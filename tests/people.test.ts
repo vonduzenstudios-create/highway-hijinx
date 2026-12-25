@@ -3,7 +3,7 @@ import { describe, expect, it } from 'vitest';
 import { mulberry, type GameContext } from '../src/core/context';
 import { EventBus } from '../src/core/events';
 import { DriverSystem } from '../src/drivers/drivers';
-import { EJECT_ODDS, wayOut } from '../src/drivers/eject';
+import { EJECT_ODDS, EjectLuck, wayOut } from '../src/drivers/eject';
 import { Ragdoll } from '../src/drivers/people/ragdoll';
 import { Wall } from '../src/drivers/person';
 import { H, PhysicsWorld } from '../src/physics/world';
@@ -125,16 +125,21 @@ describe('someone who sits loosely in a hard crash', () => {
     expect(r.hips.y).toBeLessThan(1.6);
     expect(v.controls.brake).toBe(0);
   });
-  it('is held back by an airbag, and a belt holds everyone else', () => {
-    expect(smash(1, true).log.out).toBeNull();
+  it('happens now and then: likelier after rounds without it, rarer once it has', () => {
+    const luck = new EjectLuck(); expect(luck.odds).toBe(EJECT_ODDS);
+    luck.roundOver(); luck.roundOver(); expect(luck.odds).toBeCloseTo(3 * EJECT_ODDS);
+    luck.flew(); expect(luck.odds).toBeLessThan(EJECT_ODDS);
+    luck.roundOver(); expect(luck.odds).toBe(EJECT_ODDS);
+  });
+  it('is held back by an airbag, unless the crash is a terrible one, and a belt holds everyone else', () => {
+    expect(smash(1, true, 19).log.out).toBeNull();
     const { p, log } = smash(0, false);
     expect(log.out).toBeNull(); expect(p.state).toBe('seat');
-    expect(EJECT_ODDS).toBeLessThan(0.15);
   });
   it('leaves by the window beside them when the car rolls, unless it lies on that side', () => {
     const v = new Vehicle(SPECS[0], 0), none = new Vector3(), roll = (angle: number) => { v.matrix.makeRotationZ(angle).setPosition(0, 1, 0); v.up.set(-Math.sin(angle), Math.cos(angle), 0); };
     v.place(0, 0, 0, 20); expect(wayOut(v, none, new Vector3(0, 0, 5))).toBeNull();
-    roll(1.2); expect(wayOut(v, none, new Vector3(0, 0, 5))).toBe('left');
+    roll(1.2); expect(wayOut(v, none, new Vector3(0, 0, 5))).toMatchObject({ way: 'left' });
     expect(wayOut(v, none, none)).toBeNull();
     roll(-1.4); expect(wayOut(v, none, new Vector3(0, 0, -5))).toBeNull();
   });
