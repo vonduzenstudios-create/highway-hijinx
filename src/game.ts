@@ -17,6 +17,7 @@ import { Player } from './throwing/player';
 import { WindowThrower } from './throwing/window';
 import { DamageSystem } from './vehicles/damage';
 import { POLICE } from './vehicles/spec';
+import { gps } from './vehicles/carMaterial';
 import { Mirrors } from './vehicles/mirrors';
 import { Traffic } from './vehicles/traffic';
 import { Environment } from './world/environment';
@@ -50,6 +51,8 @@ export class Game {
   readonly audio = new GameAudio(this.burning);
   /** Mirrors of the car the player looks out of. */
   readonly mirrors: Mirrors;
+  /** The map in the dashboards. */
+  readonly gps = gps();
   readonly catalog = CATALOG;
   readonly police = POLICE;
   readonly loot = LOOT;
@@ -115,14 +118,15 @@ export class Game {
     // The world holds its breath during the instant replay, and recorded frames are drawn instead.
     const step = this.round.replaying ? this.round.replay(this.ctx, realDt) : this.simulate(realDt * this.ctx.timeScale);
     for (const s of this.systems) s.render?.(this.ctx, step, realDt);
-    this.seat();
+    this.seat(realDt);
     if (draw) this.gfx.draw();
   }
 
-  /** Whose mirrors to look into: those of the car the player drives, or of the driver whose eyes the replay borrows. */
-  private seat(): void {
+  /** Whose mirrors and GPS to look at: those of the car the player drives, or of the driver whose eyes the replay borrows. */
+  private seat(dt: number): void {
     const m = this.mirrors, { drive, drivers } = this, own = drive.steering && this.round.phase === 'drive';
     m.car = own ? drive.car : drivers.pointOfView;
+    this.gps.update(m.car, own ? drive.reports.ahead : null, dt);
     // The head of whoever looks out is missing, so the body must not be seen. Nor what he holds in front of the camera.
     m.hide = [this.ctx.camera, own && quality.level !== 'low' ? null : drivers.figures?.group, own ? this.round.figure?.group : null];
   }

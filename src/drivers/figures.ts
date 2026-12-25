@@ -142,7 +142,7 @@ export class DriverFigures {
     const { shown, face, wish } = a, { figure } = shown, pose = figure.pose, v = p.car, b = p.brain, sk = this.crowd.models[p.cast].skeleton;
     if (a.bent !== v.body.deformVersion) { a.bent = v.body.deformVersion; seatIn(v, shown.seat); }
     shown.fired = b.airbagAt;
-    shown.steer = v.controls.steer;
+    shown.steer = v.helm;
     if (p.state === 'seat') {
       const dazed = b.dazed(ctx), out = !p.conscious, dread = b.dread(ctx), scream = ctx.time < p.screamUntil;
       wish.tone = out ? 0 : dazed ? 0.45 : 1;

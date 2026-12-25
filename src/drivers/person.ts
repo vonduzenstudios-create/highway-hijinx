@@ -257,7 +257,7 @@ export class Person {
     const first = this.quirk > 0.5 ? 1 : -1;
     for (const w of [first, -first] as (1 | -1)[]) if (free(w) && free(-w * 0.75)) { this.rollWay = w; return true; }
     // Nowhere is good enough? Then here, before long.
-    return ctx.time > this.actUntil + 4;
+    return ctx.time > this.actUntil + 1.5;
   }
 
   /** Stop, drop and roll. */
@@ -268,6 +268,11 @@ export class Person {
     // Falls forward with what is left of the run, then goes round sideways.
     const ahead = t < DOWN ? 1.9 * Math.max(0, 1 - t / DOWN) * dt : 0, side = (rolled(t) - rolled(was)) * GIRTH * this.rollWay, s = Math.sin(this.yaw), c = Math.cos(this.yaw);
     p.x += s * ahead + c * side; p.z += c * ahead - s * side;
+    if (t < DOWN && (Math.abs(p.x) < 2.3 || Math.abs(p.x) > RAIL_X - 2)) {
+      // Beside a wall they go down along it, not head first into it, and roll away from it.
+      this.yaw += clamp(angle((c < 0 ? Math.PI : 0) - this.yaw), -3 * dt, 3 * dt);
+      this.rollWay = (Math.abs(p.x) < 2.3 ? 1 : -1) * Math.sign(p.x * c) > 0 ? 1 : -1;
+    }
     for (const b of scene.blocks) if (b.inside(e.copy(p).setY(0.3), 0.3, hit)) { p.x += hit.x; p.z += hit.z; }
     p.x = (Math.sign(p.x) || 1) * clamp(Math.abs(p.x), 0.6, RAIL_X - 0.42); p.y = groundHeight(p.x, p.z);
     this.velocity.set(0, 0, 0); this.gait = 'stand';
@@ -331,26 +336,30 @@ export class Person {
   private seated(ctx: GameContext, scene: Scene): void {
     const v = this.car, t = ctx.time;
     this.car.toWorld(v.spec.seat[0], v.spec.seat[1] + 0.7, v.spec.seat[2], this.position);
-    const hot = v.alight > 0.2, stuck = hot ? v.speed < 0.7 : v.crashed ? v.speed < 0.4 : this.brain.waiting > 14 + 20 * this.quirk && this.quirk < 0.45;
+    const hot = v.alight > 0.2, stuck = hot ? v.speed < (this.leaveAt < Infinity ? 2.2 : 0.8) : v.crashed ? v.speed < 0.4 : this.brain.waiting > 14 + 20 * this.quirk && this.quirk < 0.45;
     // Officers stay in as long as the car can still chase somebody.
     if (!stuck || (v.pilot === 'police' && v.engineAlive) || !this.conscious || this.brain.dazed(ctx)) { this.leaveAt = Infinity; return; }
     if (this.leaveAt === Infinity) { this.leaveAt = t + 0.9 + 3.2 * this.quirk + this.brain.injury * 5; return; }
     if (v.fire > 0 || hot) this.leaveAt = Math.min(this.leaveAt, t + 0.6 * (hot ? this.quirk : 1));
     if (t < this.leaveAt) return;
     this.leaveAt = t + (hot ? 0.3 : 0.8);
-    if (v.up.y < 0.8 || v.doorJammed || !this.doorway(ctx, scene)) return;
+    if (!hot) this.hotAt = Infinity; else if (this.hotAt === Infinity) this.hotAt = t;
+    // In a burning car nobody waits long for a gap in the traffic.
+    if (v.up.y < 0.8 || v.doorJammed || !this.doorway(ctx, scene, hot ? (t - this.hotAt > 1.2 ? 0 : 1.1) : 2.6)) return;
     this.exitTime = (2.1 + 0.8 * this.quirk) * (hot ? 0.62 : 1) + 1.6 * this.brain.injury;
     this.brain.absent = true;
     this.enter('exit');
   }
 
-  /** Is there room beside the door, and nothing about to drive through it? */
-  private doorway(ctx: GameContext, scene: Scene): boolean {
+  private hotAt = Infinity;
+
+  /** Is there room beside the door, and nothing about to drive through it in the next `seconds`? */
+  private doorway(ctx: GameContext, scene: Scene, seconds: number): boolean {
     const v = this.car;
     v.toWorld(v.spec.width / 2 + 0.6, 0, v.spec.seat[2], d);
     if (Math.abs(d.x) < 0.65 || Math.abs(d.x) > RAIL_X - 0.3) return false;
-    for (const b of scene.blocks) if (b.car !== v && b.inside(e.copy(d).setY(0.9), 0.3, hit)) return false;
-    return !this.threat(ctx, d, 1.3, 2.6);
+    for (const b of scene.blocks) if (b.car !== v && b.inside(e.copy(d).setY(0.9), seconds > 2 ? 0.3 : 0.12, hit)) return false;
+    return !seconds || !this.threat(ctx, d, 1.3, seconds);
   }
 
   private hauled: Vector3 | null = null;
@@ -419,7 +428,7 @@ export class Person {
       case 'call': this.facing = null; this.actUntil = t + 9 + r() * 9; this.look = 'worried'; break;
       case 'refuge': this.goal = new Vector3(Math.sign(this.position.x || 1) * (RAIL_X - 0.7), 0, this.position.z + (r() - 0.5) * 10); this.actUntil = t + 14; this.look = 'worried'; break;
       case 'cower': this.actUntil = t + 2.5 + r() * 3; this.look = 'brace'; break;
-      case 'blaze': this.actUntil = t + 2.6 + 2.4 * r(); this.look = 'fear'; this.voice = 1; break;
+      case 'blaze': this.actUntil = t + 2.2 + 2 * r(); this.look = 'fear'; this.voice = 1; break;
     }
   }
 
@@ -612,6 +621,7 @@ export class Person {
     else r.still += dt;
     this.look = this.brain.thrown && r.landed < 0 ? 'fear' : this.conscious ? 'pain' : 'out';
     this.settle();
+    if (this.burning) return; // the road smothers it; they stay down until it has
     if (r.landed < 0 || !this.conscious || r.still < 1 + 3 * this.brain.injury || r.age > 200) return;
     // Head ahead when face down, behind when face up: that is how the captured people got up.
     d.subVectors(r.p[1], r.p[0]); this.riseUp = r.faceUp; if (r.faceUp) d.negate();

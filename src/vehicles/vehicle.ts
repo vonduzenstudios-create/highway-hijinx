@@ -76,6 +76,9 @@ const UNSPRUNG = 34;
 const FULL = 17;
 const SAG = 0.075, DAMPER = 4200, GRIP = 0.95, SLIDE_GRIP = 0.72, GRAVITY = 9.81;
 
+/** Steering the player's hands do not show, radians at the wheels. */
+const SLACK = 0.002;
+
 export class Vehicle {
   readonly spec: VehicleSpec;
   readonly lattice: Lattice;
@@ -93,6 +96,9 @@ export class Vehicle {
   readonly velocity = new Vector3();
   readonly forward = new Vector3(0, 0, 1);
   readonly up = new Vector3(0, 1, 0);
+  /** How far the steering wheel and the hands on it are seen turned: `controls.steer`, but calm in the player's car. */
+  helm = 0;
+  private grasp = 0;
   /** Felt acceleration (smoothed), world space. Drives how occupants are thrown about. */
   readonly accel = new Vector3();
   speed = 0;
@@ -308,6 +314,13 @@ export class Vehicle {
 
   /** Runs after the physics step. */
   postStep(dt: number): void {
+    // Hands seen from the driver's seat make no twitchy little corrections: small ones are not shown, the rest smoothly.
+    // At speed the wheels are moved harder than a person would, to keep the car from swinging. That is toned down too.
+    if (this.pilot === 'player') {
+      const s = this.controls.steer * (1 - 0.6 * Math.max(0, Math.min(1, (this.speed - 4) / 12))), d = s - this.grasp;
+      if (Math.abs(d) > SLACK) this.grasp = s - Math.sign(d) * SLACK;
+      this.helm += (this.grasp - this.helm) * (1 - Math.exp(-dt / 0.12));
+    } else this.helm = this.grasp = this.controls.steer;
     if (!this.driven) {
       this.readFrame();
       this.velocity.set(0, 0, 0);
@@ -472,7 +485,7 @@ export class Vehicle {
    */
   private runOver(w: Wheel, o: SoftBody, hub: Vector3, vx: number, vz: number, fx: number, fz: number, h: number): void {
     if (o.mass < 1) return;
-    if (o.prism) { this.climb(w, o, hub, vx, vz, fx, fz, h); return; }
+    if (o.hull) { this.climb(w, o, hub, vx, vz, fx, fz, h); return; }
     const R = this.spec.wheelRadius, cy = R + w.rise, { x, v } = o, soft = Math.min(1, o.mass / 8), most = o.kind === 'debris' ? SHEET : BLOW;
     let touched = false, jx = 0, jy = 0, jz = 0;
     // Tread meets tread across its full width, so a tyre that stands is squeezed, not tipped over.

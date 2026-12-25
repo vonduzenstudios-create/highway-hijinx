@@ -1,6 +1,6 @@
 import {
   BoxGeometry, CanvasTexture, CapsuleGeometry, CatmullRomCurve3, Color, ConeGeometry, CylinderGeometry, DoubleSide, Group, LatheGeometry, Mesh, MeshPhysicalMaterial,
-  MeshStandardMaterial, PlaneGeometry, RepeatWrapping, SphereGeometry, SRGBColorSpace, TorusGeometry, TubeGeometry, Vector2, Vector3, type BufferGeometry, type Material, type Object3D, type Texture,
+  MeshStandardMaterial, PlaneGeometry, RepeatWrapping, SphereGeometry, SRGBColorSpace, TorusGeometry, TubeGeometry, Vector2, Vector3, BufferGeometry, Float32BufferAttribute, type Material, type Object3D, type Texture,
 } from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { mulberry } from '../core/context';
@@ -299,9 +299,9 @@ export function safe(): Object3D {
   return g;
 }
 
-/** A steel kicker for a skate park: two sheets on a frame of square tube. The faces must stay where `prism` in the catalog has them. */
-export function skateRamp({ half, long, high }: { half: number; long: number; high: number }): Object3D {
-  const base = -(high - 0.06) / 3 - 0.03, top = base + high, slope = Math.hypot(long, high), tilt = Math.atan2(high, long), T = 0.004, g = new Group();
+/** An aluminium funbox for a skate park: sheets sloping up on all four sides. Its faces must stay where `hull` in the catalog has them. */
+export function skateRamp({ floor: [X, Z], top: [U, W], high }: { floor: [number, number]; top: [number, number]; high: number }): Object3D {
+  const base = -(high - 0.06) / 3 - 0.03, peak = base + high, g = new Group();
   const worn = paint(512, 512, (c, r) => {
     c.fillStyle = '#84878a'; c.fillRect(0, 0, 512, 512);
     // Rain has run down it, wheels and boards have polished it along the slope.
@@ -311,30 +311,27 @@ export function skateRamp({ half, long, high }: { half: number; long: number; hi
     // Rivets along the edges.
     for (const x of [14, 498]) for (let y = 20; y < 512; y += 59) { c.fillStyle = 'rgba(20,20,22,.6)'; c.beginPath(); c.arc(x + 1, y + 1.5, 5, 0, 7); c.fill(); c.fillStyle = '#a4a7aa'; c.beginPath(); c.arc(x, y, 4, 0, 7); c.fill(); }
   });
-  const sheet = std(worn ? 0xffffff : 0x84878a, 0.46, 0.75, { map: worn }), frame = gloss(0xd2541a, 0.42, 0.35);
-  for (const s of [-1, 1]) {
-    const deck = mesh(box(half * 2, T, slope, 0.0015, 4), sheet, 0, (base + top) / 2 - (T / 2) * Math.cos(tilt), (s * long) / 2 - s * (T / 2) * Math.sin(tilt), 'deck');
-    deck.rotation.x = s * tilt; g.add(deck);
-  }
-  // Sides: rails, uprights and a brace, set in under the sheets.
-  const Q = 0.032, bars: BufferGeometry[] = [], bar = (x: number, a: [number, number], b: [number, number]) => {
-    const dz = b[0] - a[0], dy = b[1] - a[1];
-    bars.push(box(Q, Q, Math.hypot(dz, dy), 0.004, 1).rotateX(-Math.atan2(dy, dz)).translate(x, (a[1] + b[1]) / 2, (a[0] + b[0]) / 2));
+  const sheet = std(worn ? 0xffffff : 0x84878a, 0.46, 0.75, { map: worn, side: DoubleSide }), frame = gloss(0xd2541a, 0.42, 0.35);
+  const low = [[-X, base, -Z], [X, base, -Z], [X, base, Z], [-X, base, Z]], up = [[-U, peak, -W], [U, peak, -W], [U, peak, W], [-U, peak, W]];
+  /** A flat sheet through four corners, the first two at its foot. The scratches run up the slope. */
+  const plate = (a: number[], b: number[], c: number[], d: number[]) => {
+    const geo = new BufferGeometry(), wide = Math.hypot(b[0] - a[0], b[2] - a[2]), tall = Math.hypot(...[0, 1, 2].map((q) => (d[q] + c[q] - a[q] - b[q]) / 2)), inset = (1 - Math.hypot(c[0] - d[0], c[2] - d[2]) / wide) / 2;
+    geo.setAttribute('position', new Float32BufferAttribute([...a, ...b, ...c, ...d], 3));
+    geo.setAttribute('uv', new Float32BufferAttribute([0, 0, wide / 1.6, 0, ((1 - inset) * wide) / 1.6, tall / 1.6, (inset * wide) / 1.6, tall / 1.6], 2));
+    geo.setIndex([0, 1, 2, 0, 2, 3]); geo.computeVertexNormals();
+    return geo;
   };
-  const under = (z: number) => top - (Math.abs(z) / long) * high - T - Q * 0.56;
-  for (const x of [-1, 0, 1].map((k) => k * (half - Q / 2 - 0.004))) {
-    const end = long * 0.86;
-    bar(x, [-end, base + Q / 2], [end, base + Q / 2]);
-    for (const s of [-1, 1]) {
-      bar(x, [0, under(0)], [s * end, under(end)]);
-      for (const z of [0.3, 0.58]) bar(x, [s * long * z, base + Q], [s * long * z, under(long * z)]);
-      bar(x, [0, base + Q], [s * long * 0.3, under(long * 0.3)]);
-    }
-    bar(x, [0, base + Q], [0, under(0)]);
+  const next = (q: number) => (q + 1) % 4;
+  g.add(mesh(weld([...[0, 1, 2, 3].map((q) => plate(low[next(q)], low[q], up[q], up[next(q)])), plate(up[3], up[2], up[1], up[0])]), sheet, 0, 0, 0, 'deck'));
+  // Orange tube along the foot and up the corners, a bare steel rail round the top, and the frame that shows when it lies on its back.
+  const under = (p: number[], drop: number) => [p[0] * 0.985, p[1] - drop, p[2] * 0.985], bars: BufferGeometry[] = [];
+  for (const q of [0, 1, 2, 3]) bars.push(rod(under(low[q], -0.018), under(low[next(q)], -0.018), 0.018), rod(under(low[q], -0.012), up[q], 0.017));
+  for (const t of [-0.6, 0, 0.6]) {
+    bars.push(rod([t * X, base + 0.02, -Z * 0.97], [t * X, base + 0.02, Z * 0.97], 0.018), rod([-X * 0.97, base + 0.02, t * Z], [X * 0.97, base + 0.02, t * Z], 0.018));
+    bars.push(rod([t * U, base + 0.02, 0], [t * U, peak - 0.03, 0], 0.018));
   }
-  for (const z of [-0.86, -0.3, 0.3, 0.86]) bars.push(box(half * 2 - 0.02, Q, Q, 0.004, 1).translate(0, base + Q / 2, z * long));
   g.add(mesh(weld(bars), frame, 0, 0, 0, 'frame'));
-  g.add(mesh(rod([-half, top - 0.018, 0], [half, top - 0.018, 0], 0.021), steel(), 0, 0, 0, 'coping'));
+  g.add(mesh(weld([0, 1, 2, 3].map((q) => rod(up[q], up[next(q)], 0.02))), steel(), 0, 0, 0, 'coping'));
   return g;
 }
 

@@ -24,6 +24,8 @@ const FOUND = 9;
 const TOP = 58, TIRE = 0.25, SLOWEST = 36;
 /** Whoever has fallen behind puts the foot down: metres of gap at which that begins, and m/s for each metre more, up to a limit that is gone after so many seconds. */
 const BEHIND = 45, HURRY = 0.1, RUSH = 8, SPENT = 90;
+/** Metres in front of him from which the GPS warns of a patrol car. */
+const IN_FRONT = 30;
 
 /**
  * The police chase during the getaway drive. Sends the cars, shares out who does what, and decides how it ends.
@@ -50,6 +52,13 @@ export class Pursuit {
 
   /** Cars still able to chase. */
   get units(): number { return this.officers.reduce((n, o) => n + +!o.out, 0); }
+
+  /** Metres to the nearest patrol car that has got well in front of him, or null. */
+  get ahead(): number | null {
+    let m = Infinity;
+    for (const o of this.officers) if (!o.out && !o.stranded && o.gap < -IN_FRONT) m = Math.min(m, -o.gap);
+    return this.state === 'chase' && m < Infinity ? m : null;
+  }
 
   start(ctx: GameContext, quarry: Vehicle): void {
     this.clear(ctx);
