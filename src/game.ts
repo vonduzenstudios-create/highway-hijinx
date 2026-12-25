@@ -20,6 +20,8 @@ import { WindowThrower } from './throwing/window';
 import { DamageSystem } from './vehicles/damage';
 import { HAULS } from './vehicles/rig';
 import { POLICE } from './vehicles/spec';
+import { Ledger } from './shop/ledger';
+import type { Shop } from './shop/shop';
 import { gps } from './vehicles/carMaterial';
 import { Mirrors } from './vehicles/mirrors';
 import { Traffic } from './vehicles/traffic';
@@ -67,6 +69,15 @@ export class Game {
   /** Everything big that can come down the road. */
   readonly hauls = HAULS;
   readonly loot = LOOT;
+  /** Adds up what every round costs other people. */
+  readonly ledger = new Ledger();
+  /** The online store. Null for scripts that have everything anyway. */
+  shop: Shop | null = null;
+  /** The end of a round, and the moment he needs things to throw. For whoever keeps his money and his things. */
+  onSettle?: (round: number, busted: boolean) => void;
+  onSupply?: () => string | void;
+  /** After every round, before the next. Returns true to hold the next one until it calls `on`. */
+  onVisit?: (on: () => void) => boolean;
   /** Run order matters: drivers decide, traffic moves, then damage reads the contacts. */
   private systems: System[];
   /** What effects and sound listen to: live events, and recorded ones during the instant replay. */
@@ -98,7 +109,8 @@ export class Game {
     this.round = new RoundSystem({
       player: this.player, environment: this.environment, gfx: this.gfx, restart: () => this.reset(),
       traffic: this.traffic, fleet: this.traffic.fleet, items: this.items, drivers: this.drivers, wreckage, stage: this.stage,
-      wipe: () => { this.effects.clear(); this.audio.clear(); }, settle: (dt) => this.effects.render(this.ctx, dt),
+      wipe: () => { this.effects.clear(); this.audio.clear(); }, drift: (dt) => this.effects.render(this.ctx, dt),
+      settle: (round, busted) => this.onSettle?.(round, busted), supply: () => this.onSupply?.(), visit: (on) => this.onVisit?.(on) ?? false,
     });
     this.drive = this.round.drive = new Drive({ environment: this.environment, traffic: this.traffic });
     this.drive.window = this.window; this.drive.chase = this.pursuit;
@@ -113,6 +125,7 @@ export class Game {
 
   async init(): Promise<void> {
     await this.gfx.init();
+    this.ledger.listen(this.ctx.events, () => this.round.enabled);
     this.ctx.events.heardBy.push(this.stage.effects, this.stage.audio);
     const hears = (events: EventBus): GameContext => Object.create(this.ctx, { events: { value: events } });
     for (const s of this.systems) await s.init?.(s === this.effects ? hears(this.stage.effects) : s === this.audio ? hears(this.stage.audio) : this.ctx);
@@ -139,6 +152,7 @@ export class Game {
     // The world holds its breath during the instant replay, and recorded frames are drawn instead.
     const step = this.round.replaying ? this.round.replay(this.ctx, realDt) : this.simulate(realDt * this.ctx.timeScale);
     for (const s of this.systems) s.render?.(this.ctx, step, realDt);
+    if (!this.round.replaying) this.ledger.watch(this.ctx.vehicles, step);
     this.seat(realDt);
     if (draw) this.gfx.draw();
   }
@@ -175,5 +189,6 @@ export class Game {
     this.tricks.clear(this.ctx);
     this.effects.clear();
     this.audio.clear();
+    this.ledger.clear();
   }
 }

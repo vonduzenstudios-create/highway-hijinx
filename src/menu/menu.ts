@@ -43,11 +43,9 @@ export class Menu {
     const levels = this.choice('Graphics', 'level', LEVELS, () => this.settings.level, (level) => this.change({ level, fps: rateFor(level) }));
     // Joins the sign once every weather can be seen.
     void this.choice('Weather', 'weather', WEATHER, () => this.settings.weather, (w) => this.change({ weather: w }));
-    const meter = el('input'); meter.type = 'checkbox'; meter.checked = this.settings.meter;
-    meter.addEventListener('change', () => this.change({ meter: meter.checked }));
     const help = el('dl');
     for (const [k, v] of HELP) help.append(el('dt', '', k), el('dd', '', v));
-    const sign = el('main', 'mn-sign', this.title, this.go, levels, this.note, this.rates, el('label', 'mn-tick', meter, 'Show frame rate while playing'), help);
+    const sign = el('main', 'mn-sign', this.title, this.go, levels, this.note, this.rates, this.tick('meter', 'Show frame rate while playing'), this.tick('free', 'Free play: throw anything, no shopping'), help);
     this.root.append(sign);
     document.body.append(this.root);
     document.body.classList.add('paused');
@@ -79,6 +77,12 @@ export class Menu {
   private show(): void {
     this.note.textContent = LEVELS.find(([l]) => l === this.settings.level)![2];
     for (const i of this.rates.querySelectorAll('input')) i.checked = i.value === String(this.settings.fps);
+  }
+
+  private tick(key: 'meter' | 'free', text: string): HTMLElement {
+    const i = el('input'); i.type = 'checkbox'; i.checked = this.settings[key];
+    i.addEventListener('change', () => this.change({ [key]: i.checked }));
+    return el('label', 'mn-tick', i, text);
   }
 
   /** A row of choices, one of them picked. */
