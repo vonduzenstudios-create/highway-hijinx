@@ -5,6 +5,14 @@ import { HAZE } from './sky';
 
 let done = false;
 
+/**
+ * True for not-a-number. Asks for the bits: `x != x` and `!(x < y)` say the same, but graphics drivers may assume
+ * that numbers are numbers and drop such tests, and then broken pixels reach the screen as black squares.
+ */
+export const BROKEN = /* glsl */ `
+bool hhBroken(vec4 c) { return any(greaterThan(floatBitsToUint(c) & 0x7fffffffu, uvec4(0x7f800000u))); }
+`;
+
 /** Replaces text that must be there, so a new version of three cannot quietly undo a change. */
 function swap(chunk: string, from: string, to: string): string {
   const s = (ShaderChunk as Record<string, string>)[chunk];
@@ -19,7 +27,7 @@ export function patchChunks(): void {
   const C = ShaderChunk as Record<string, string>;
   const { under, halfWidth, reach } = BRIDGE;
   // The road bends on a drive. Shadow maps are drawn from the straight world, and looked up there, so their shaders go without.
-  C.common += BEND;
+  C.common += BEND + BROKEN;
   for (const [k, s] of Object.entries(ShaderLib)) if (!['depth', 'distance', 'shadow'].includes(k)) (s.uniforms as Record<string, object>).hhRoad = ROAD_BEND;
   C.project_vertex = swap('project_vertex', 'mvPosition = modelViewMatrix * mvPosition;', `float hhRoadZ = (modelMatrix * mvPosition).z;
     mvPosition = modelViewMatrix * mvPosition; mvPosition.xyz += mat3(viewMatrix) * hhBend(hhRoadZ);`);
@@ -30,8 +38,10 @@ export function patchChunks(): void {
   C.fog_fragment = `#ifdef USE_FOG
     vec3 hhFd = normalize(vFogDir);
     float fogFactor = 1. - exp(-fogDensity * max(0., vFogDepth - 8.));
-    gl_FragColor.rgb = mix(gl_FragColor.rgb, hhHaze(normalize(vec3(hhFd.x, max(0., hhFd.y), hhFd.z))), fogFactor);
+    gl_FragColor.rgb = mix(gl_FragColor.rgb, hhHaze(normalize(vec3(hhFd.x + 1e-5, max(0., hhFd.y), hhFd.z))), fogFactor);
   #endif`;
+  // Where a leaf fills the pixels around, its cover does not change and three divides by zero.
+  C.alphatest_fragment = swap('alphatest_fragment', 'alphaTest + fwidth( diffuseColor.a )', 'alphaTest + max(1e-4, fwidth(diffuseColor.a))');
   // Skylight does not reach under the bridge. The share of open sky lost to the deck above.
   C.lights_pars_begin += /* glsl */ `
     float hhBridgeShade(vec3 w) {
@@ -85,6 +95,6 @@ export function patchChunks(): void {
     reflectedLight.indirectSpecular = hhSky * .04;
   #else\n${C.lights_fragment_begin}\n#endif`;
   for (const k of ['lights_fragment_maps', 'lights_fragment_end']) C[k] = `#ifndef HH_MATTE\n${C[k]}\n#endif`;
-  // A mirror-like highlight can overflow the picture and turn black. Keep every pixel finite.
-  C.opaque_fragment += '\n gl_FragColor.rgb = clamp(gl_FragColor.rgb, vec3(0.), vec3(90.)); if (gl_FragColor.r != gl_FragColor.r) gl_FragColor.rgb = vec3(90.);';
+  // A mirror-like highlight can overflow the picture, and a slip in the lighting can give no number at all. Keep every pixel finite.
+  C.opaque_fragment += '\n if (hhBroken(gl_FragColor)) gl_FragColor = hhBroken(diffuseColor) ? vec4(vec3(.05), opacity) : vec4(diffuseColor.rgb * .4, diffuseColor.a);\n gl_FragColor.rgb = clamp(gl_FragColor.rgb, vec3(0.), vec3(90.));';
 }
