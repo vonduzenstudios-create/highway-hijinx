@@ -44,6 +44,8 @@ Work is split across parallel threads. Stay in your folders. If you need a chang
 - The GPU bends the visible body: every vertex stores its place in the grid (`aLatt`), and node positions arrive in one float texture, a row per car. Any mesh in the car frame works if it has `aLatt` from `latticeCoords()`. On the CPU, `vehicle.deform(x, y, z)` gives the same answer.
 - Thrown objects are `rigid`: they answer contacts as a whole, all touching points solved together, so rebound equals `restitution`. Old overlap is eased out without adding speed.
 - Wheels touch loose objects in `Vehicle.runOver()`: the tyre squashes, climbs with its tread (`Wheel.rise`) and presses the thing into the road. `round` items (tyres) get past the `flimsy` skin at the front and are what launches cars. Measured at 24 to 30 m/s with a tyre in a wheel's path: about 1 in 6 cars rolls over, 4 in 10 lift a wheel over half a metre.
+- A `prism` (`prism.ts`) gives an item true flat faces. Wheels climb them in `Vehicle.climb()`, and the car's frame rides on them (`solveRamp`), as long as the item lies lower than the car's middle. The skate ramp uses it. Measured with 28 m/s: a bit over half the cars that meet it roll over, all lift a wheel over half a metre, 9 in 10 over a metre. A sedan at 29 m/s flies about 36 m off a slope like a tow truck's, as one did in reality.
+- The 95 kg safe rolls about 3 in 100 cars that hit it. That is right: it is 6% of a car's weight, too tall to climb and gets pushed along, so it takes 2 m/s off the car and lifts nothing.
 - Contacts between a hard object and a car have no bounce of their own. Adding it pumps energy into pinned objects until positions become NaN.
 - Car into car, checked at closing speeds of 15 to 45 m/s: noses shorten by 0.3 to 1.1 m and end speeds follow momentum. Keep it that way when tuning.
 - Worked metal hardens (`HARDEN`), and the first half metre at each end is soft (`TIP`), so a narrow object bites in and a wall does not.
@@ -85,6 +87,7 @@ Work is split across parallel threads. Stay in your folders. If you need a chang
 
 ## How items, effects and sound work
 - An item is rigid. `crush` (newtons) makes it soft metal: `Item.crumple()` turns the energy of a blow into a dent, in the model and in its collision spheres. `sheds` names model parts that fly off, `breakAt` and `breaks` split it with `fracture.ts`, `spill` is what leaks out. Pieces over about a kilo stay real physics items (`id: 'piece'`), lighter ones go to `Effects`.
+- `level` items leave the hands flat. `seenFrom` is how close drivers must be to make a thing out on the road; without it they steer round the ramp in time and nobody flies.
 - Copies of an item share shapes and materials (`stock.ts`). Broken pieces look like normal objects but are drawn in one batch per material (`rubble.ts`); `Effects.render()` syncs them last.
 - `Tray` photographs each item in the real scene at start, which also gets its shaders ready. An item that spills on a car adds a `Splat` to `vehicle.splats`.
 - `Effects` owns everything small: `Chunks` and `Shards` (`debris.ts`), `Smoke` and `Sparks` (`smoke.ts`), `Marks` on the road (`marks.ts`). Smoke is lit by the scene's sun, so give `color` as the colour of the stuff itself.
@@ -99,6 +102,7 @@ Work is split across parallel threads. Stay in your folders. If you need a chang
 ## How drivers work
 - `DriverBrain` drives. `Person` is the same human's body and will: in the seat, climbing out, on foot, knocked down (`Ragdoll`) or getting up. Both run without a DOM. `DriverFigures` turns a `Person` into a pose and draws it.
 - Until something is thrown (`unrest` false) people drive well and never crash. After that they misread stopped cars, look away and follow too closely, which is what makes pile-ups. Tune with `looms`, `headway` and the lapses, and measure: one throw should wreck 6 to 7 cars in 15 seconds on average, and calm traffic none.
+- `steerTo()` aims from where the car is about to be (`LAG`), because a car answers the wheel later the faster it goes. Without that, cars above 30 m/s weave until they hit the side. People wrench the wheel only for something in their own way: a thrown thing, or a crash in their lane or coming into it. A crash in the next lane makes them brake, further off they only look.
 - `brain.dodge()` is the fright: eyes lock on the thing ('notice'), then foot and hands go ('panic'), usually too late. `driverReacted` reports the moments, `voice` the cries.
 - A pose is one rotation per bone, relative to rest, in the person's own frame (`people/rig.ts`). `SeatedBody` is springs and arm reaches driven by `vehicle.accel`; `FootBody` plays motion capture with reaches on top. To reuse the bodies elsewhere, start from `Crowd` (`load()`, `draw(figures, camera)`).
 - To replay: `drivers.capture()` after each drawn frame, then set `drivers.replay = { a, b, t }`. `drivers.eyes()` gives a driver's view and `drivers.pointOfView` hides that driver's head.
@@ -107,6 +111,7 @@ Work is split across parallel threads. Stay in your folders. If you need a chang
 - `eject.ts` throws people out of the car: through the windscreen when the car has no airbag, or the window beside them when it rolls or is struck. It needs a hard crash and someone who sits loosely (`drivers.ejectOdds`, 0.08; set it to 1 to see it in nearly every pile-up). `Cabin` is the inside of the car around them until they are clear, then the `Ragdoll` flies, hits cars and `Wall`s and lies still. Events: `driverEjected` at the glass, `bodyLanded`. `drivers.body(car, position)` gives the chest of anyone outside their car, live or in a replay.
 - `people/glasses.ts` holds the glasses and their flight. `airbagHitFace` tells when the bag lands and whether glasses came off; `drivers.hasGlasses(car)` who set out with some.
 - For 0.9 s after an airbag fires, `capture()` also keeps steps of 5 ms (`fine`), and playback uses `ctx.time` to find them, so very slow motion stays smooth.
+- Hair swings in a crash (`hhFlesh` in `crowd.ts`) only where it hangs free, and stops at the head and clothes. The limits are in the fourth numbers of position and normal, and skin under hair is sunk; both come from `scripts/people/hair.py`. A person without that step does not load.
 - `scripts/people` builds the assets; read its README first.
 
 ## How a round works

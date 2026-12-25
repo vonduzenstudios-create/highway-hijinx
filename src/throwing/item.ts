@@ -46,7 +46,7 @@ export class Item {
     this.off = new Float64Array(n * 3);
     this.body = new SoftBody({
       kind: 'item', rest, mass: new Array(n).fill(def.mass / n), radius: def.spheres.map((s) => s[3]), beams,
-      rigid: true, round: def.round, friction: def.friction, restitution: def.restitution, owner: this,
+      rigid: true, round: def.round, prism: def.prism, friction: def.friction, restitution: def.restitution, owner: this,
     });
     this.first = rest;
     this.cov = [0, 1, 2].map((a) => rest.reduce((s, v, i) => (i % 3 === a ? s + v * v : s), 0) || 1);

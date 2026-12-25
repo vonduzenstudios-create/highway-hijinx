@@ -39,10 +39,13 @@ export class DriverSystem implements System {
         // Heads turn on both sides of the road. Whether to brake is up to what each driver then sees.
         if (b.car === e.vehicle || d > 70) continue;
         b.startle(ctx, e.point, false);
-        // A crash right beside or ahead of them makes some jerk the wheel without looking where to.
+        // A crash ahead makes some jerk the wheel without looking where to, if it is in their way or coming
+        // into it. In the next lane it makes them hit the brakes. Further off there is nothing to get away from.
         const ahead = (e.point.z - b.car.position.z) * b.car.dir;
-        if (b.car.dir === e.vehicle.dir && ahead > -3 && ahead < 32 && ctx.random() < 0.75 - 0.4 * b.traits.attention)
-          b.dodge(ctx, e.vehicle.position, e.point.x, Math.max(0.4, ahead / Math.max(5, b.car.speed)), 0.8);
+        if (b.car.dir !== e.vehicle.dir || ahead < -3 || ahead > 32 || ctx.random() > 0.75 - 0.4 * b.traits.attention) continue;
+        const seconds = Math.max(0.4, ahead / Math.max(5, b.car.speed)), x = e.point.x + e.vehicle.velocity.x * Math.min(1, seconds);
+        const aside = Math.min(Math.abs(x - b.car.position.x), Math.abs(e.point.x - b.car.position.x));
+        if (aside < 4.4) b.dodge(ctx, e.vehicle.position, x, seconds, aside < 2.6 ? 0.8 : 0);
       }
     });
     const hit = (v: Vehicle, impulse: number, at: Vector3) => {

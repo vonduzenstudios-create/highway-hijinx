@@ -30,7 +30,7 @@ export class Hand {
     }
     const h = this.held;
     if (!h || !def) return;
-    const { size, mass } = def, near = 0.62 + size * 2.4, strain = charge * Math.min(1, mass / 40);
+    const { mass, held: size = def.size } = def, near = 0.62 + size * 2.4, strain = charge * Math.min(1, mass / 40);
     if (this.kick < 0.12) this.lift = Math.min(1, this.lift + dt / 0.38);
     const up = 1 - (1 - this.lift) ** 3, t = performance.now() / 1000, breath = Math.sin(t * 1.7) * 0.004;
     h.visible = show && this.kick < 0.12;
