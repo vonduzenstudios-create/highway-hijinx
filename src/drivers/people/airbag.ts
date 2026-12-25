@@ -34,6 +34,13 @@ export function bagAt(s: number, out: BagShape): BagShape {
   return out;
 }
 
+/** The one beside the driver comes out of the dashboard: bigger, as it has further to go, and a little later. */
+export function bigBagAt(s: number, out: BagShape): BagShape {
+  bagAt(s * 0.82, out);
+  out.depth *= 1.42; out.radius *= 1.12;
+  return out;
+}
+
 /** How far the front of an untouched bag stands out at a place on it. */
 export function bagFront(b: BagShape, x: number, y: number): number {
   const u = (x * x + (y - LIFT + b.sag) ** 2) / Math.max(1e-6, b.radius * b.radius);

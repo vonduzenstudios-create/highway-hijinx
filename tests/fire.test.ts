@@ -79,11 +79,12 @@ describe('a petrol bomb', () => {
     for (let seed = 1; seed <= 6; seed++) {
       const { ctx, cars: [v], drivers, run, smash } = road(seed, [1, -60, 27]), witness = new Witness(), stages: [string, number][] = [];
       witness.listen(ctx.events, () => ctx.time);
-      ctx.events.on('personBurns', (e) => stages.push([e.stage, ctx.time]));
+      // Passengers have their own test.
+      ctx.events.on('personBurns', (e) => { if (!e.seat) stages.push([e.stage, ctx.time]); });
       run(() => false, 0.5);
       smash(v.toWorld(0.3, 1, 1.2), v);
       const p: Person = drivers.driverOf(v)!;
-      const watch = () => { witness.watch(ctx.time, (c, out) => c === v && p.state !== 'seat' && (out.copy(p.position), true)); return false; };
+      const watch = () => { witness.watch(ctx.time, (c, out, seat) => c === v && !seat && p.state !== 'seat' && (out.copy(p.position), true)); return false; };
       expect(run(() => v.alight > 0.5, 1)).toBe(true);
       expect(run(() => p.out || watch(), 12), `seed ${seed} gets out`).toBe(true); came++;
       if (!run(() => p.burning || watch(), 2)) { expect(p.char).toBe(0); continue; }
@@ -97,10 +98,38 @@ describe('a petrol bomb', () => {
       expect(p.fire).toBe(0); expect(p.char).toBeGreaterThan(0.4); expect(p.conscious).toBe(true);
       expect(Math.abs(p.position.x)).toBeLessThan(RAIL_X);
       const what = witness.pick(0, ctx.time)!;
-      expect(what.strike.car).toBe(v); expect(what.burns).toHaveLength(1);
-      expect(what.burns[0].down).toBeCloseTo(stages[1][1], 5); expect(witness.waiting(ctx.time + 2)).toBe(false);
+      expect(what.strike.car).toBe(v); const own = what.burns.filter((b) => !b.seat);
+      expect(own).toHaveLength(1);
+      expect(own[0].down).toBeCloseTo(stages[1][1], 5); expect(witness.waiting(ctx.time + 2)).toBe(false);
     }
     expect(came).toBe(6); expect(burnt).toBeGreaterThan(1);
+  });
+
+  it('drives passengers out too, each by their own door, and every one who burns puts it out', () => {
+    let cars = 0, burnt = 0;
+    for (let seed = 1; cars < 4; seed++) {
+      const { ctx, cars: [v], drivers, run, smash } = road(seed, [1, -60, 27]), witness = new Witness(), stages = new Map<number, string[]>();
+      run(() => false, 0.1);
+      const riders = drivers.riders.get(v);
+      if (!riders) continue;
+      cars++;
+      witness.listen(ctx.events, () => ctx.time);
+      ctx.events.on('personBurns', (e) => stages.set(e.seat!, [...(stages.get(e.seat!) ?? []), e.stage]));
+      smash(v.toWorld(0.3, 1, 1.2), v);
+      const all = [...drivers.everyone()];
+      expect(run(() => all.every((p) => p.out), 14), `seed ${seed} gets out`).toBe(true);
+      for (const p of riders) expect(Math.sign(v.toLocal(p.position, new Vector3()).x), `seed ${seed}`).toBe(p.place.side);
+      run(() => { witness.watch(ctx.time, (_, out, seat) => { const p = all.find((q) => q.place.index === seat)!; out.copy(p.position); return p.out; }); return false; }, 22);
+      for (const p of all) {
+        expect(p.burning).toBe(false);
+        const s = stages.get(p.place.index) ?? [];
+        expect(p.char > 0).toBe(s.length > 0);
+        if (s.length) { expect(s[0]).toBe('alight'); expect(s[s.length - 1]).toBe('out'); if (p.place.index) burnt++; }
+      }
+      expect(new Set(witness.burns.map((b) => b.seat)).size).toBe(witness.burns.length); expect(witness.burns).toHaveLength(stages.size);
+      expect(witness.waiting(ctx.time + 2)).toBe(false);
+    }
+    expect(burnt).toBeGreaterThan(0);
   });
 });
 

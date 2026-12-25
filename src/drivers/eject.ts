@@ -34,19 +34,21 @@ const DASH = 0.24;
 const l = new Vector3(), a = new Vector3(), b = new Vector3(), turn = new Matrix4(), q = new Quaternion();
 
 export type WayOut = 'windshield' | 'left' | 'right';
+type Seat = readonly [number, number, number];
 
 /**
  * Which way someone would leave a car right now, and how hard they are pushed that way: 1 is just
  * enough. Null if they stay in. `rush` is how much faster than the car they are still going, `spin`
- * how the car turns, both in the world.
+ * how the car turns, both in the world. `seat` is where they sit.
  */
-export function wayOut(v: Vehicle, rush: Vector3, spin: Vector3): { way: WayOut; force: number } | null {
-  const s = v.spec, side = Math.sign(s.seat[0]) || 1, along = rush.dot(v.forward);
+export function wayOut(v: Vehicle, rush: Vector3, spin: Vector3, seat: Seat = v.spec.seat): { way: WayOut; force: number } | null {
+  const s = v.spec, side = Math.sign(seat[0]) || 1, along = rush.dot(v.forward);
   // An airbag fills the way to the windscreen, and holds back all but the fastest.
   const front = along / (v.airbags ? BAGGED : FRONT);
-  if (front > 1 && v.up.y > 0.6) return { way: 'windshield', force: front };
+  // Whoever sits behind has the front seats in the way.
+  if (front > 1 && v.up.y > 0.6 && seat[2] > s.seat[2] - 0.3) return { way: 'windshield', force: front };
   // Nobody leaves through a window that lies on the road.
-  if (v.toWorld(side * s.width / 2, (s.beltY + s.height) / 2, s.seat[2], a).y < 0.8) return null;
+  if (v.toWorld(side * s.width / 2, (s.beltY + s.height) / 2, seat[2], a).y < 0.8) return null;
   const out = l.set(side, 0, 0).transformDirection(v.matrix), over = Math.abs(spin.dot(v.forward));
   // A turning car throws them clear only while that side is on its way up or over.
   const force = Math.max(rush.dot(out) / SIDE, v.up.y < 0.75 && out.y > 0.1 ? over / ROLL : 0);
@@ -63,16 +65,16 @@ export class Cabin implements Block {
   private time = 0;
   /** Lower and upper edge of the opening, in the car's frame, wherever they have been bent to. */
   private sill = new Vector3(); private top = new Vector3();
-  constructor(readonly car: Vehicle, readonly way: WayOut) { this.measure(); }
+  constructor(readonly car: Vehicle, readonly way: WayOut, private seat: Seat = car.spec.seat) { this.measure(); }
   get velocity(): Vector3 { return this.car.velocity; }
   private get side(): number { return this.way === 'left' ? 1 : -1; }
 
   private measure(): void {
     const v = this.car, s = v.spec, w = s.width / 2 - 0.04;
     if (this.way === 'windshield') {
-      v.toLocal(v.deform(s.seat[0], s.cowlY, s.cowl, a), this.sill); v.toLocal(v.deform(s.seat[0], s.height, s.roofFront, a), this.top);
+      v.toLocal(v.deform(this.seat[0], s.cowlY, s.cowl, a), this.sill); v.toLocal(v.deform(this.seat[0], s.height, s.roofFront, a), this.top);
     } else {
-      v.toLocal(v.deform(this.side * w, s.beltY, s.seat[2], a), this.sill); v.toLocal(v.deform(this.side * (w - 0.12), s.height, s.seat[2], a), this.top);
+      v.toLocal(v.deform(this.side * w, s.beltY, this.seat[2], a), this.sill); v.toLocal(v.deform(this.side * (w - 0.12), s.height, this.seat[2], a), this.top);
     }
     // A flattened roof still lets them through: glass and pillars give way.
     this.top.y = Math.max(this.top.y, this.sill.y + 0.42);
@@ -119,8 +121,8 @@ export class Cabin implements Block {
 }
 
 /** Someone who a moment ago sat in this car, as a body going `rush` faster than it. */
-export function thrownFrom(v: Vehicle, way: WayOut, rush: Vector3, spin: Vector3, random: () => number): Ragdoll {
-  const [x, y, z] = v.spec.seat, side = way === 'left' ? 1 : -1, front = way === 'windshield', r = () => random() - 0.5;
+export function thrownFrom(v: Vehicle, way: WayOut, rush: Vector3, spin: Vector3, random: () => number, seat: Seat = v.spec.seat): Ragdoll {
+  const [x, y, z] = seat, side = way === 'left' ? 1 : -1, front = way === 'windshield', r = () => random() - 0.5;
   // The glass takes a little of the speed and, being raked, sends them upward.
   const go = rush.clone().multiplyScalar(0.88);
   if (front) go.y = Math.max(go.y, 0) + 2.8 + 1.6 * random();

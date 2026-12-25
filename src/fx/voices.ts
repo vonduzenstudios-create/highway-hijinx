@@ -76,7 +76,7 @@ function fit(kind: Kind, long: number, seconds: number): number {
 }
 
 interface Mouth {
-  s: Stretch; x: Float32Array; key: object; car?: Vehicle; at: Vector3; mine: boolean; bent: number; stretch: number; loud: number;
+  s: Stretch; x: Float32Array; key: object; car?: Vehicle; seat: number; at: Vector3; mine: boolean; bent: number; stretch: number; loud: number;
   /** Game seconds since the recording's start; negative while waiting to begin. */
   clock: number;
   /** Audio time of the next grain. */
@@ -87,7 +87,7 @@ interface Mouth {
 const MOUTHS = 7, AHEAD = 0.11, LOUD: Record<Kind, number> = { gasp: 0.5, groan: 0.55, shout: 1, line: 1.5, laugh: 1.35, scream: 1.25, panic: 1.25 };
 const P = new Vector3();
 
-/** Everyone currently crying out. One voice per car, following it, in game time. */
+/** Everyone currently crying out. One voice per person, following their car, in game time. */
 export class Voices {
   private clips = new Map<string, Float32Array>();
   private mouths: Mouth[] = [];
@@ -97,7 +97,7 @@ export class Voices {
 
   cry(ctx: GameContext, ac: AudioContext, out: AudioNode, wet: AudioNode, e: Cry): void {
     const take = choose(e.kind, e.pitch, e.seconds, e.seed ?? this.count++ * 7919), x = take && this.clips.get(take.name), d = e.position.distanceTo(ctx.camera.position);
-    if (e.vehicle) for (const m of this.mouths.filter((q) => q.car === e.vehicle)) this.hush(ac, m);
+    if (e.vehicle) for (const m of this.mouths.filter((q) => q.car === e.vehicle && q.seat === (e.seat ?? 0))) this.hush(ac, m);
     if (!take || !x || d > 90) return;
     const loud = LOUD[e.kind] / Math.max(9, d);
     if (this.mouths.length >= MOUTHS) {
@@ -112,7 +112,7 @@ export class Voices {
     // The scream has to land when the washing machine does, so join late or wait.
     const clock = e.kind === 'panic' ? take.peak - e.seconds : 0;
     const m: Mouth = {
-      s: new Stretch(x, Math.max(0, clock) * RATE), x, key: e, car: e.vehicle, at: e.position.clone(), mine: d < 1.2, clock, t: 0, loud, air, gain, pan,
+      s: new Stretch(x, Math.max(0, clock) * RATE), x, key: e, car: e.vehicle, seat: e.seat ?? 0, at: e.position.clone(), mine: d < 1.2 && !e.seat, clock, t: 0, loud, air, gain, pan,
       bent: Math.max(0.84, Math.min(1.19, e.pitch / take.pitch)), stretch: fit(e.kind, x.length / RATE, e.seconds),
     };
     if (m.car) m.at.copy(m.car.toLocal(m.at, new Vector3()));

@@ -20,6 +20,8 @@ export interface Angle {
   rides?: boolean;
   /** Set for the driver's own view. */
   seat?: Strike;
+  /** Filmed from the seat beside the driver of this car, so nobody else can be in it. */
+  beside?: Vehicle;
 }
 
 /** Slows to `slow` around the moment `key` and picks up again after. */
@@ -32,7 +34,7 @@ const middle = (v: Vehicle, out: Vector3) => v.toWorld(0, v.spec.height * 0.5, 0
 const follow = (dt: number, rate: number) => (dt <= 0 ? 1 : Math.min(1, dt * rate));
 
 /** What the drivers module offers for looking out of someone's eyes, once it does. */
-export interface Eyes { /** The chest of someone outside their car, live or replayed. */ body?(v: Vehicle, position: Vector3): boolean; eyes?(v: Vehicle, position: Vector3, rotation: Quaternion): boolean; pointOfView?: Vehicle | null }
+export interface Eyes { /** The chest of someone outside their car, live or replayed. */ body?(v: Vehicle, position: Vector3, seat?: number): boolean; eyes?(v: Vehicle, position: Vector3, rotation: Quaternion): boolean; pointOfView?: Vehicle | null; vacant?: Vehicle | null }
 
 /** Riding down with the thing that was thrown. */
 function falling(s: Strike, tape: Tape): Angle {
@@ -129,7 +131,7 @@ function impact(m: Smash, tape: Tape, high: boolean, sun: Vector3): Angle {
 function airbag(b: Bang, tape: Tape, people: Eyes): Angle {
   const v = b.car, [x, y, z] = v.spec.seat, head = new Vector3(), face = new Quaternion(), aim = new Vector3(), side = new Vector3();
   return {
-    name: 'Airbag', rides: true, from: Math.max(tape.first(b.t), b.t - 0.25), to: Math.min(tape.end, b.t + 0.75),
+    name: 'Airbag', rides: true, beside: v, from: Math.max(tape.first(b.t), b.t - 0.25), to: Math.min(tape.end, b.t + 0.75),
     // Slowest while the face is in the bag, still slow while the glasses tumble away.
     pace: (t) => 0.3 - 0.255 * smooth((t - b.t + 0.1) / 0.09) + 0.035 * smooth((t - b.t - 0.07) / 0.05) + 0.22 * smooth((t - b.t - 0.24) / 0.25),
     look(t, dt, out) {
@@ -161,7 +163,7 @@ function flung(f: Flight, tape: Tape, people: Eyes, sun: Vector3): Angle {
     pace: (t) => 0.8 - 0.5 * smooth((t - f.t + 0.35) / 0.2) - 0.12 * smooth((t - f.t + 0.1) / 0.1) * (1 - smooth((t - f.t - 0.2) / 0.2)) + 0.45 * smooth((t - landed - 0.15) / 0.5),
     look(t, dt, out) {
       move(t, out);
-      if (people.body?.(f.car, body) && dt > 0) { A.subVectors(body, out.look); if (A.lengthSq() < 1) out.look.addScaledVector(A, 0.35); }
+      if (people.body?.(f.car, body, f.seat) && dt > 0) { A.subVectors(body, out.look); if (A.lengthSq() < 1) out.look.addScaledVector(A, 0.35); }
       out.fov = 44;
     },
   };
@@ -178,7 +180,7 @@ function ablaze(b: Burn, tape: Tape, people: Eyes, sun: Vector3, brief: boolean)
     pace: (t) => 1.05 - 0.6 * smooth((t - b.t + 0.4) / 0.3) * (1 - smooth((t - b.t - 0.7) / 0.6)) - 0.55 * smooth((t - down + 1.2) / 0.3) * (1 - smooth((t - down - 0.3) / 0.6)),
     look(t, dt, out) {
       move(t, out);
-      if (people.body?.(b.car, body) && dt > 0) { A.subVectors(body, out.look); if (A.lengthSq() < 1) out.look.addScaledVector(A, 0.35); }
+      if (people.body?.(b.car, body, b.seat) && dt > 0) { A.subVectors(body, out.look); if (A.lengthSq() < 1) out.look.addScaledVector(A, 0.35); }
       out.fov = 46;
     },
   };
@@ -188,7 +190,7 @@ function ablaze(b: Burn, tape: Tape, people: Eyes, sun: Vector3, brief: boolean)
 export function planReplay(i: Incident, tape: Tape, people: Eyes, sun: Vector3): Angle[] {
   const { strike: s, smashes } = i, out: Angle[] = [];
   if (s.item && tape.spot(s.item, s.t - 0.1)) out.push(falling(s, tape));
-  out.push(driver(s, tape, people, i.flights.find((f) => f.car === s.car)), verge(s, tape));
+  out.push(driver(s, tape, people, i.flights.find((f) => f.car === s.car && !f.seat)), verge(s, tape));
   const story = out.length;
   // One airbag is enough: the car that was hit if its bag fired, and rather someone with glasses to lose.
   const worth = (b: Bang) => (b.car === s.car ? 1.5 : 0) + (b.glasses ? 2 : 0) + (smashes.some((m) => m.car === b.car || m.other === b.car) ? 1 : 0) - (b.t - s.t) * 0.05;
@@ -202,7 +204,8 @@ export function planReplay(i: Incident, tape: Tape, people: Eyes, sun: Vector3):
     if (due && m === after) { out.push(airbag(bang!, tape, people)); due = false; }
   });
   // The one the bottle was thrown at comes right after the throw, others at the end.
-  for (const b of i.burns) if (b.car === s.car) out.splice(story, 0, ablaze(b, tape, people, sun, false)); else out.push(ablaze(b, tape, people, sun, i.burns.length > 1));
+  const first = i.burns.find((b) => b.car === s.car);
+  for (const b of i.burns) if (b === first) out.splice(story, 0, ablaze(b, tape, people, sun, false)); else out.push(ablaze(b, tape, people, sun, i.burns.length > 1));
   // Whoever was thrown out is always shown, and right after the first incident: it is rare, and few people
   // sit through every collision. Any others come among the collisions, in the order things happened.
   i.flights.forEach((f, n) => {
@@ -237,6 +240,7 @@ export class Replay {
     this.wipe();
     const a = this.angle;
     this.people.pointOfView = a?.seat?.car ?? null;
+    this.people.vacant = a?.beside ?? null;
     if (!a) return;
     this.t = a.from;
     this.tape.seek(ctx, a.from);
@@ -249,8 +253,8 @@ export class Replay {
     if (!a) return 0;
     const pace = a.pace(this.t), go = Math.min(a.to - this.t, dt * pace), seat = a.seat;
     ctx.timeScale = pace;
-    // In the seat we hear our own driver, and only them.
-    this.tape.play(ctx, this.t + go, false, seat && ((c) => c.kind === 'voice' && (c.data as { vehicle?: Vehicle }).vehicle === seat.car));
+    // In the seat we hear our own driver, whose cries are played again below, and whoever sits with them.
+    this.tape.play(ctx, this.t + go, false, seat && ((c) => c.kind === 'voice' && (c.data as GameEvents['voice']).vehicle === seat.car && !(c.data as GameEvents['voice']).seat));
     if (seat) this.cry(ctx, seat, this.t, this.t + go);
     this.t += go; this.clock += dt;
     return go;

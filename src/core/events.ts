@@ -37,24 +37,25 @@ export interface GameEvents {
   /** Petrol goes up in flames, on the road or, with `vehicle`, on a car. */
   petrolLit: { point: Vector3; radius: number; vehicle: Vehicle | null };
   /** Someone from this car catches fire, throws themselves down to roll, or has put the flames out. */
-  personBurns: { vehicle: Vehicle; stage: 'alight' | 'drop' | 'out'; position: Vector3 };
+  personBurns: { vehicle: Vehicle; seat?: number; stage: 'alight' | 'drop' | 'out'; position: Vector3 };
   airbagFired: { vehicle: Vehicle; position: Vector3 };
+  // Below, `seat` says who in the car it is: 0 or missing for the driver, 1 beside them, 2 and 3 behind.
   /** The bag meets the driver's face, a few hundredths of a second later. `glasses`: it knocked theirs off. */
   airbagHitFace: { vehicle: Vehicle; position: Vector3; glasses: boolean };
   /** Someone is thrown out of their car, at the moment they pass through the glass. `position` is their chest. */
-  driverEjected: { vehicle: Vehicle; position: Vector3; velocity: Vector3 };
+  driverEjected: { vehicle: Vehicle; position: Vector3; velocity: Vector3; seat?: number };
   /** The driver's door is slammed shut from inside. */
   doorSlammed: { vehicle: Vehicle; position: Vector3 };
   /** A person thrown through the air first touches something. `speed` is how hard, m/s. */
-  bodyLanded: { vehicle: Vehicle; position: Vector3; speed: number };
+  bodyLanded: { vehicle: Vehicle; position: Vector3; speed: number; seat?: number };
   /**
    * Someone cries out, in a language nobody speaks. `pitch` is their speaking voice, Hz: about 110 for a man, 210 for a woman.
    * For 'panic' (words that break into a scream) `seconds` is the time until impact, and the scream peaks then.
-   * With `vehicle` the voice rides along, and a new cry from that car cuts off the last. The same `seed` gives the same words.
+   * With `vehicle` the voice rides along, and a new cry from that car's `seat` cuts off the last. The same `seed` gives the same words.
    * A 'line' is the one thing said in plain English: the policeman's "Crime doesn't pay."
    * A 'laugh' lasts about `seconds`, five "ha"s a second from the start; count the seed up to vary it.
    */
-  voice: { kind: 'gasp' | 'panic' | 'scream' | 'shout' | 'groan' | 'laugh' | 'line'; position: Vector3; pitch: number; seconds: number; vehicle?: Vehicle; seed?: number };
+  voice: { kind: 'gasp' | 'panic' | 'scream' | 'shout' | 'groan' | 'laugh' | 'line'; position: Vector3; pitch: number; seconds: number; vehicle?: Vehicle; seat?: number; seed?: number };
   /** The cop's body meets the player's. Both are on the ground 0.35 s later, and slide a little. */
   tackle: { position: Vector3 };
   /** A fart that starts now and lasts `seconds`, 0.5 to 3. */

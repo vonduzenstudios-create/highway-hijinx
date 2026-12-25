@@ -35,6 +35,8 @@ export interface Part {
   grit: number;
   /** Seconds a bumper has been dragging. */
   drag: number;
+  /** A door squeezed in its frame: shut, and not to be opened from inside. */
+  jammed: boolean;
 }
 
 const V = (x: number, y: number, z: number) => new Vector3(x, y, z);
@@ -91,7 +93,7 @@ const cache = new Map<string, Partial<Record<PartName, Mount>>>();
 export function makeParts(s: VehicleSpec): Part[] {
   let m = cache.get(s.id);
   if (!m) cache.set(s.id, (m = mounts(s)));
-  return PARTS.map((name) => ({ name, mount: m[name] ?? null, state: 'fixed', pivot: new Vector3(), axis: new Vector3(1, 0, 0), angle: 0, rate: 0, buckle: 0, grit: 1, drag: 0 }));
+  return PARTS.map((name) => ({ name, mount: m[name] ?? null, state: 'fixed', pivot: new Vector3(), axis: new Vector3(1, 0, 0), angle: 0, rate: 0, buckle: 0, grit: 1, drag: 0, jammed: false }));
 }
 
 const P = new Vector3(), Q = new Vector3(), R = new Vector3(), T = new Vector3(), W = new Vector3();

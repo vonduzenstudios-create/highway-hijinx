@@ -19,6 +19,9 @@ export const BONES = RIG.length;
 export const bone: Record<string, number> = Object.fromEntries(RIG.map(([n], i) => [n, i]));
 const PARENT = RIG.map(([, p]) => (p ? bone[p] : -1));
 
+/** The same bone on the other side of the body. */
+const OTHER = RIG.map(([n]) => bone[/[LR]$/.test(n) ? n.slice(0, -1) + (n.endsWith('L') ? 'R' : 'L') : n]);
+
 /** What a face can do, in asset order. */
 export const FACE = ['blink', 'wide', 'browUp', 'browDown', 'open', 'stretch', 'snarl', 'press', 'round', 'squint'] as const;
 export type FaceShape = (typeof FACE)[number];
@@ -123,6 +126,17 @@ export class Pose {
     if (from === 0) { this.hips.lerp(o.hips, t); for (let i = 0; i < this.face.length; i++) this.face[i] += (o.face[i] - this.face[i]) * t; }
     for (let i = from; i < to; i++) this.rot[i].slerp(o.rot[i], t);
     for (const s of [0, 1]) { this.fist[s] += (o.fist[s] - this.fist[s]) * t; this.point[s] += (o.point[s] - this.point[s]) * t; }
+    return this;
+  }
+
+  /** Swaps left and right. Call solve() or finish() after. */
+  mirror(): this {
+    for (let i = 0; i < BONES; i++) {
+      const k = OTHER[i];
+      if (k > i) { q.copy(this.rot[i]); this.rot[i].copy(this.rot[k]); this.rot[k].copy(q); }
+    }
+    for (const r of this.rot) r.set(r.x, -r.y, -r.z, r.w);
+    this.hips.x *= -1; this.eyeX *= -1; this.fist.reverse(); this.point.reverse();
     return this;
   }
 
