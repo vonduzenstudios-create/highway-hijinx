@@ -79,8 +79,8 @@ export const WET_GLASS = /* glsl */ `
       #endif
       float is = smoothstep(0., .35, b.z) * hhSeen(40.);
       if (within) {
-        vec3 sky = vec3(${inAir('haze')}, hhAir[1], hhAir[2]) * 1.2 + vec3(1., .7, .4) * ${inAir('street')} * .05; float down = smoothstep(.75, -.65, b.y);
-        hhGlow = mix(hhGlow, sky * mix(.22, 1.12, down) * (.55 + .45 * b.z), is); diffuseColor = mix(diffuseColor, vec4(0., 0., 0., .72), is);
+        vec3 sky = vec3(${inAir('haze')}, hhAir[1], hhAir[2]) * 1.2 + vec3(1., .7, .4) * ${inAir('street')} * .03; float down = smoothstep(.75, -.65, b.y);
+        hhGlow = mix(hhGlow, sky * mix(.22, 1.12, down) * (.55 + .45 * b.z), is); diffuseColor = mix(diffuseColor, vec4(0., 0., 0., .62), is);
       } else { hhBump -= hhLift(b.xy, vRestN) * .7 * is; diffuseColor.a = mix(diffuseColor.a, .3, is); }
     }
     if (wipe.y > 0.) { diffuseColor = mix(diffuseColor, vec4(.012, .012, .012, 1.), wipe.y); hhGlow *= 1. - wipe.y; hhRough = mix(hhRough, .6, wipe.y); hhCoat *= 1. - wipe.y; }

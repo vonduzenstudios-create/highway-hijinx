@@ -54,7 +54,7 @@ export function makeSky(map: Texture): Mesh<SphereGeometry, ShaderMaterial> {
           // A full moon, a little larger than life, with its seas.
           vec3 r = normalize(cross(HH_SUN, vec3(0., 1., 0.))); vec2 q = vec2(dot(d, r), dot(d, cross(r, HH_SUN))) / .0085;
           float sea = sin(q.x * 3.1 + 1.) * sin(q.y * 2.7 + q.x) * .5 + sin(q.x * 7. + 2.) * sin(q.y * 6.) * .25;
-          c += uDisc * uGlow * (step(0., a) * smoothstep(1.03, .97, length(q)) * (130. - 45. * sea) + 5. * pow(max(a, 0.), 900.) + 1.2 * pow(max(a, 0.), 60.));
+          c += uDisc * uGlow * (step(0., a) * smoothstep(1.03, .97, length(q)) * (130. - 45. * sea) + 5. * pow(max(a, 0.), 900.) + .5 * pow(max(a, 0.), 60.));
         } else c += uDisc * uGlow * (smoothstep(.99996, .99999, a) * 900. + 3. * pow(max(a, 0.), 900.) + .6 * pow(max(a, 0.), 60.));
         gl_FragColor = vec4(c, 1.);
       }`,
