@@ -32,7 +32,7 @@ Work is split across parallel threads. Stay in your folders. If you need a chang
 - Drivers only write `vehicle.controls` (throttle, brake, steer, hazards, horn, door, doors). Tyres and damage decide what the car does.
 - `DriverBrain.mood` and `gaze` are what the figure should show; `vehicle.accel` is what throws bodies around.
 - `DamageSystem` is the only reader of raw contacts. Everyone else uses `vehicleHit`, `itemHitVehicle` and so on.
-- New throwable: add one `ItemDef` to `CATALOG`. It gets a button, a held model, physics and breakage. `price`, `kind`, `pitch` and `starter` are for the store; `photograph()` (`photo.ts`) takes its picture.
+- New throwable: add one `ItemDef` to `CATALOG`. It gets a button, a held model, physics and breakage. `price`, `kind`, `pitch`, `starter` and `bulky` (needs the bike trailer) are for the store; `photograph()` (`photo.ts`) takes its picture.
 
 ## Conventions
 - Metres, kilograms, seconds, newtons. World: the road runs along z, the bridge along x, y up. `dir` +1 drives toward +z on the x < 0 side.
@@ -198,8 +198,9 @@ Work is split across parallel threads. Stay in your folders. If you need a chang
 - The house stands in the real world, in a clearing on the plateau (`yard.ts`): `terrainHeight()`, the grass, the woods and the trees all leave room for it. It is hidden during play.
 - While `home.shopping` the store's page (`shop.root`) lies exactly over the glass of the monitor (`fit()`), nothing is drawn, and the mouse is free. `pointerlockchange` must not pause the game then.
 - Body moves are in `acting.ts`. `Move` with `flowing` runs through its keys without stopping at each. The blanket (`blanket.ts`) is worked out from where his joints are.
-- `parcels.ts` makes a box for each thing bought, from its collision spheres, so new items need nothing here.
-- Space goes to the next part, Enter straight to the bridge. `npm run shot shots desk dive asleep awake doorstep bicycle arrival homecoming` shows them.
+- `parcels.ts` makes a box for each thing bought, from its collision spheres, so new items need nothing here. What is `bulky` in the catalog is never boxed: it stands on the porch as it is (`delivered()`) and rides on the trailer.
+- `Trailer` (`trailer.ts`) hangs on the bike once he owns it. `fill()` loads the real models: `stow()` decides what goes where (heaviest first, on top only of a `bulky: 'box'`), `strap()` finds the way of each strap over the load. `follow()` drags it by the hitch. It stays on the bridge with the bike, what is thrown vanishes from it (`home.unload()`), and he runs round it when he flees (`home.tail`). Buying something bulky adds the ride from the house (`leave`) to a later evening.
+- Space goes to the next part, Enter straight to the bridge. `npm run shot shots desk dive asleep awake doorstep bicycle arrival homecoming` shows them, `delivery trailer towing` the trailer. In your own scene code `order(['trailer', 'sofa'], 'leave', 2)` plays a later evening after buying these.
 - `scripts/home/bake.mjs` builds the furniture and lists what it needs at its top.
 
 ## How money and the store work
@@ -207,6 +208,7 @@ Work is split across parallel threads. Stay in your folders. If you need a chang
 - `Bank` holds money and how many of each item he owns, and saves every change in the browser (`highway-hijinx-save`). It runs without a DOM. A throw uses the thing up (`player.supplies`). `starter` in the catalog is what a new game begins with; with fewer things than throws, `scrounge()` gives him bottles for free.
 - `round.ts` asks its host: `settle` when a round is over, `supply` when he needs things. `main.ts` ties these to the store (`stock()`). He shops at his computer, in the phase `home` (see below). A bust costs the pay of that round, not the savings.
 - `Shop.open()` starts with the front page of the paper after a round, then the store, and calls `onDone` with what he bought. The page is laid out at 1024 x 576 and scaled as a whole to whatever box `root` is given. `film(g, t)` draws the same store on a canvas while he shops by himself (`film.ts`): keep both looking alike.
+- `GOODS` (`goods.ts`) is the catalog plus gear, which has `keeps`: bought once, never thrown. The bike trailer is the only gear so far. `bulky` items cannot be bought without it (`Bank.buy()`, `Shop.locked()`). A save from before the trailer that holds bulky items gets it for free.
 - An item appears in the store by itself once it has a `price`, and on the shelf of its `kind`. The store is a parody with its own name (`BRAND`): use no real shop's name, logo or colours.
 - "Free play" in the menu switches all of this off.
 

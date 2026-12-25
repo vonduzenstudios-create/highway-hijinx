@@ -32,6 +32,8 @@
 .hh-buy b { font-size: 19px; font-variant-numeric: tabular-nums; }
 .hh-page .hh-add { padding: 5px 11px; border: 0; border-radius: 4px; background: var(--pink); color: #fff; font-weight: 700; }
 .hh-add:hover { background: #c92660; }
+.hh-page .hh-add.needs { padding: 5px 9px; background: var(--teal); }
+.hh-page .hh-add.needs:hover { background: var(--deep); }
 .hh-page button:disabled { background: #dbe3e1; color: #66777a; cursor: not-allowed; }
 .hh-none { padding: 40px 0; text-align: center; color: var(--quiet); }
 .hh-cart { display: flex; flex-direction: column; min-height: 0; padding: 14px 16px; border-left: 1px solid var(--line); background: #fff; }

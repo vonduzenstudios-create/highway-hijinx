@@ -1,4 +1,4 @@
-import { CatmullRomCurve3, Group, Matrix4, Object3D, Quaternion, Scene, Vector3, type Mesh, type PerspectiveCamera, type WebGLRenderer } from 'three';
+import { Box3, CatmullRomCurve3, Group, Matrix4, Object3D, Quaternion, Scene, Vector3, type Mesh, type PerspectiveCamera, type WebGLRenderer } from 'three';
 import type { GameContext } from '../core/context';
 import type { Household } from '../core/events';
 import { loadSurface } from '../graphics/surfaces';
@@ -14,10 +14,11 @@ import { YARD } from '../world/yard';
 import { atDesk, CHEER, collect, dismount, DIVE, LANDS, ride, ROOM_FRAME, sleep, TAKE, under, WAKE } from './acting';
 import { Bike } from './bike';
 import { DOOR, House, PORCH } from './house';
-import { boxesFor, Packing, type Bought, type Box, type Brand } from './parcels';
+import { boxesFor, Packing, unboxed, type Bought, type Box, type Brand } from './parcels';
 import { BED, FLOOR, Room, SCREEN } from './room';
 import type { Pointer } from '../shop/film';
 import { surface, Things } from './things';
+import { delivered, Trailer } from './trailer';
 
 /** The online shop, as far as his computer needs to know it. */
 export interface Store {
@@ -29,6 +30,8 @@ export interface Store {
   onDone?: (bought: Bought[]) => void;
   /** Nobody has ever shopped here. */
   readonly fresh: boolean;
+  /** Whether he has the trailer, and the big things of his that go on it, one id for each. */
+  readonly trailer: boolean; readonly bulky: readonly string[];
   /** What he orders in the opening. */
   readonly starter: Bought[];
   /** Draws the screen while he shops by himself, `t` seconds in. Below 0 it is the plain front page. Tells where the pointer is. */
@@ -52,6 +55,8 @@ const ROLL = (STOP.from - SPEED * BRAKE * 0.5) / SPEED, HALT = ROLL + BRAKE;
 /** The bell rings while he sleeps, seconds into the night. */
 const BELL = 3.0, UP = BELL + 0.35;
 const FADE = 0.45;
+/** The ground where he rides: at home up from the path onto the road, then the bridge. */
+const yardHigh = (z: number) => YARD.y + 0.03 + 0.045 * smooth((z + 5) / 3), deckHigh = () => BRIDGE.deck + 0.012;
 
 const A = new Vector3(), B = new Vector3(), C = new Vector3(), Q = new Quaternion(), X = new Vector3(1, 0, 0);
 
@@ -69,7 +74,7 @@ export class Home implements Act {
   shopping = false;
   /** The page has opened or closed. */
   onShopping?: (on: boolean) => void;
-  private room!: Room; private house!: House; private bike!: Bike; private packing!: Packing;
+  private room!: Room; private house!: House; private bike!: Bike; private trailer!: Trailer; private packing!: Packing;
   private readonly runner = new Runner(() => 0);
   private readonly stance = new Stance();
   /** Everything of his that stands in the real world. */
@@ -98,7 +103,8 @@ export class Home implements Act {
     this.house = new House(things, { siding, slates, concrete });
     this.packing = new Packing(this.host.brand);
     this.bike = new Bike();
-    this.outside.add(this.house.group, this.bike.group);
+    this.trailer = new Trailer();
+    this.outside.add(this.house.group, this.bike.group, this.trailer.group);
     this.outside.visible = false; this.world.add(this.outside);
     const y = YARD.y;
     this.path = new CatmullRomCurve3([[-86.7, -9.6], [-86.9, -7], [-86.4, -3.4], [-83.4, 0.2], [-77.5, 1.45], [-68, 1.5], [-50, 1.5]].map(([x, z]) => new Vector3(x, y, z)), false, 'centripetal');
@@ -110,7 +116,7 @@ export class Home implements Act {
     this.room.photograph(r);
     this.figure.group.visible = true;
     this.indoors(); c.position.set(0.5, FLOOR + 1.4, 2.4); c.lookAt(0.8, FLOOR + 0.9, -1); c.updateMatrixWorld(); draw();
-    this.outdoors(ctx, true); c.position.set(-80, YARD.y + 1.6, -4); c.lookAt(-88, YARD.y + 1.4, -14); c.updateMatrixWorld(); draw();
+    this.outdoors(ctx, true); this.trailer.group.visible = true; c.position.set(-80, YARD.y + 1.6, -4); c.lookAt(-88, YARD.y + 1.4, -14); c.updateMatrixWorld(); draw();
     this.restore(); this.outside.visible = false;
     this.figure.group.visible = v; c.position.copy(at); c.quaternion.copy(q); c.updateMatrixWorld();
   }
@@ -150,13 +156,22 @@ export class Home implements Act {
     this.t = this.dark = 0; this.told = this.done = this.cutShort = false; this.ridden = 0; this.drawnFilm = -99;
     if (this.shopping) this.closeShop();
     this.restore();
-    this.house.group.visible = false; this.bike.group.visible = false; this.bike.load.clear();
+    this.house.group.visible = false; this.bike.group.visible = this.trailer.group.visible = false; this.bike.load.clear(); this.onBridge = false;
     this.outside.visible = false;
     this.figure.packed = true; this.figure.bareheaded = false; this.figure.headless = false;
   }
 
-  /** The bike stays on the bridge while he throws. */
-  settle(): void { this.restore(); this.house.group.visible = false; this.outside.visible = true; this.bike.group.visible = true; this.figure.headless = false; this.done = this.told = false; this.dark = 0; }
+  /** The bike stays on the bridge while he throws, where he left it or would have. */
+  settle(): void {
+    const b = this.bike, p = this.host.player.pos;
+    b.parked = true; b.place(A.set(p.x - STOP.back, deckHigh(), p.z + STOP.side), Math.PI / 2); this.trailer.follow(b, deckHigh, true);
+    this.onBridge = true; this.restore(); this.house.group.visible = false; this.outside.visible = true; this.bike.group.visible = true; this.figure.headless = false; this.done = this.told = false; this.dark = 0;
+  }
+  private onBridge = false;
+  /** He has thrown something: if it was on the trailer, it is gone from there. */
+  unload(): void { if (this.onBridge && this.trailer.group.visible) this.trailer.fill(this.host.shop.bulky); }
+  /** How far along the bridge bike and trailer stand in the way, if there is a trailer. */
+  get tail(): number | null { return this.onBridge && this.trailer.group.visible ? new Box3().setFromObject(this.trailer.group).min.x : null; }
 
   private get part(): Part { return PARTS[this.now](this); }
 
@@ -206,33 +221,50 @@ export class Home implements Act {
       case 'back': r.screen = 1; break;
       case 'bed': r.day = 0; r.screen = 0.8; r.cover([], BED.x + 0.42, 0.05); break;
       case 'night': r.day = 0; r.lamp = 0; r.screen = 0; r.hour = 23.4; break;
-      case 'step': this.deliver(); this.house.open = 0; b.parked = true; b.rolled = b.turned = 0; this.pack(); b.place(A.set(-86.55, YARD.y + 0.03, -10.6), 0.12); break;
-      case 'leave': this.house.open = 0.55; b.parked = false; b.steer = b.lean = 0; this.pack(); break;
+      case 'step': this.deliver(); this.house.open = 0; b.parked = true; b.rolled = b.turned = 0; this.pack();
+        // With the trailer it needs more room than there is beside the camera.
+        b.place(A.set(this.trailer.group.visible ? -84.3 : -86.55, YARD.y + 0.03, -10.6), 0.12); this.trailer.follow(b, yardHigh, true); break;
+      case 'leave': this.house.open = 0.55; b.parked = false; b.steer = b.lean = 0; this.pack(); this.hitched = false; break;
       case 'bridge': {
         const p = this.host.player;
         p.pos.set(-6.4, BRIDGE.deck + 2.1, -BRIDGE.halfWidth + 0.55); p.yaw = 0; p.pitch = -0.32;
-        b.parked = false; b.rolled = b.turned = 0; this.pack(); this.walk = dismount(STOP.side, STOP.back, KERB);
+        b.parked = false; b.rolled = b.turned = 0; this.pack(); this.hitched = false; this.walk = dismount(STOP.side, STOP.back, KERB);
       }
     }
   }
 
-  /** The parcels on the porch, with a small one on top that he will pick up. */
+  private hitched = false;
+  private big: Object3D[] = [];
+  /** The trailer comes along. At the start of a scene it stands straight behind the bike. */
+  private tow(ground: (z: number) => number): void { if (this.trailer.group.visible) this.trailer.follow(this.bike, ground, !this.hitched); this.hitched = true; }
+
+  /** The parcels on the porch, with a small one on top that he will pick up, and big things to the left and right as they are. */
   private deliver(): void {
     const boxes = boxesFor(this.bought, 8).map((b) => ({ w: Math.min(b.w, 0.62), h: Math.min(b.h, 0.42), d: Math.min(b.d, 0.5) })), step = this.house.step;
-    const gift = boxes.length ? { w: 0.36, h: 0.24, d: 0.27 } : null, columns = [{ x: 0, z: TAKE.z }, { x: 0.76, z: 0.98 }, { x: -0.76, z: 0.92 }, { x: 1.32, z: 0.86 }, { x: -1.3, z: 0.98 }];
+    const gift = this.bought.length ? { w: 0.36, h: 0.24, d: 0.27 } : null, columns = [{ x: 0, z: TAKE.z }, { x: 0.76, z: 0.98 }, { x: -0.76, z: 0.92 }, { x: 1.32, z: 0.86 }, { x: -1.3, z: 0.98 }];
     // The one under the gift stays low, so that he can be seen behind it.
-    const base = boxes.pop();
-    this.packing.stack(step, boxes, columns.slice(1), 9);
+    const base = boxes.pop() ?? { w: 0.5, h: 0.2, d: 0.4 }, big = delivered(this.bought.filter((b) => unboxed(b.id)).map((b) => b.id)), free = columns.slice(1).filter((c) => !big.some((_, i) => (i ? 1 : -1) * c.x > 0));
+    step.remove(...this.big); this.big = big;
+    this.packing.stack(step, free.length ? boxes : [], free, 9);
+    big.forEach((o, i) => { o.position.set((i ? 1 : -1) * 1.72, 0, 0.86); o.rotation.y = (i ? -1 : 1) * 0.16; step.add(o); });
     this.gift = null; this.giftHigh = 0;
-    if (gift && base) {
+    if (gift) {
       const o = this.packing.box(base, 41), g = this.packing.box(gift, 42);
       o.position.set(0, base.h / 2, TAKE.z); o.rotation.y = 0.1; this.giftHigh = base.h + gift.h / 2; g.position.set(0, this.giftHigh, TAKE.z); step.add(o, g); this.gift = g;
     }
     this.take = collect(0.18, this.giftHigh + 0.12);
   }
 
-  /** What fits on the rack. */
+  /** What fits on the rack, and on the trailer if he has one: big things first, parcels when there are none. */
   private pack(): void {
+    const { shop } = this.host, t = this.trailer, porch = this.now === 'step', fresh = this.bought.filter((b) => unboxed(b.id)).flatMap((b) => Array<string>(b.count).fill(b.id)), big = [...shop.bulky];
+    // What has just come still stands at the door.
+    for (const id of fresh) { const i = big.indexOf(id); if (i >= 0) big.splice(i, 1); }
+    t.group.visible = shop.trailer && !(porch && fresh.includes('trailer'));
+    t.fill(porch ? big : [...fresh, ...big], porch ? 0 : fresh.length);
+    const boxes = t.group.visible && !t.load.children.length && !porch ? boxesFor(this.bought, 6).map((b) => ({ w: Math.min(b.w, 0.6), h: Math.min(b.h, 0.36), d: Math.min(b.d, 0.55) })) : [];
+    this.packing.stack(t.parcels, boxes, [{ x: 0, z: 0.3 }, { x: 0, z: -0.32 }], 33);
+    if (boxes.length) { this.packing.stack(this.bike.load, [], [{ x: 0, z: 0 }]); return; }
     const all: Box[] = boxesFor(this.bought, 3).map((b) => ({ w: Math.min(b.w, 0.42), h: Math.min(b.h, 0.26), d: Math.min(b.d, 0.4) }));
     this.packing.stack(this.bike.load, all, [{ x: 0, z: 0 }], 21);
   }
@@ -242,7 +274,8 @@ export class Home implements Act {
   private openShop(ctx: GameContext): void {
     const shop = this.host.shop;
     this.shopping = true; this.camera = ctx.camera;
-    shop.onDone = (b) => { this.bought = b; this.closeShop(); this.t = Infinity; };
+    // The ride from home is worth seeing again when there is something new behind the bike.
+    shop.onDone = (b) => { this.bought = b; if (b.some((q) => unboxed(q.id))) this.queue.splice(this.queue.indexOf('bridge'), 0, 'leave'); this.closeShop(); this.t = Infinity; };
     shop.open(); this.fit();
     this.onShopping?.(true);
   }
@@ -410,24 +443,26 @@ export class Home implements Act {
     const u = Math.min(0.99, this.ridden / long), p = this.path.getPointAt(u, A), d = this.path.getTangentAt(u, B), yaw = Math.atan2(d.x, d.z), e = this.path.getTangentAt(Math.min(1, u + 0.6 / long), C);
     let turn = Math.atan2(e.x, e.z) - yaw; turn = Math.atan2(Math.sin(turn), Math.cos(turn));
     b.rolled = this.ridden; b.turned = this.ridden * 1.15; b.steer += (turn * 1.4 - b.steer) * Math.min(1, dt * 9); b.lean += (turn * speed * 0.17 + 0.03 * Math.sin(b.turned) - b.lean) * Math.min(1, dt * 6);
-    p.y = YARD.y + 0.03 + 0.045 * smooth((p.z + 5) / 3);
-    b.place(p, yaw); ride(b, this.stance, 0, 1);
+    p.y = yardHigh(p.z);
+    b.place(p, yaw); this.tow(yardHigh); ride(b, this.stance, 0, 1);
     if (at(0.7) || at(0.95)) say('bicycle', p);
-    const chest = C.copy(p).setY(p.y + 1.05), k = smooth((t - 0.6) / 2.6);
+    // What sticks out furthest behind him has to be in the picture too.
+    const l = this.trailer, more = l.group.visible ? Math.max(0, l.back - 2.6) : 0, tall = l.group.visible ? Math.max(4.2, l.high * 1.45, 4.2 + more * 0.75) : 4.2;
+    const chest = C.copy(p).setY(p.y + 1.05 + (tall - 4.2) * 0.2).addScaledVector(D.set(Math.sin(yaw), 0, Math.cos(yaw)), -more * 0.6), k = smooth((t - 0.6) / 2.6);
     this.look(v, B.set(-80.2, YARD.y + 1.25 + 0.15 * k, -4.6 + 1.2 * k), chest, 40);
-    v.fov = Math.min(44, Math.max(24, frame(B.distanceTo(chest), 4.2)));
+    v.fov = Math.min(more ? 60 : 44, Math.max(24, (Math.atan(tall / 2 / B.distanceTo(chest)) * 360) / Math.PI));
   }
 
   private 'bridge'(ctx: GameContext, dt: number, t: number, v: View, at: At, say: Say): void {
     const b = this.bike, p = this.host.player.pos, x = p.x - STOP.back, z = p.z + STOP.side;
     // Rolls up, brakes, and puts a foot down.
     const s = t - ROLL, gone = s < 0 ? SPEED * t : SPEED * ROLL + SPEED * (Math.min(s, BRAKE) - Math.min(s, BRAKE) ** 2 / (2 * BRAKE)), off = t - HALT - 0.25;
-    A.set(x - STOP.from + gone, BRIDGE.deck + 0.012, z);
+    A.set(x - STOP.from + gone, deckHigh(), z);
     if (s < 0) b.turned = gone * 1.15; else b.turned += (Math.round((b.turned - 0.4) / (Math.PI * 2)) * Math.PI * 2 + 0.4 - b.turned) * Math.min(1, dt * 5);
     b.rolled = gone - 0.15 * smooth(s / 0.5);
     const foot = smooth((t - HALT + 0.35) / 0.4);
     if (off < 0.35) { b.parked = false; b.lean = 0.03 * Math.sin(b.turned) * (s < 0 ? 1 : 0) + 0.10 * foot; b.steer = 0.02 * Math.sin(b.turned) + 0.12 * foot; } else { b.parked = true; b.steer = 0.12 + 0.23 * smooth((off - 0.35) / 0.5); }
-    b.place(A, Math.PI / 2);
+    b.place(A, Math.PI / 2); this.tow(deckHigh);
     if (off < 0) ride(b, this.stance, foot, s < 0 ? 0.7 : 0, 0.25 * smooth(s / 1));
     else this.walk.at(off, FRAME.makeRotationY(Math.PI / 2).setPosition(x, BRIDGE.deck + 0.012, z), this.stance);
     if (at(0.5) || at(0.75)) say('bicycle', A);

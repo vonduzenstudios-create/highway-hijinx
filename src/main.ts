@@ -85,7 +85,7 @@ function stock(game: Game, shop: Shop, tray: Tray, free: () => boolean): void {
     tray.stock(free() ? catalog.map(() => 1) : bank.stock);
     player.restock();
   };
-  bank.onChange = () => tray.stock(free() ? catalog.map(() => 1) : bank.stock);
+  bank.onChange = () => { tray.stock(free() ? catalog.map(() => 1) : bank.stock); game.round.home?.unload(); };
   game.onSettle = (round, busted) => { if (!free()) shop.settle(ledger.bill(), busted, round, ledger.thing); };
   game.onSupply = () => {
     const found = free() ? 0 : bank.scrounge();
