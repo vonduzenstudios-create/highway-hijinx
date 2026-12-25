@@ -1,8 +1,10 @@
 import { Quaternion, Vector3 } from 'three';
 import type { GameContext, System } from '../core/context';
+import type { Runner } from '../round/runner';
+import type { Stance } from '../round/stance';
 import type { Vehicle } from '../vehicles/vehicle';
 import type { ItemDef } from './catalog';
-import { Hand } from './hand';
+import { ThrowingArm } from './arm';
 import type { Item } from './item';
 import type { ItemSystem } from './items';
 import { LOOT } from './loot';
@@ -58,8 +60,9 @@ export class WindowThrower implements System {
   private yaw = 0;
   private pitch = -0.08;
   private search = 0;
-  private sway = 0;
-  private readonly hand = new Hand();
+  /** 1 just after a throw, dying away. Kicks the view. */
+  private kick = 0;
+  private readonly arm = new ThrowingArm();
   private readonly mine = new Map<Item, number>();
 
   constructor(private items: ItemSystem) {}
@@ -68,8 +71,8 @@ export class WindowThrower implements System {
   private get def(): ItemDef | null { return this.left[this.selected] > 0 ? LOOT[this.selected] : null; }
 
   init(ctx: GameContext): void {
-    addEventListener('pointerdown', (e) => { if (!this.car) return; if (e.button === 2) this.wants = true; if (e.button === 0) this.charging = !!this.def; });
-    addEventListener('pointerup', (e) => { if (e.button === 2) this.wants = false; if (e.button === 0) this.release(ctx); });
+    addEventListener('pointerdown', (e) => { if (!this.car) return; if (e.button === 2) this.wants = true; if (e.button === 0) this.charging = !!this.def && !this.arm.busy; });
+    addEventListener('pointerup', (e) => { if (e.button === 2) this.wants = false; if (e.button === 0) this.release(); });
     addEventListener('keydown', (e) => { if (this.car && e.code === 'KeyE') this.wants = true; });
     addEventListener('keyup', (e) => { if (e.code === 'KeyE') this.wants = false; });
     addEventListener('blur', () => this.letGo());
@@ -87,7 +90,7 @@ export class WindowThrower implements System {
   }
 
   leave(_ctx: GameContext): void {
-    this.car = null; this.leaning = this.out = 0; this.letGo(); this.hand.hide(); this.onChange?.();
+    this.car = null; this.leaning = this.out = 0; this.letGo(); this.arm.reset(); this.onChange?.();
   }
 
   letGo(): void { this.wants = this.charging = false; this.charge = 0; }
@@ -97,7 +100,7 @@ export class WindowThrower implements System {
   }
 
   /** Picks something. Nothing happens when there is none of it. */
-  select(i: number): void { if (this.left[i] > 0) { this.selected = i; this.onChange?.(); } }
+  select(i: number): void { if (this.left[i] > 0 && !this.arm.busy) { this.selected = i; this.onChange?.(); } }
   /** The next thing there is, one way or the other. */
   private step(way: number): void {
     for (let k = 1; k <= LOOT.length; k++) { const i = (this.selected + way * k + LOOT.length * k) % LOOT.length; if (this.left[i] > 0) { this.select(i); return; } }
@@ -114,8 +117,9 @@ export class WindowThrower implements System {
     return best;
   }
 
-  release(ctx: GameContext): void {
-    if (this.charging && this.car) this.throw(ctx, Math.max(0.15, this.charge));
+  /** The player lets go of the button: the arm swings, and the thing flies when the hand is out of the window. */
+  release(): void {
+    if (this.charging && this.car) this.arm.fling(Math.max(0.15, this.charge));
     this.charging = false; this.charge = 0;
   }
 
@@ -143,7 +147,7 @@ export class WindowThrower implements System {
     // It crosses the corner of the player's own car. Let it pass until it is clear of the boot.
     item.body.spares = car.body;
     this.mine.set(item, ctx.time);
-    this.left[this.selected]--; this.hand.threw(power);
+    this.left[this.selected]--; this.kick = power;
     if (!this.left[this.selected]) this.step(1);
     this.onChange?.();
     ctx.events.emit('itemThrown', { item });
@@ -153,6 +157,8 @@ export class WindowThrower implements System {
   postStep(ctx: GameContext, dt: number): void {
     for (const [it, t] of this.mine) if (ctx.time - t > 0.7) { it.body.spares = null; this.mine.delete(it); }
     if (!this.car) return;
+    const power = this.arm.step(dt, this.charging, this.charge);
+    if (power) this.throw(ctx, power);
     for (const it of [...ctx.items]) if (Math.abs(it.position.z - this.car.position.z) > FAR) this.items.remove(ctx, it);
     // Running low: a hand under the seat finds something now and then.
     if (this.left.reduce((a, b) => a + b, 0) >= 3) { this.search = 0; return; }
@@ -173,8 +179,7 @@ export class WindowThrower implements System {
     this.out = Math.max(0, Math.min(1, this.out + (this.wants ? dt : -dt) / 0.32));
     this.leaning = ease(this.out);
     this.charge = this.charging && this.def ? Math.min(1, this.charge + dt / windUp(this.def.mass)) : 0;
-    const side = B.setFromMatrixColumn(car.matrix, 0).dot(car.accel) / 9;
-    this.sway += (Math.max(-1, Math.min(1, -side)) * 0.05 - this.sway) * Math.min(1, dt * 6);
+    this.kick *= Math.exp(-dt * 7);
     if (this.leaning > 0) {
       const s = car.spec, k = this.leaning, ahead = Math.atan2(-car.forward.x, -car.forward.z);
       car.toWorld(s.width / 2 + 0.26, Math.min(s.height + 0.1, s.beltY + 0.52), s.seat[2] - 0.05, B);
@@ -185,10 +190,17 @@ export class WindowThrower implements System {
       let from = Math.atan2(-A.x, -A.z) - ahead; from = Math.atan2(Math.sin(from), Math.cos(from));
       const tilt = Math.asin(Math.max(-1, Math.min(1, A.y)));
       Q.setFromAxisAngle(UP, ahead + from + (Math.PI + this.yaw - from) * k);
-      P.setFromAxisAngle(A.set(1, 0, 0), tilt + (this.pitch - this.hand.kick * 0.04 + this.charge * 0.02 - tilt) * k);
+      P.setFromAxisAngle(A.set(1, 0, 0), tilt + (this.pitch - this.kick * 0.04 + this.charge * 0.02 - tilt) * k);
       c.quaternion.copy(Q).multiply(P);
       c.fov += (FOV - c.fov) * k; c.updateProjectionMatrix();
     }
-    this.hand.render(c, this.def, dt, this.charge, this.leaning > 0.5 || this.charge > 0, this.sway);
+  }
+
+  /** His arm and what is in it. After view(), with the stance that has him at the wheel; moves him into it. */
+  act(ctx: GameContext, stance: Stance, man: Runner, dt: number): void {
+    const { car } = this;
+    if (car) this.arm.pose(car, ctx.camera, this.leaning, stance);
+    man.update(dt);
+    if (car) this.arm.carry(ctx.scene, this.def, man.joints.handR, man.joints.foreR, car, this.leaning);
   }
 }

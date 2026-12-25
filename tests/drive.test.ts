@@ -114,7 +114,6 @@ describe('the wheel', () => {
     expect(car.crashed).toBe(true);
     let least = 9, most = -9;
     w.run(4, () => { least = Math.min(least, w.yaw()); most = Math.max(most, w.yaw()); });
-    console.log('gone', least, most, car.speed, car.position.x);
     expect(most - least).toBeLessThan(0.06);
   });
 

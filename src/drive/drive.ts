@@ -1,6 +1,7 @@
 import { Matrix4, Vector3 } from 'three';
 import type { GameContext, System } from '../core/context';
 import type { DriveAct, Handover } from '../round/acts';
+import type { Runner } from '../round/runner';
 import { sit } from '../round/seat';
 import { smooth, type View } from '../round/shots';
 import { Stance } from '../round/stance';
@@ -28,6 +29,8 @@ export interface CarWindow {
   enter(ctx: GameContext, car: Vehicle): void;
   /** Each frame, once the camera is at the driver's eyes. May move it. */
   view(ctx: GameContext, dt: number): void;
+  /** Then, with him posed at the wheel: his throwing arm. Updates the runner. */
+  act(ctx: GameContext, stance: Stance, man: Runner, dt: number): void;
   leave(ctx: GameContext): void;
 }
 
@@ -191,7 +194,8 @@ export class Drive implements DriveAct, System {
     else if (look.idle > 0.9) { look.yaw -= look.yaw * ease; look.pitch -= look.pitch * ease; }
     from.figure.headless = !outside;
     from.runner.hold = sit(v, this.stance, clamp(look.yaw, -1.1, 1.1)); from.runner.held = 1;
-    from.runner.update(dt); from.figure.follow(from.runner); from.figure.group.visible = true;
+    if (!this.steering || !this.window) { from.runner.update(dt); from.figure.follow(from.runner); }
+    from.figure.group.visible = true;
     if (outside) this.lastLook(v, view); else this.eyes(ctx, v, dt, view);
     this.hud?.speed(v.velocity.dot(v.forward));
     this.hud?.police(this.chased && this.ending < 0 ? this.chase!.hold : 0, this.chased && this.ending < 0 ? this.chase!.lost : 0);
@@ -208,7 +212,13 @@ export class Drive implements DriveAct, System {
     this.done = this.ending > LAST_LOOK;
   }
 
-  draw(ctx: GameContext): void { if (this.steering) this.window?.view(ctx, this.dt); }
+  draw(ctx: GameContext): void {
+    if (!this.steering || !this.window) return;
+    const { runner, figure } = this.from!;
+    this.window.view(ctx, this.dt);
+    this.window.act(ctx, this.stance, runner, this.dt);
+    figure.follow(runner);
+  }
 
   /** From the driver's seat, with a head that sways against braking and turning. */
   private eyes(ctx: GameContext, v: Vehicle, dt: number, view: View): void {
