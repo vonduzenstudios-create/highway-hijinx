@@ -77,7 +77,9 @@ export function floorCut(sh: Shape): Cut {
     return Math.max(Math.abs(q.x) - w, q.z - floorEnds(sh)[1], floorEnds(sh)[0] - q.z, q.y - sh.sill(q.z) - 0.2 * (hw / hl));
   };
 }
-const floorEnds = (sh: Shape): [number, number] => [-sh.s.length / 2 + 0.34, sh.s.length / 2 - 0.62];
+const floorEnds = (sh: Shape): [number, number] => [-sh.s.length / 2 + (framed(sh) ? 0.15 : 0.34), sh.s.length / 2 - 0.62];
+/** Pickups and vans stand on a ladder frame. */
+const framed = (sh: Shape) => sh.s.id === 'pickup' || sh.s.id === 'van';
 /** Half its width: narrow between the wheels, wide between the axles. */
 function floorHalf(sh: Shape, z: number): number {
   const { s } = sh, hw = s.width / 2, near = Math.min(Math.abs(z - s.frontAxle), Math.abs(z - s.rearAxle));
@@ -94,7 +96,7 @@ function skinAt(sh: Shape, x: number, z: number): number {
 /** `lod` 0 is for close-ups, 1 for the bridge, 2 for far away. */
 export function under(shell: Builder, sh: Shape, lod: number): void {
   const { s } = sh, hw = s.width / 2, hl = s.length / 2, c = s.clearance, fA = s.frontAxle, rA = s.rearAxle, R = s.wheelRadius;
-  const ladder = s.id === 'pickup' || s.id === 'van', fine = lod === 0, seg = [10, 6, 4][lod], box = lod < 2 ? 8 : 4, wall = s.cowl - 0.12 - (s.id === 'van' ? 0.3 : 0);
+  const ladder = framed(sh), fine = lod === 0, seg = [10, 6, 4][lod], box = lod < 2 ? 8 : 4, wall = s.cowl - 0.12 - (s.id === 'van' ? 0.3 : 0);
   const low = (z: number) => sh.sill(z), one = () => 1;
   const put = (t: Tris, mat: number) => shell.add(t, 0, mat, one, one);
 
@@ -160,7 +162,7 @@ export function under(shell: Builder, sh: Shape, lod: number): void {
     const st = (z: number, y = ry(z)): Station => [k * rail, y, z, rw, rh], hump = Math.min(low(rA) + 0.12, over);
     put(loft([st(z0 + 0.05), st(rA - 0.42), st(rA - 0.2, hump), st(rA + 0.2, hump), st(rA + 0.45), st(wall - 0.05), st(ladder ? fA + 0.35 : wall + 0.12, ry(wall) + (ladder ? 0.01 : 0.06))], box, 8), Mat.frame);
   }
-  const ties = ladder ? [z0 + 0.12, rA + 0.62, (rA + wall) / 2 + 0.1, wall - 0.4] : lod < 2 ? [0.42 * wall + 0.58 * (rA + 0.7), wall - 0.28] : [];
+  const ties = ladder ? [z0 + 0.06, rA + 0.62, (rA + wall) / 2 + 0.1, wall - 0.4] : lod < 2 ? [0.42 * wall + 0.58 * (rA + 0.7), wall - 0.28] : [];
   for (const z of ties) {
     const y = ladder ? ry(z) : low(z) + 0.05;
     if (ladder) put(beam([-rail, y, z], [rail, y, z], 0.045, 0.03, box), Mat.frame);
@@ -229,9 +231,9 @@ export function under(shell: Builder, sh: Shape, lod: number): void {
   }
   put(pipe(run, r, seg), Mat.steel);
 
-  // A truck carries its spare wheel here.
+  // A truck carries its spare wheel here, behind the axle.
   if (ladder) {
-    const z = z0 + 0.12 + R, y = low(z) + 0.05, n = [24, 14, 8][lod], at = (p: number[][]) => p.map(([r, h]) => [r * R, y + h]);
+    const q = Math.min(R, 0.36), z = rA - 0.2 - q, y = low(z) + 0.05, n = [24, 14, 8][lod], at = (p: number[][]) => p.map(([r, h]) => [r * q, y + h]);
     put(turned(0.06, z, at([[0.92, 0.07], [0.99, 0.04], [0.99, -0.05], [0.92, -0.085], [0.7, -0.09], [0.64, -0.07], [0.62, -0.02]]), n), Mat.rubber);
     put(turned(0.06, z, at([[0.66, -0.07], [0.62, -0.075], [0.56, -0.03], [0.4, -0.02], [0.3, -0.05], [0.14, -0.05], [0.12, -0.02], [0.001, -0.02]]), n), Mat.steel);
   }
