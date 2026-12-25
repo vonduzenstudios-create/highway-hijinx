@@ -70,7 +70,10 @@ export class DriverSystem implements System {
     });
     ctx.events.on('driverEjected', () => { if (this.playing) this.luck.flew(); });
     const hit = (v: Vehicle, impulse: number, at: Vector3) => {
-      const dv = impulse / v.spec.mass;
+      // A blow to the trailer is felt in the cab, through the whole weight of both.
+      let mass = v.spec.mass;
+      while (v.tug) { v = v.tug; mass += v.spec.mass; }
+      const dv = impulse / mass;
       if (dv <= 0.12) return;
       this.brains.get(v)?.onHit(ctx, dv, at);
       this.minds.get(v)?.forEach((r) => r.onHit(ctx, dv));
@@ -86,7 +89,8 @@ export class DriverSystem implements System {
 
   preStep(ctx: GameContext, dt: number): void {
     // Everyone leaves with their car, wherever they have walked to.
-    for (const v of this.brains.keys()) if (v.slot < 0) { this.brains.delete(v); this.people.delete(v); this.blocks.delete(v); this.riders.delete(v); this.minds.delete(v); }
+    for (const v of this.brains.keys()) if (v.slot < 0) { this.brains.delete(v); this.people.delete(v); this.riders.delete(v); this.minds.delete(v); }
+    for (const v of this.blocks.keys()) if (v.slot < 0) this.blocks.delete(v);
     for (const v of ctx.vehicles) this.meet(ctx, v);
     // Things in the air that will come down in a driver's path.
     const S = this.scene;
@@ -131,10 +135,11 @@ export class DriverSystem implements System {
 
   /** Gives a car its driver and whoever comes along, if it has none yet. */
   private meet(ctx: GameContext, v: Vehicle): void {
-    if (this.brains.has(v)) return;
+    if (!this.blocks.has(v)) this.blocks.set(v, new CarBlock(v));
+    if (v.spec.crewless || this.brains.has(v)) return;
     const b = new DriverBrain(v, ctx);
     const driver = new Person(b, v.police && (this.figures?.crowd.models.length ?? 0) > OFFICER ? OFFICER : this.pick(ctx.random), ctx.random);
-    this.brains.set(v, b); this.people.set(v, driver); this.blocks.set(v, new CarBlock(v));
+    this.brains.set(v, b); this.people.set(v, driver);
     // A car that a scene has sent for comes with its driver only: the seat beside them is needed for other things.
     if (v.pilot !== 'traffic') return;
     const random = mulberry(driver.quirk * 2 ** 32), seats = company(v.spec, random);

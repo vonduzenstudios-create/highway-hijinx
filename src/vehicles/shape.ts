@@ -7,7 +7,7 @@ type Pts = readonly (readonly [number, number])[];
  * Styling of one model. The body is two rounded solids: the lower body (sills to shoulder) and
  * the cabin above it. Curves run along z (metres from the middle) or along height.
  */
-interface Design {
+export interface Design {
   /** Half width as a share of the full half width, along z / half length. */
   plan: Pts;
   /** Lower edge, shoulder (side window base) and centre line of bonnet and boot lid, along z. */
@@ -33,13 +33,19 @@ interface Design {
   flare: number;
   /** Side doors end here, and the tail opens this way. */
   doorRear: number | null;
-  tailgate: 'boot' | 'hatch' | 'drop' | 'barn';
+  tailgate: 'boot' | 'hatch' | 'drop' | 'barn' | 'none';
   /** Lamps: front [inner x share, bottom y, top y, sweep], rear the same. Heights at the inner end. */
   lampF: [number, number, number, number]; lampR: [number, number, number, number];
   /** Grille: half width share, bottom, top. Lower intake the same. */
   grille: [number, number, number]; intake: [number, number, number];
   /** Horizontal seam between bumper cover and body, front corners and rear. */
   bumperF: number; bumperR: number;
+  /** Tall vehicles: where the front doors end, and how far side windows and windscreen stay below the roof. */
+  doorTop?: number; glassTop?: number; screenTop?: number;
+  /** Metres from one post between the side windows to the next. */
+  posts?: number;
+  /** Panels this one is built without. */
+  lacks?: readonly string[];
 }
 
 const DESIGNS: Record<string, Design> = {
@@ -115,6 +121,45 @@ const DESIGNS: Record<string, Design> = {
     lampF: [0.56, 0.82, 0.97, 0.12], lampR: [0.86, 0.95, 1.4, 0.0],
     grille: [0.44, 0.66, 0.83], intake: [0.6, 0.36, 0.5], bumperF: 0.72, bumperR: 0.58,
   },
+  semiCab: {
+    plan: [[-1, 0.985], [-0.5, 1], [0.1, 1], [0.3, 0.99], [0.6, 0.975], [0.85, 0.93], [1, 0.84]],
+    sill: [[-2.43, 1.0], [0.2, 1.0], [0.5, 0.9], [0.8, 0.52], [1.8, 0.37], [2.43, 0.38]],
+    belt: [[-2.43, 1.86], [0, 1.86], [0.5, 1.83], [1.2, 1.64], [1.9, 1.42], [2.43, 1.12]],
+    top: [[-2.43, 1.95], [0, 1.97], [0.5, 1.94], [1.2, 1.83], [1.9, 1.67], [2.2, 1.53], [2.43, 1.33]],
+    crown: 0.12,
+    side: [[0, 0.05], [0.1, 0.02], [0.3, 0.012], [0.6, 0.006], [0.8, 0], [1, 0.02]],
+    crease: [0.8, 0.006],
+    nose: [[0.36, 0.07], [0.5, 0.01], [0.62, 0], [0.8, 0.03], [1.1, 0.08], [1.35, 0.2], [1.6, 0.4]],
+    tail: [[0.4, 0], [2, 0], [3.9, 0.02]],
+    noseBow: 0.34, tailBow: 0.02, noseR: 0.3, tailR: 0.06,
+    ledge: 0.012, lean: 0.03, barrel: 0.02,
+    roof: [[-2.43, 3.87], [-1.9, 3.9], [-1.3, 3.8], [-0.7, 3.46], [-0.1, 2.98], [0.02, 2.9], [0.3, 2.74]], roofCrown: 0.07,
+    wsBow: 0.2, bkBow: 0.02, rSide: 0.18, rPillar: 0.12, rFront: 0.12, rBack: 0.1,
+    bonnet: 0.05, flare: 0.03, doorRear: null, tailgate: 'none',
+    lampF: [0.62, 0.8, 1.02, 0.12], lampR: [2, 0, 0.1, 0],
+    grille: [0.5, 0.66, 1.34], intake: [0.5, 0.42, 0.54], bumperF: 0.62, bumperR: 0,
+    doorTop: 2.76, lacks: ['trunk', 'barnR', 'doorRL', 'doorRR', 'bumperR'],
+  },
+  // Curves swing out between points that lie far apart, so long straight stretches have extra ones at their ends.
+  coach: {
+    plan: [[-1, 0.965], [-0.95, 0.99], [-0.9, 1], [-0.85, 1], [0.8, 1], [0.86, 1], [0.95, 0.985], [1, 0.95]],
+    sill: [[-6.2, 0.42], [-5, 0.32], [-3.6, 0.3], [-3, 0.3], [4.6, 0.3], [5.2, 0.3], [6.2, 0.32]],
+    belt: [[-6.2, 1.62], [-5.6, 1.62], [3.8, 1.62], [4.4, 1.62], [5.4, 1.5], [6.2, 1.44]],
+    top: [[-6.2, 1.95], [-5.6, 1.94], [3.4, 1.81], [4, 1.8], [5.7, 1.56], [6.02, 1.5], [6.2, 1.42]],
+    crown: 0.02,
+    side: [[0, 0.045], [0.08, 0.012], [0.2, 0], [1, 0]],
+    crease: [0.5, 0],
+    nose: [[0.3, 0.09], [0.45, 0.01], [0.8, 0], [1.2, 0.04], [1.5, 0.1]],
+    tail: [[0.3, 0.09], [0.5, 0], [1.5, 0], [2.2, 0.04], [3.6, 0.15]],
+    noseBow: 0.38, tailBow: 0.16, noseR: 0.14, tailR: 0.12,
+    ledge: 0.0, lean: 0.018, barrel: 0.012,
+    roof: [[-6.2, 3.5], [-5.6, 3.56], [-4.4, 3.6], [-3.8, 3.6], [3.4, 3.6], [4, 3.6], [5.2, 3.55], [5.66, 3.46], [6.2, 3.2]], roofCrown: 0.05,
+    wsBow: 0.32, bkBow: 0.16, rSide: 0.2, rPillar: 0.15, rFront: 0.22, rBack: 0.2,
+    bonnet: 0, flare: 0.006, doorRear: null, tailgate: 'none',
+    lampF: [0.66, 0.74, 0.94, 0.02], lampR: [0.85, 0.95, 1.5, 0],
+    grille: [0.3, 0.44, 0.6], intake: [0.55, 0.34, 0.4], bumperF: 0.62, bumperR: 0.66,
+    doorTop: 3.0, glassTop: 0.62, screenTop: 0.34, posts: 1.42, lacks: ['hood', 'trunk', 'barnR', 'doorFL', 'doorRL', 'doorRR', 'fenderL', 'fenderR'],
+  },
 };
 
 /** Which part a triangle belongs to. Everything but `shell` can come loose. */
@@ -129,6 +174,7 @@ export const Mat = {
   paint: 0, rubber: 1, plastic: 2, cabin: 3, seat: 4, lampHouse: 5, tail: 6, grille: 7, chrome: 8, steel: 9, plate: 10,
   inner: 11, cover: 12, drl: 13, projector: 14, amber: 15, mirror: 16, alloy: 17, hidden: 18, glass: 19, lens: 20, reflector: 21, dials: 22, screen: 23, beacon: 24,
   soft: 25, hide: 26, trim: 27, gloss: 28, carpet: 29, lining: 30, print: 31, slats: 32, board: 33,
+  marker: 34, tape: 35, gel: 36, sheet: 37,
   under: 40, shield: 41, frame: 42,
 } as const;
 
@@ -151,9 +197,10 @@ export class Shape {
   private sillF; private beltF; private topF; private sideF; private noseF; private tailF; private roofF;
   private wsN: [number, number]; private bkN: [number, number]; private bkBase: [number, number];
   readonly archR: number;
+  private axles: number[];
 
-  constructor(readonly s: VehicleSpec) {
-    const d = (this.d = DESIGNS[s.id]), hl = s.length / 2, hw = s.width / 2;
+  constructor(readonly s: VehicleSpec, design = DESIGNS[s.id]) {
+    const d = (this.d = design), hl = s.length / 2, hw = s.width / 2;
     const plan = curve(d.plan);
     this.plan = (z) => hw * plan(z / hl);
     this.sillF = curve(d.sill); this.beltF = curve(d.belt); this.topF = curve(d.top); this.sideF = curve(d.side);
@@ -166,6 +213,7 @@ export class Shape {
     this.bkBase = [s.deck, s.deckY];
     this.bkN = n(s.deck, s.deckY, s.roofRear, this.roofF(s.roofRear));
     this.archR = s.wheelRadius * 1.13;
+    this.axles = s.axles?.map((a) => a.z) ?? [s.frontAxle, s.rearAxle];
   }
 
   sill(z: number): number { return this.sillF(z); }
@@ -174,8 +222,9 @@ export class Shape {
 
   /** Distance to the nearer wheel arch centre in side view. */
   wheel(y: number, z: number): number {
-    const s = this.s;
-    return Math.hypot(y - s.wheelRadius - 0.01, Math.abs(z - s.frontAxle) < Math.abs(z - s.rearAxle) ? z - s.frontAxle : z - s.rearAxle);
+    let away = Infinity;
+    for (const a of this.axles) away = Math.min(away, Math.abs(z - a));
+    return Math.hypot(y - this.s.wheelRadius - 0.01, away);
   }
 
   at(x: number, y: number, z: number): number {
@@ -235,9 +284,12 @@ export class Shape {
     return (f * e) / l;
   }
 
+  /** Height of the underside. */
+  floor(z: number): number { void z; return this.s.clearance; }
+
   /** Height of the skin on the centre line. */
   topY(z: number): number {
-    let lo = this.s.clearance, hi = this.s.height + 0.1;
+    let lo = this.floor(z) + 0.01, hi = this.s.height + 0.1;
     for (let i = 0; i < 24; i++) { const m = (lo + hi) / 2; if (this.at(0, m, z) < 0) lo = m; else hi = m; }
     return lo;
   }
@@ -253,8 +305,59 @@ export class Shape {
 const shapes = new Map<string, Shape>();
 export function shapeFor(s: VehicleSpec): Shape {
   let q = shapes.get(s.id);
-  if (!q) shapes.set(s.id, (q = new Shape(s)));
+  if (!q) shapes.set(s.id, (q = DESIGNS[s.id] ? new Shape(s) : new Outline(s)));
   return q;
+}
+
+type Solid = (x: number, y: number, z: number) => number;
+/** A box between two corners, the same left and right, with its edges rounded by `r`. */
+const crate = (hw: number, y0: number, y1: number, z0: number, z1: number, r: number): Solid => (x, y, z) => {
+  const a = Math.abs(x) - hw + r, b = Math.abs(y - (y0 + y1) / 2) - (y1 - y0) / 2 + r, c = Math.abs(z - (z0 + z1) / 2) - (z1 - z0) / 2 + r;
+  return Math.hypot(Math.max(a, 0), Math.max(b, 0), Math.max(c, 0)) + Math.min(Math.max(a, b, c), 0) - r;
+};
+/** Sheer line, keel and half width at the deck of the boat, along z. The numbers are those of `BIG.boat`. */
+export const HULL = {
+  sheer: curve([[-3.15, 1.72], [-1.5, 1.74], [0.5, 1.8], [2, 1.9], [3.15, 2.03]]), keel: curve([[-3.15, 0.76], [0.6, 0.76], [1.8, 0.88], [2.6, 1.22], [3.15, 1.85]]),
+  half: curve([[-3.15, 1.08], [-1.5, 1.16], [0.2, 1.16], [1.5, 0.96], [2.4, 0.6], [3.15, 0.06]]),
+};
+const hull: Solid = (x, y, z) => {
+  const w = Math.max(0.04, HULL.half(z)), k = HULL.keel(z), t = sat((y - k) / 0.36);
+  // A V below the chine, nearly upright sides above it.
+  const side = (Math.abs(x) - w * (0.03 + 0.87 * t + 0.1 * sat((y - k) / 1))) * 0.8;
+  return smax(smax(side, y - HULL.sheer(z), 0.04), Math.max(k - y, Math.abs(z) - 3.15), 0.05);
+};
+
+/** Bodies that are put together from pieces (`big.ts`). This is the space they fill, for the crash structure, debris and smoke. */
+const FILLS: Record<string, { solids: Solid[]; /** Underside, where it is not the clearance: from z, up to z, height. */ low?: [number, number, number][] }> = {
+  semi: { solids: [crate(1.12, 0.42, 1.35, -4, -0.7, 0.05)], low: [[-4, -0.9, 0.42]] },
+  box: { solids: [crate(1.285, 1.14, 4.05, -7.3, 7.3, 0.04), crate(1.15, 0.45, 1.3, -7.3, -3.5, 0.05), crate(0.85, 0.55, 1.3, 3.1, 3.9, 0.05)], low: [[-7.3, -3.6, 0.45], [3.1, 3.9, 0.55]] },
+  motorhome: { solids: [crate(1.21, 0.42, 3.3, -4.2, 1.75, 0.08), crate(1.18, 2.25, 3.25, 1.6, 2.95, 0.2)] },
+  camper: { solids: [(x, y, z) => Math.max(crate(1.175, 0.42, 2.95, -3.75, 2.7, 0.1)(x, y, z), (z - 2.7 + 0.36 * Math.abs(y - 1.5)) * 0.94), crate(0.42, 0.42, 0.95, 2.4, 3.7, 0.05)] },
+  // Higher than what can be seen of it: a flat frame of light nodes would not be stiff enough to carry the boat.
+  cradle: { solids: [crate(1.1, 0.3, 1.2, -3.5, 1.6, 0.03), crate(0.6, 0.3, 1.1, 1.5, 3.5, 0.03)] },
+  boat: { solids: [hull, crate(0.75, 1.6, 2.35, -0.1, 0.75, 0.1)] },
+};
+
+class Outline extends Shape {
+  private readonly fill: (typeof FILLS)[string];
+  private readonly front: { shape: Shape; z: number } | null;
+  constructor(s: VehicleSpec) {
+    super(s, DESIGNS.van);
+    this.fill = FILLS[s.id];
+    this.front = s.front ? { shape: shapeFor(s.front.of), z: s.front.z } : null;
+  }
+  override at(x: number, y: number, z: number): number {
+    const f = this.front;
+    let d = f && z > this.s.bPillar - 0.4 - (this.s.roofFront - this.s.roofRear > 2.5 ? 0 : 1.4) ? f.shape.at(x, y, z - f.z) : 9;
+    for (const q of this.fill.solids) d = Math.min(d, q(x, y, z));
+    return d;
+  }
+  override floor(z: number): number {
+    for (const [a, b, y] of this.fill.low ?? []) if (z >= a && z <= b) return y;
+    return this.s.id === 'boat' ? HULL.keel(z) : this.s.clearance;
+  }
+  override belt(z: number): number { return this.front ? this.front.shape.belt(z - this.front.z) : this.s.beltY; }
+  override sill(z: number): number { return this.front ? this.front.shape.sill(z - this.front.z) : this.s.clearance; }
 }
 
 const CELL = 0.05;

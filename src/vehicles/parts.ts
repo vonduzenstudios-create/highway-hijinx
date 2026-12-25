@@ -43,13 +43,28 @@ const V = (x: number, y: number, z: number) => new Vector3(x, y, z);
 
 function mounts(s: VehicleSpec): Partial<Record<PartName, Mount>> {
   const sh = shapeFor(s), d = sh.d, hl = s.length / 2, hw = s.width / 2, m: Partial<Record<PartName, Mount>> = {};
+  if (s.front) {
+    // The panels of the cab, moved to where the cab sits. What the plain model has behind it is not there.
+    for (const [n, q] of Object.entries(mounts(s.front.of)) as [PartName, Mount][]) if (q.centre.z > s.front.of.bPillar && !/trunk|barn|doorR|bumperR/.test(n)) {
+      const by = (v: Vector3) => v.clone().setZ(v.z + s.front!.z);
+      m[n] = { ...q, a: by(q.a), b: by(q.b), latch: by(q.latch), centre: by(q.centre) };
+    }
+    return m;
+  }
+  if (s.id === 'box') for (const k of [1, -1]) {
+    const x = k * 1.2, z = -hl, top = V(x, 3.85, z), low = V(x, 1.3, z);
+    m[k > 0 ? 'trunk' : 'barnR'] = {
+      a: k > 0 ? top : low, b: k > 0 ? low : top, latch: V(k * 0.05, 2.0, z), centre: V(k * 0.6, 2.6, z), mass: 85, limit: 3.6, area: 3.2, lockAt: 0.06, tearAt: 0.3, shock: 5200,
+    };
+  }
+  if (s.crewless) return m;
   const bars = sh.s.id === 'pickup' ? 0.62 : s.id === 'suv' ? 0.58 : 0.5, noseZ = hl - 0.2;
   m.hood = {
     a: V(0.55, s.cowlY - 0.02, s.cowl + 0.06), b: V(-0.55, s.cowlY - 0.02, s.cowl + 0.06), latch: V(0, sh.topY(noseZ) - 0.03, noseZ),
     centre: V(0, sh.topY((s.cowl + noseZ) / 2), (s.cowl + noseZ) / 2), mass: 17, limit: 2.0, area: 1.1, lockAt: 0.15, tearAt: 0.46, shock: 1500,
   };
   const lid = d.bumperR;
-  if (d.tailgate === 'boot') m.trunk = {
+  if (d.tailgate === 'none') { /* nothing opens at the back */ } else if (d.tailgate === 'boot') m.trunk = {
     a: V(-0.5, s.deckY, s.deck - 0.08), b: V(0.5, s.deckY, s.deck - 0.08), latch: V(0, lid + 0.06, -hl + 0.12), centre: V(0, s.deckY - 0.08, -hl + 0.24),
     mass: 14, limit: 1.45, area: 0.7, lockAt: 0.14, tearAt: 0.5, shock: 6000,
   };
@@ -68,9 +83,9 @@ function mounts(s: VehicleSpec): Partial<Record<PartName, Mount>> {
       lockAt: 0.16, tearAt: 0.42, shock: 6000,
     };
   }
-  const front = Math.min(s.cowl - 0.08, s.frontAxle - sh.archR - 0.035) - 0.03;
+  const front = (s.doorZ ?? Math.min(s.cowl - 0.08, s.frontAxle - sh.archR - 0.035)) - 0.03;
   const door = (left: boolean, z0: number, z1: number): Mount => {
-    const k = left ? 1 : -1, x = k * (hw - 0.08), y0 = s.clearance + 0.22, top = V(x, s.beltY - 0.08, z0), low = V(x, y0, z0);
+    const k = left ? 1 : -1, x = k * (hw - 0.08), y0 = (s.floorY ?? s.clearance + 0.13) + 0.09, top = V(x, s.beltY - 0.08, z0), low = V(x, y0, z0);
     return { a: left ? top : low, b: left ? low : top, latch: V(x, s.beltY - 0.15, z1), centre: V(k * (hw - 0.05), (y0 + s.beltY) / 2 + 0.08, (z0 + z1) / 2), mass: 27, limit: 1.18, area: 0.9, lockAt: 0.11, tearAt: 0.3, shock: 5000 };
   };
   m.doorFL = door(true, front, s.bPillar + 0.04); m.doorFR = door(false, front, s.bPillar + 0.04);
@@ -86,6 +101,7 @@ function mounts(s: VehicleSpec): Partial<Record<PartName, Mount>> {
     const y = sh.belt(front) + 0.07, z = front - 0.08, x = k * (sh.halfAt(y - 0.02, z) + 0.02);
     m[n] = { a: V(x, y, z), b: V(x, y, z + k), latch: V(x + k * 0.1, y, z), centre: V(x + k * 0.1, y, z), mass: 1.3, limit: 1.5, area: 0.03, lockAt: 9, tearAt: 9, shock: 160 };
   }
+  for (const n of d.lacks ?? []) delete m[n as PartName];
   return m;
 }
 const cache = new Map<string, Partial<Record<PartName, Mount>>>();

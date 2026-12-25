@@ -1,6 +1,7 @@
 import { BufferAttribute, BufferGeometry } from 'three';
 import { Builder, rbox, tube, type BodyGeometry } from './bodyMesh';
 import { smin } from './curves';
+import { SHEET_ROWS } from './livery';
 import { solid } from './mesher';
 import { Mat, partId, shapeFor } from './shape';
 import type { VehicleSpec } from './spec';
@@ -9,9 +10,6 @@ import type { VehicleSpec } from './spec';
  * What turns the sedan into a patrol car: a light bar on the roof, a push bumper at the front and black and white
  * paint. Made up, so it belongs to no real force. The fittings are added to the finished body, so they cost no building time.
  */
-
-/** Rows of the sheet of number plates. The last one, at the bottom, holds the lettering. */
-export const SHEET_ROWS = 9;
 
 /** How bright one side of the light bar is at a moment, 0..1: three quick blinks on one side, then on the other. */
 export function strobe(time: number, slot: number, side: 0 | 1): number {

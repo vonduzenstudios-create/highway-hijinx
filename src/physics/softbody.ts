@@ -44,6 +44,8 @@ export interface SoftBodyDef {
   /** Rolls: a car's front end gives way to it until a wheel meets it. */
   round?: boolean;
   /** Rigid bodies only: true flat faces, which cars and their wheels meet instead of the spheres when they drive onto it. */
+  /** The nodes lie so far apart that others could slip through between them: cars meet its skin as well. */
+  broad?: boolean;
   hull?: Hull;
   friction?: number;
   restitution?: number;
@@ -56,6 +58,15 @@ const HARDEN = 2;
 
 let nextId = 1;
 const scratch = new Float64Array(6);
+
+function widest(skin: Int32Array, x: Float64Array): number {
+  let most = 0;
+  for (let t = 0; t < skin.length; t += 3) {
+    const [a, b, c] = [skin[t] * 3, skin[t + 1] * 3, skin[t + 2] * 3], m = [0, 1, 2].map((i) => (x[a + i] + x[b + i] + x[c + i]) / 3);
+    for (const p of [a, b, c]) most = Math.max(most, Math.hypot(x[p] - m[0], x[p + 1] - m[1], x[p + 2] - m[2]));
+  }
+  return most;
+}
 
 export class SoftBody {
   readonly id = nextId++;
@@ -92,6 +103,9 @@ export class SoftBody {
   readonly skin: Int32Array;
   readonly flimsy: Uint8Array;
   readonly skinThickness: number;
+  readonly broad: boolean;
+  /** Farthest a corner of a skin triangle lies from its middle, metres. */
+  readonly skinReach: number = 0;
   friction: number;
   restitution: number;
   owner: unknown;
@@ -155,6 +169,8 @@ export class SoftBody {
     this.flimsy = new Uint8Array(this.skin.length / 3);
     if (def.flimsy) this.flimsy.set(def.flimsy);
     this.skinThickness = def.skinThickness ?? 0;
+    this.broad = def.broad ?? false;
+    if (this.broad) this.skinReach = widest(this.skin, this.rest);
     this.rigid = def.rigid ?? false;
     this.arm = new Float64Array(this.rigid ? this.n * 3 : 0);
     this.round = def.round ?? false;

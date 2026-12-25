@@ -62,7 +62,12 @@ const range = (n: number, a: number, b: number) => Array.from({ length: n + 1 },
 /** 1 between a and b, easing in and out over `e`. */
 const band = (x: number, a: number, b: number, e: number) => step01(a - e, a + e, x) * step01(b + e, b - e, x);
 
-export function furnish(shell: Builder, s: VehicleSpec): void {
+/** Height of the floor, and of the lining over the front seats. */
+const floorOf = (s: VehicleSpec) => s.floorY ?? s.clearance + 0.13;
+const lidOf = (s: VehicleSpec) => Math.min(s.height, s.seat[1] + 1.5);
+
+/** `alone` leaves out what lies behind the seats: another body begins there. */
+export function furnish(shell: Builder, s: VehicleSpec, alone = false): void {
   const sh = shapeFor(s), [, sy, sz] = s.seat, van = s.id === 'van', eye = [0, sy + 0.6, sz + 0.05];
   /** Edge of the dashboard toward the seats: how far forward and how high. */
   const D = sz + 0.6, T = Math.min(s.beltY - 0.02, sy + 0.47);
@@ -82,6 +87,7 @@ export function furnish(shell: Builder, s: VehicleSpec): void {
   doors(shell, sh, eye, face);
   overhead(shell, sh, eye, box);
   floor(shell, sh, D, T, eye, box);
+  if (alone) return;
   if (van) hold(shell, sh, eye); else rear(shell, sh, eye);
 }
 const one = () => 1;
@@ -89,7 +95,7 @@ type Box = (part: number, mat: number, c: number[], size: number[], r?: number, 
 type Face = (c: number[], fw: number, fh: number, lean: number, mat: number, from?: Rect, flat?: boolean) => void;
 
 /** A box with its edges broken by `r`. `tilt` leans its top toward the back of the car. */
-function block(c: number[], size: number[], r: number, tilt: number): Tris {
+export function block(c: number[], size: number[], r = 0.01, tilt = 0): Tris {
   const out: Tris = [], half = size.map((v) => v / 2), cs = Math.cos(tilt), sn = -Math.sin(tilt), known = new Map<number, Pt>();
   // Every corner has three points, one on each face that meets there, with the normal of that face.
   const at = (x: number, y: number, z: number, face: number): Pt => {
@@ -279,7 +285,7 @@ function seats(shell: Builder, s: VehicleSpec): void {
     if (bench) return;
     for (const k of [-1, 1]) shell.add(solid(rbox(cx + k * (w / 2 + 0.004), sy - 0.105, cz - 0.02, 0.03, 0.085, 0.46, 0.013), [cx + k * (w / 2 + 0.004) - 0.03, sy - 0.17, cz - 0.27], [cx + k * (w / 2 + 0.004) + 0.03, sy - 0.04, cz + 0.23], 0.022), 0, Mat.plastic, one, one);
     // Rails to the floor.
-    for (const k of [-0.17, 0.17]) shell.add(solid(rbox(cx + k, (sy - 0.12 + s.clearance + 0.13) / 2, cz, 0.035, Math.max(0.04, sy - 0.1 - s.clearance - 0.13), 0.5, 0.008), [cx + k - 0.04, s.clearance + 0.08, cz - 0.3], [cx + k + 0.04, sy - 0.05, cz + 0.3], 0.03), 0, Mat.steel, one, one);
+    for (const k of [-0.17, 0.17]) shell.add(solid(rbox(cx + k, (sy - 0.12 + floorOf(s)) / 2, cz, 0.035, Math.max(0.04, sy - 0.1 - floorOf(s)), 0.5, 0.008), [cx + k - 0.04, floorOf(s) - 0.05, cz - 0.3], [cx + k + 0.04, sy - 0.05, cz + 0.3], 0.03), 0, Mat.steel, one, one);
   };
   for (const k of [1, -1]) seat(k * sx, sz, 0.5, [0], 0.145, 0.032);
   if (s.id === 'sedan' || s.id === 'suv') seat(0, sz - 0.86, 1.28, [-0.4, 0, 0.4].filter((m) => m), 0.2, 0.05);
@@ -289,7 +295,7 @@ function seats(shell: Builder, s: VehicleSpec): void {
 function doors(shell: Builder, sh: Shape, eye: number[], face: Face): void {
   const s = sh.s, C = cuts(sh), [, sy, sz] = s.seat, van = s.id === 'van';
   const card = (part: PartName, k: number, z0: number, z1: number, seat: number) => {
-    const rest = sy + 0.2, low = s.clearance + 0.2, a0 = seat - 0.06, a1 = Math.min(z1 - 0.12, seat + 0.42);
+    const rest = sy + 0.2, low = floorOf(s) + 0.07, a0 = seat - 0.06, a1 = Math.min(z1 - 0.12, seat + 0.42);
     const ys = [...range(7, low, rest - 0.07), rest - 0.05, rest - 0.032, rest - 0.015, rest, rest + 0.012, rest + 0.02, rest + 0.035, rest + 0.06], y1 = (z: number) => sh.belt(z) + 0.012;
     const inside = (y: number, z: number) => {
       const top = y1(z), h = top - y;
@@ -341,15 +347,15 @@ function corner(sh: Shape, y: number, side: number, front: number): [number, num
 
 /** Pillars, visors, handles, mirror and belts. */
 function overhead(shell: Builder, sh: Shape, eye: number[], box: Box): void {
-  const s = sh.s, [sx, sy, sz] = s.seat, van = s.id === 'van', high = s.height - (van ? 0.4 : 0.13);
+  const s = sh.s, [sx, sy, sz] = s.seat, van = s.id === 'van', high = van ? s.height - 0.4 : lidOf(s) - 0.13;
   const strip = (path: number[][], r: number, mat: number = Mat.lining) => shell.add(tube(path, r, 10), 0, mat, one, one);
   for (const k of [1, -1]) {
     // A pad over the corner post, from the rim of the side window to that of the windscreen.
     skin(shell, range(9, s.beltY - 0.1, high).map((y) => rounded([[0.02, 0.092], [0.042, 0.086], [0.064, 0.064], [0.086, 0.042], [0.092, 0.02]].map(([a, b], i): Knot => { const c = corner(sh, y, a, b); return [k * c[0], c[1], c[2], i]; }), 1)), 0, () => Mat.lining, eye);
-    const pillar = range(6, sh.sill(s.bPillar) + 0.14, s.height - 0.1).map((y) => [k * (sh.halfAt(y, s.bPillar) - 0.065), y, s.bPillar - Math.max(0, y - s.beltY) * 0.06]);
+    const pillar = range(6, sh.sill(s.bPillar) + 0.14, lidOf(s) - 0.1).map((y) => [k * (sh.halfAt(y, s.bPillar) - 0.065), y, s.bPillar - Math.max(0, y - s.beltY) * 0.06]);
     strip(pillar, 0.044);
     // Belt: from its loop high on the pillar down to the floor, and the buckle beside the seat.
-    const bx = k * (sh.halfAt(s.height - 0.3, s.bPillar) - 0.12), top = Math.min(s.height - 0.28, sy + 0.68), foot = k * (sh.halfAt(sy, s.bPillar) - 0.13);
+    const bx = k * (sh.halfAt(lidOf(s) - 0.3, s.bPillar) - 0.12), top = Math.min(lidOf(s) - 0.28, sy + 0.68), foot = k * (sh.halfAt(sy, s.bPillar) - 0.13);
     const web = range(8, 0, 1).map((t): Knot[] => [-0.023, 0.023].map((w) => [bx + (foot - bx) * t, top + (sy - 0.12 - top) * t, s.bPillar + 0.035 + w + 0.05 * Math.sin(t * 3.1), 0]));
     skin(shell, web, 0, () => Mat.slats, [0, eye[1], s.bPillar], () => [1, 2]);
     box(0, Mat.plastic, [bx, top + 0.012, s.bPillar + 0.03], [0.03, 0.045, 0.085], 0.012);
@@ -358,7 +364,7 @@ function overhead(shell: Builder, sh: Shape, eye: number[], box: Box): void {
     const vz = s.roofFront - 0.12, a = roofAt(sh, Math.abs(sx) + 0.17, vz + 0.075), b = roofAt(sh, Math.abs(sx) + 0.17, vz - 0.075);
     box(0, Mat.lining, [k * Math.abs(sx), (a + b) / 2 - 0.042, vz], [0.36, 0.018, 0.15], 0.008, Math.atan((a - b) / 0.15));
     // Handle above the door.
-    const hz = [sz + 0.08, sz - 0.02, sz - 0.12], hy = s.height - 0.125, rail = (y: number, z: number) => sh.halfAt(y, z);
+    const hz = [sz + 0.08, sz - 0.02, sz - 0.12], hy = lidOf(s) - 0.125, rail = (y: number, z: number) => sh.halfAt(y, z);
     if (!van && k < 0) strip([[k * (rail(hy, hz[0]) - 0.03), hy, hz[0] + 0.02], [k * (rail(hy, hz[0]) - 0.065), hy - 0.018, hz[0]], [k * (rail(hy, hz[1]) - 0.07), hy - 0.024, hz[1]], [k * (rail(hy, hz[2]) - 0.065), hy - 0.018, hz[2]], [k * (rail(hy, hz[2]) - 0.03), hy, hz[2] - 0.02]], 0.009);
   }
   // Reading lamps between the visors.
@@ -379,7 +385,7 @@ function overhead(shell: Builder, sh: Shape, eye: number[], box: Box): void {
 }
 
 function floor(shell: Builder, sh: Shape, D: number, T: number, eye: number[], box: Box): void {
-  const s = sh.s, [sx, sy, sz] = s.seat, y = s.clearance + 0.13, van = s.id === 'van', z0 = van ? sz - 0.55 : Math.max(s.deck - 0.1, -s.length / 2 + 0.4), X = s.width / 2 - 0.1;
+  const s = sh.s, [sx, sy, sz] = s.seat, y = floorOf(s), van = s.id === 'van', z0 = van ? sz - 0.55 : Math.max(s.deck - 0.1, -s.length / 2 + 0.4), X = s.width / 2 - 0.1;
   // Carpet over the tunnel, up the wall in front of the feet and under the dashboard.
   const along = [...range(Math.max(3, Math.round((s.cowl - 0.35 - z0) / 0.2)), z0, s.cowl - 0.35).map((z) => [y, z]), [y + 0.03, s.cowl - 0.22], [y + 0.14, s.cowl - 0.13], [y + 0.3, s.cowl - 0.09], [T - 0.2, s.cowl - 0.08]];
   const xs = [-X, -X * 0.75, -X * 0.45, -0.17, -0.12, 0, 0.12, 0.17, X * 0.45, X * 0.75, X];

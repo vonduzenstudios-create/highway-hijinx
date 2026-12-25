@@ -28,6 +28,12 @@ const plans = new Map<string, MirrorPlan[]>();
 export function mirrorPlan(s: VehicleSpec): MirrorPlan[] {
   let p = plans.get(s.id);
   if (p) return p;
+  if (s.crewless) return [];
+  if (s.front) {
+    const { z } = s.front;
+    plans.set(s.id, (p = mirrorPlan(s.front.of).map((m) => ({ ...m, at: [m.at[0], m.at[1], m.at[2] + z] }))));
+    return p;
+  }
   const sh = shapeFor(s), eye: V3 = [s.seat[0] + EYE[0], s.seat[1] + EYE[1], s.seat[2] + EYE[2]];
   // Inside: as far forward as the windscreen lets it, a little above the eyes.
   const y = eye[1] + (s.id === 'van' ? 0.19 : 0.135), inside: V3 = [0.05, y, eye[2] + 0.5];
@@ -35,11 +41,11 @@ export function mirrorPlan(s: VehicleSpec): MirrorPlan[] {
   // A little downward, or half the glass would be sky.
   const back: V3 = [0, Math.max(s.deckY + 0.11, y - 0.04), (s.deck + s.roofRear) / 2];
   p = [aimed('shell', inside, eye, towards(inside, back), 0.235, 0.062, 0.022)];
-  const tall = s.id === 'pickup' || s.id === 'van' ? 1.45 : 1, front = Math.min(s.cowl - 0.08, s.frontAxle - sh.archR - 0.035);
+  const tall = s.mirrors ?? (s.id === 'pickup' || s.id === 'van' ? 1.45 : 1), front = s.doorZ ?? Math.min(s.cowl - 0.08, s.frontAxle - sh.archR - 0.035);
   for (const k of [1, -1]) {
     const z = front - (s.id === 'van' ? -0.12 : 0.1), h = sh.belt(z) + 0.075 * tall, x = k * (sh.halfAt(h - 0.02, z) + 0.115);
     // Outward by a hand's breadth at ten metres, so the car's own flank only fills the inner edge.
-    p.push(aimed(k > 0 ? 'mirrorL' : 'mirrorR', [x, h, z - 0.05], eye, unit([k * 0.1, -0.045, -1]), 0.158, 0.098 * tall, 0.026));
+    p.push(aimed(k > 0 ? 'mirrorL' : 'mirrorR', [x, h, z - 0.05], eye, unit([k * (tall > 2 ? 0.17 : 0.1), -0.045, -1]), 0.158, 0.098 * tall, 0.026));
   }
   plans.set(s.id, p);
   return p;

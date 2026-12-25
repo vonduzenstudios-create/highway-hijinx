@@ -97,7 +97,8 @@ export class CarBlock implements Block {
   get velocity(): Vector3 { return this.car.velocity; }
   inside(p: Vector3, r: number, push: Vector3): boolean {
     const v = this.car, s = v.spec; this.byDoor = false;
-    if (Math.abs(p.x - v.position.x) > 4 || Math.abs(p.z - v.position.z) > 4) return false;
+    const far = s.length / 2 + 1.6;
+    if (Math.abs(p.x - v.position.x) > far || Math.abs(p.z - v.position.z) > far) return false;
     v.toLocal(p, l);
     const x = s.width / 2 + r - Math.abs(l.x), z = s.length / 2 + r - Math.abs(l.z);
     const top = l.z > s.cowl || l.z < s.deck ? (l.z > 0 ? s.cowlY : s.deckY) : s.height, y = top + r - l.y;

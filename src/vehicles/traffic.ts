@@ -1,10 +1,14 @@
 import type { GameContext, System } from '../core/context';
 import { LANES, laneX, ROAD_END, ROAD_START } from '../world/road';
 import { FleetRenderer } from './fleet';
+import { couple, HAULS, HEAVY_SHARE, tailOf, wholeRig, type Units } from './rig';
 import { SPECS } from './spec';
 import { Vehicle } from './vehicle';
 
-const MAX_CARS = 54;
+/** Bodies on the road, trailers included. */
+const MAX_CARS = 60;
+/** Half the length of an everyday car: what gaps between lanes of traffic are measured with. */
+const HALF = 2.5;
 /** On a drive, cars exist this far ahead of the player and this far behind, metres. */
 const AHEAD = 420, BEHIND = 170;
 const EVERYDAY = 58;
@@ -29,24 +33,51 @@ export class Traffic implements System {
 
   private fill(ctx: GameContext): void {
     for (const dir of [1, -1] as const) for (let lane = 0; lane < LANES; lane++)
-      for (let z = ROAD_START + ctx.random() * 40; z < ROAD_END; z += this.gap(ctx)) this.spawn(ctx, lane, dir, z);
+      this.line(ctx, lane, dir, ROAD_START + ctx.random() * 40, ROAD_END);
+  }
+
+  /** Cars one behind the other from one place to another, looking toward +z. */
+  private line(ctx: GameContext, lane: number, dir: 1 | -1, from: number, to: number): void {
+    for (let z = from; z < to; z += this.gap(ctx)) {
+      const units = this.next(ctx, lane), nose = units[0].length / 2 - HALF, tail = tailOf(units) - HALF;
+      z += dir > 0 ? tail : nose;
+      this.spawn(ctx, units, lane, dir, z);
+      z += dir > 0 ? nose : tail;
+    }
+  }
+
+  /** Something out of a list, by its share. */
+  private draw<T extends { share: number }>(ctx: GameContext, from: readonly T[]): T {
+    let r = ctx.random() * from.reduce((s, c) => s + c.share, 0);
+    return from.find((c) => (r -= c.share) <= 0) ?? from[0];
+  }
+
+  /** What comes down a lane next: a car, or now and then something big. */
+  private next(ctx: GameContext, lane: number): Units {
+    return ctx.random() < HEAVY_SHARE[lane] ? this.draw(ctx, HAULS).units : [this.draw(ctx, SPECS)];
   }
 
   private gap(ctx: GameContext): number {
     return Math.max(16, this.spacing * (0.35 + 1.3 * ctx.random()));
   }
 
-  private spawn(ctx: GameContext, lane: number, dir: 1 | -1, z: number): Vehicle | null {
-    if (ctx.vehicles.length >= MAX_CARS || this.fleet.full) return null;
-    let r = ctx.random() * SPECS.reduce((s, c) => s + c.share, 0), spec = SPECS[0];
-    for (const s of SPECS) { r -= s.share; if (r <= 0) { spec = s; break; } }
-    const v = new Vehicle(spec, spec.colors[Math.floor(ctx.random() * spec.colors.length)]);
-    v.lane = lane; v.dir = dir;
-    v.dirt = ctx.random() ** 2 * 0.9; v.plate = Math.floor(ctx.random() * 32);
-    v.airbags = v.dirt < 0.45;
-    v.place(laneX(lane, dir), z, dir > 0 ? 0 : Math.PI, pace(lane) + ctx.random() * 2);
-    this.add(ctx, v);
-    return v;
+  private spawn(ctx: GameContext, units: Units, lane: number, dir: 1 | -1, z: number): Vehicle | null {
+    if (ctx.vehicles.length + units.length > MAX_CARS || this.fleet.room < units.length) return null;
+    return this.haul(ctx, units, laneX(lane, dir), z, dir, Math.min(pace(lane) + ctx.random() * 2, units[0].cruise ?? 99, units.length > 1 ? 28 : 99), lane);
+  }
+
+  /** Puts a vehicle on the road with everything it pulls. Returns the one in front. */
+  haul(ctx: GameContext, units: Units, x: number, z: number, dir: 1 | -1, speed: number, lane = LANES - 1): Vehicle {
+    const all = units.map((spec) => {
+      const v = new Vehicle(spec, spec.colors[Math.floor(ctx.random() * spec.colors.length)]);
+      v.lane = lane; v.dir = dir;
+      v.dirt = ctx.random() ** 2 * 0.9; v.plate = Math.floor(ctx.random() * 32);
+      v.airbags = v.dirt < 0.45 && !spec.truck;
+      return v;
+    });
+    all.forEach((v, i) => { this.add(ctx, v); if (i) couple(ctx.physics, all[i - 1], v); });
+    all[0].place(x, z, dir > 0 ? 0 : Math.PI, speed);
+    return all[0];
   }
 
   /** Puts a car on the road that did not come with the traffic. False if there is no room for one more. */
@@ -69,7 +100,11 @@ export class Traffic implements System {
     return v;
   }
 
-  remove(ctx: GameContext, v: Vehicle): void {
+  /** Takes a vehicle off the road, with whatever it pulls or is pulled by. */
+  remove(ctx: GameContext, v: Vehicle): void { for (const u of wholeRig(v)) this.take(ctx, u); }
+
+  private take(ctx: GameContext, v: Vehicle): void {
+    v.tug = v.tows = null;
     const i = ctx.vehicles.indexOf(v);
     if (i >= 0) ctx.vehicles.splice(i, 1);
     ctx.physics.remove(v.body);
@@ -78,7 +113,7 @@ export class Traffic implements System {
 
   /** Swaps everything on the road for fresh, moving traffic. */
   restart(ctx: GameContext): void {
-    for (const v of [...ctx.vehicles]) this.remove(ctx, v);
+    for (const v of [...ctx.vehicles]) this.take(ctx, v);
     this.nextGap.clear(); this.closed.clear();
     this.lead = null; this.spacing = EVERYDAY;
     this.fill(ctx);
@@ -100,7 +135,8 @@ export class Traffic implements System {
     for (const dir of [1, -1] as const) for (let lane = 0; lane < LANES; lane++) {
       let last = car.position.z * car.dir + 50;
       for (const v of ctx.vehicles) if (v.dir === dir && Math.abs(v.position.x - laneX(lane, dir)) < 2.6) last = Math.max(last, v.position.z * car.dir);
-      for (let z = last + this.gap(ctx); z < end * car.dir; z += this.gap(ctx)) this.spawn(ctx, lane, dir, z * car.dir);
+      const near = (last + this.gap(ctx)) * car.dir;
+      this.line(ctx, lane, dir, Math.min(near, end), Math.max(near, end));
     }
   }
 
@@ -109,8 +145,10 @@ export class Traffic implements System {
     const [from, to] = this.stretch();
     for (const v of [...ctx.vehicles]) {
       const p = v.position;
-      if (v === this.lead || v.pilot === 'police') continue;
-      if ((v.dir > 0 ? p.z > to : p.z < from) || p.z > to + 60 || p.z < from - 60 || p.y < -20) this.remove(ctx, v);
+      if (v === this.lead || v.pilot === 'police' || v.tug || v.slot < 0) continue;
+      // A trailer is out of sight later than what pulls it.
+      const last = v.tows ? wholeRig(v).pop()!.position : p;
+      if ((v.dir > 0 ? last.z > to : last.z < from) || p.z > to + 60 || p.z < from - 60 || p.y < -20) this.remove(ctx, v);
     }
   }
 
@@ -125,13 +163,14 @@ export class Traffic implements System {
       let clear = Infinity, speed = 0;
       for (const v of ctx.vehicles) {
         if (v.dir !== dir || Math.abs(v.position.x - laneX(lane, dir)) > 2.6) continue;
-        const d = (v.position.z - start) * inward;
+        const d = (v.position.z - start) * inward - v.spec.length / 2 + HALF;
         if (d < clear) { clear = d; speed = v.speed; }
       }
       const need = this.nextGap.get(key) ?? 30;
       if (clear > need && (speed > 8 || clear > 60)) {
-        const v = this.spawn(ctx, lane, dir, start);
-        if (v && clear < 90 && dir === inward) v.place(v.position.x, start, dir > 0 ? 0 : Math.PI, Math.min(v.speed, speed + 4));
+        const units = this.next(ctx, lane), into = inward === dir ? units[0].length / 2 : tailOf(units), at = start - (into - HALF) * inward;
+        const v = this.spawn(ctx, units, lane, dir, at);
+        if (v && clear < 90 && dir === inward) v.place(v.position.x, at, dir > 0 ? 0 : Math.PI, Math.min(v.speed, speed + 4));
         this.nextGap.set(key, this.gap(ctx));
       }
     }

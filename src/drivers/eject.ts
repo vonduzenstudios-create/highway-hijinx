@@ -91,7 +91,8 @@ export class Cabin implements Block {
     const front = this.way === 'windshield', out = front ? l.z : l.x * this.side, edge = front ? this.sill.z - DASH : this.sill.x * this.side - 0.03, roof = front ? this.top.z : this.top.x * this.side;
     const deep = out + r - edge, up = this.sill.y + r * 0.7 - l.y, down = l.y + r - this.top.y;
     // The floor, for feet that lag behind.
-    if (l.y < 0.24 + r && l.y > -0.3 && deep < 0.3) push.set(0, 0.24 + r - l.y, 0);
+    const floor = v.spec.floorY ?? 0.24;
+    if (l.y < floor + r && l.y > floor - 0.54 && deep < 0.3) push.set(0, floor + r - l.y, 0);
     else if (deep > 0 && up > 0) {
       // Below the edge: stopped by what is in front, or lifted over it, whichever is nearer.
       if (deep < up * (front ? 1 : 0.35)) push.set(front ? 0 : -this.side * deep, 0, front ? -deep : 0); else push.set(0, up, 0);

@@ -60,13 +60,14 @@ export class DamageSystem implements System {
     this.panels.postStep(ctx, dt);
     this.fires.postStep(ctx, dt);
     for (const v of ctx.vehicles) {
-      if (v.driven) continue;
+      if (v.driven || !v.wheels.length) continue;
       // The player's car takes a good deal more before it gives up, or a getaway would end at the first bump.
       const tough = v.pilot === 'player' ? 1.6 : 1;
       for (const w of v.wheels) if (w.attached && v.wheelBend(w) > 0.24 * tough) {
         w.attached = false;
         ctx.events.emit('wheelDetached', { vehicle: v, wheel: w });
       }
+      if (v.spec.crewless) continue;
       // A push bumper is there to take knocks.
       const crush = this.engineCrush(v) * (v.police ? 0.5 : 1);
       if (crush > 0.1 * tough * tough && v.leak === Infinity) v.leak = 5 + ctx.random() * 15;
@@ -92,7 +93,7 @@ export class DamageSystem implements System {
     // Folding the skin this far pulls the clips behind it apart, however soft the blow.
     this.shake(ctx, v, depth * 5500);
     this.breakLamps(ctx, v, item.def.size + 0.12);
-    if (depth > 0.2 && L.z > v.spec.length / 2 - 0.5 && v.leak === Infinity) v.leak = 8 + ctx.random() * 20;
+    if (depth > 0.2 && L.z > v.spec.length / 2 - 0.5 && !v.spec.crewless && !v.spec.rearEngine && v.leak === Infinity) v.leak = 8 + ctx.random() * 20;
     D.copy(N).negate().transformDirection(new4(v));
     v.addDent({ x: L.x, y: L.y, z: L.z, radius: item.def.size * 0.9 + 0.16, depth, dx: D.x, dy: D.y, dz: D.z });
   }
@@ -111,7 +112,8 @@ export class DamageSystem implements System {
     // The shock runs through the body: panes near the hit go first.
     for (const pane of Object.keys(Glass) as GlassPane[]) {
       const s = v.spec;
-      const z = pane === 'windshield' ? s.cowl : pane === 'rear' ? s.deck : 0;
+      // Along the sides it is the nearest window that counts.
+      const z = pane === 'windshield' ? s.cowl : pane === 'rear' ? s.deck : Math.max(Math.min(0, s.sideGlassEnd + 0.4), Math.min(Math.max(0, s.cowl - 1), L.z));
       const x = pane === 'left' ? s.width / 2 : pane === 'right' ? -s.width / 2 : 0;
       const d = Math.hypot(L.x - x, L.z - z);
       this.hurtGlass(ctx, v, pane, (c.impulse / 42) / (1 + d * d));
@@ -119,8 +121,10 @@ export class DamageSystem implements System {
   }
 
   private hurtGlass(ctx: GameContext, v: Vehicle, pane: GlassPane, force: number): void {
+    if (!((v.spec.panes ?? 15) & Glass[pane])) return;
     let h = this.glassHealth.get(v);
-    if (!h) this.glassHealth.set(v, (h = { windshield: 260, rear: 90, left: 70, right: 70 }));
+    // All windows on one side of a coach go together, so it takes more than one blow.
+    if (!h) { const side = v.spec.length > 8 ? 420 : 70; this.glassHealth.set(v, (h = { windshield: 260, rear: 90, left: side, right: side })); }
     const before = h[pane], bit = Glass[pane];
     if (before <= 0 || v.brokenGlass & bit) return;
     h[pane] -= force;
@@ -163,8 +167,8 @@ export class DamageSystem implements System {
     if (over) kick.copy(v.velocity).multiplyScalar(-0.3).addScaledVector(v.up, 6 + r());
     const panel = this.panels.detach(ctx, v, p, kick);
     if (over) panel.body.spares = v.body;
-    if (p.name.startsWith('door')) this.shatter(ctx, v, m.centre.x > 0 ? 'left' : 'right', point);
-    if (p.name === 'trunk' && v.spec.id !== 'pickup' && v.spec.id !== 'sedan') this.shatter(ctx, v, 'rear', point);
+    if (p.name.startsWith('door') && v.spec.length < 9) this.shatter(ctx, v, m.centre.x > 0 ? 'left' : 'right', point);
+    if (p.name === 'trunk' && v.spec.id !== 'pickup' && v.spec.id !== 'sedan' && v.spec.id !== 'box') this.shatter(ctx, v, 'rear', point);
     ctx.events.emit('partDetached', { vehicle: v, part: p.name, point, velocity: new Vector3().fromArray(panel.body.v as unknown as number[], 0) });
   }
 
@@ -223,7 +227,7 @@ export class DamageSystem implements System {
   private breakLamps(ctx: GameContext, v: Vehicle, reach: number): void {
     const s = v.spec;
     for (let i = 0; i < 4; i++) {
-      if (v.brokenLamps & (1 << i)) continue;
+      if (v.brokenLamps & (1 << i) || !((s.lamps ?? 15) & (1 << i))) continue;
       const front = i < 2, x = (i % 2 ? -1 : 1) * s.width * 0.37, y = (front ? s.noseY - 0.12 : s.tailY - 0.12), z = (front ? 1 : -1) * (s.length / 2 - 0.12);
       if (Math.hypot(L.x - x, (L.y - y) * 0.7, L.z - z) > reach) continue;
       v.brokenLamps |= 1 << i;
@@ -234,6 +238,9 @@ export class DamageSystem implements System {
   private markCrashed(ctx: GameContext, v: Vehicle, speed: number, serious: boolean): void {
     if (v.crashed || !serious) return;
     v.crashed = true;
+    // A trailer counts with whatever pulls it, and not at all once it is loose.
+    if (v.tug) { this.markCrashed(ctx, v.tug, speed, true); return; }
+    if (v.spec.crewless) return;
     ctx.events.emit('vehicleCrashed', { vehicle: v, point: P.clone(), speed });
   }
 
