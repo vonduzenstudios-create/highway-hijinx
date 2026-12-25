@@ -9,6 +9,7 @@ import { Runner } from '../round/runner';
 import { frame, smooth, type View } from '../round/shots';
 import { Stance } from '../round/stance';
 import { BRIDGE } from '../world/road';
+import type { Bulb } from '../weather/lamps';
 import { YARD } from '../world/yard';
 import { atDesk, CHEER, collect, dismount, DIVE, LANDS, ride, ROOM_FRAME, sleep, TAKE, under, WAKE } from './acting';
 import { Bike } from './bike';
@@ -116,6 +117,15 @@ export class Home implements Act {
 
   /** Where he is: in his room, in front of the house, or on the bridge among the traffic. */
   get place(): Part['place'] { return this.part.place; }
+  /** The lamp beside his door and the one on the bike, which burn at night. */
+  get bulbs(): readonly Bulb[] {
+    const { place } = this, { group, parked } = this.bike;
+    if (this.done || !this.house.group.visible && !group.visible) return [];
+    this.lantern.at.set(0, 0.9, 0.54).applyMatrix4(group.matrixWorld);
+    return [...(place === 'yard' ? [this.porch] : []), ...(parked ? [] : [this.lantern])];
+  }
+  private porch: Bulb = { at: new Vector3(DOOR.x - DOOR.w / 2 - 0.3, PORCH + 1.66, DOOR.z + 0.24), color: [1, 0.66, 0.34], power: 7 };
+  private lantern: Bulb = { at: new Vector3(), color: [1, 0.86, 0.62], power: 1.6 };
   /** Nothing moves while the page is open, so nothing needs drawing. */
   get still(): boolean { return this.shopping; }
 
@@ -168,7 +178,7 @@ export class Home implements Act {
   private outdoors(ctx: GameContext, all: boolean): void {
     this.restore();
     // The highway is out of sight behind the woods: only the scenery is drawn.
-    this.hidden = ctx.scene.children.filter((o) => o.visible && !o.userData.scenery && o.name !== 'sky' && !('isLight' in o) && o !== this.outside && o !== this.figure.group && o !== ctx.camera);
+    this.hidden = ctx.scene.children.filter((o) => o.visible && !o.userData.scenery && o.name !== 'sky' && !o.userData.weather && !('isLight' in o) && o !== this.outside && o !== this.figure.group && o !== ctx.camera);
     for (const o of this.hidden) o.visible = false;
     this.outside.visible = this.house.group.visible = this.bike.group.visible = this.figure.group.visible = true;
     void all;
@@ -187,7 +197,8 @@ export class Home implements Act {
   }
 
   private begin(ctx: GameContext): void {
-    const r = this.room, f = this.figure, b = this.bike;
+    const r = this.room, f = this.figure, b = this.bike, w = ctx.weather;
+    r.grey = w.kind === 'clear' ? 0 : 1; r.white = w.snow ? w.cover : 0;
     f.headless = false; f.bareheaded = this.now === 'night'; f.packed = this.now === 'leave' || this.now === 'bridge';
     switch (this.now) {
       case 'film': case 'sit': r.day = 0; r.lamp = r.screen = 1; r.hour = 23.2; r.cover([], BED.x + 0.42, 0.05); this.show(-1); break;
@@ -357,8 +368,9 @@ export class Home implements Act {
   private 'night'(ctx: GameContext, _dt: number, t: number, v: View, at: At, say: Say): void {
     const r = this.room, up = t - UP, breath = 0.5 - 0.5 * Math.cos(t * 2.9), head = A.set(BED.x + 0.7, FLOOR + 0.7, BED.z);
     // Hours pass in a second and a half, then it is a quarter past eight.
-    const go = smooth((t - 0.9) / 1.9);
-    r.day = go; r.hour = 23.4 + 8.85 * go; r.lamp = 0; r.screen = 0;
+    // Before a round at night he sleeps through the day as well, until half past eight in the evening.
+    const go = smooth((t - 0.9) / 1.9), dusk = ctx.weather.night;
+    r.day = dusk ? 1 - Math.abs(1 - 2 * go) : go; r.hour = 23.4 + (dusk ? 21.1 : 8.85) * go; r.lamp = 0; r.screen = 0;
     if (up < 0) sleep(breath, this.stance); else WAKE.at(up, ROOM_FRAME, this.stance);
     for (const s of [0.1, 2.27]) if (at(s)) say('snore', head);
     if (at(BELL)) say('bell', B.set(1, FLOOR + 1.5, 4));

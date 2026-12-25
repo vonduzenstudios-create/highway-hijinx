@@ -116,11 +116,12 @@ export class Marks {
 
   clear(): void { this.wet.clear(); this.dry.clear(); this.trails.clear(); this.head = this.live = 0; this.skid.geometry.setDrawRange(0, 0); }
 
-  update(dt: number, cars: readonly Vehicle[]): void {
+  /** `grips` says where a sliding tyre leaves rubber: not on a wet or white road. */
+  update(dt: number, cars: readonly Vehicle[], grips: (x: number, z: number) => boolean = () => true): void {
     this.wet.update(dt); this.dry.update(dt);
     let wrote = false;
     for (const v of cars) for (const w of v.wheels) {
-      const rubbing = w.attached && w.slip > 2 && w.pos.y < v.spec.wheelRadius + 0.12;
+      const rubbing = w.attached && w.slip > 2 && w.pos.y < v.spec.wheelRadius + 0.12 && grips(w.pos.x, w.pos.z);
       let t = this.trails.get(w);
       if (!rubbing) { if (t) this.trails.delete(w); continue; }
       const dark = Math.min(0.85, 0.12 + w.slip * 0.035) * Math.min(1, w.load / 3500);

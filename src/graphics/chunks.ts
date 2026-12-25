@@ -1,6 +1,8 @@
-import { ShaderChunk, ShaderLib } from 'three';
+import { ShaderChunk, ShaderLib, type Texture } from 'three';
 import { BEND, ROAD_BEND } from '../world/bend';
 import { BRIDGE, PERIOD } from '../world/road';
+import { AIR_GLSL, AIR_UNIFORM, inAir } from '../weather/air';
+import { LAMP_GLSL, LAMP_LIT, SHINE_GLSL } from '../weather/lampGlsl';
 import { HAZE } from './sky';
 
 let done = false;
@@ -20,15 +22,15 @@ function swap(chunk: string, from: string, to: string): string {
   return s.replace(from, () => to);
 }
 
-/** Changes to three's own shader code that every material in the game should get. Call before any material compiles. */
-export function patchChunks(): void {
+/** Changes to three's own shader code that every material in the game should get. `lights` is the texture of `Lamps`. Call before any material compiles. */
+export function patchChunks(lights: Texture): void {
   if (done) return;
   done = true;
   const C = ShaderChunk as Record<string, string>;
   const { under, halfWidth, reach } = BRIDGE;
   // The road bends on a drive. Shadow maps are drawn from the straight world, and looked up there, so their shaders go without.
-  C.common += BEND + BROKEN;
-  for (const [k, s] of Object.entries(ShaderLib)) if (!['depth', 'distance', 'shadow'].includes(k)) (s.uniforms as Record<string, object>).hhRoad = ROAD_BEND;
+  C.common += BEND + BROKEN + AIR_GLSL;
+  for (const [k, s] of Object.entries(ShaderLib)) if (!['depth', 'distance', 'shadow'].includes(k)) Object.assign(s.uniforms, { hhRoad: ROAD_BEND, hhAir: AIR_UNIFORM, hhLights: { value: lights } });
   C.project_vertex = swap('project_vertex', 'mvPosition = modelViewMatrix * mvPosition;', `float hhRoadZ = (modelMatrix * mvPosition).z;
     mvPosition = modelViewMatrix * mvPosition; mvPosition.xyz += mat3(viewMatrix) * hhBend(hhRoadZ);`);
   // Haze takes its colour from the direction looked in, and thins out for things close by.
@@ -43,7 +45,7 @@ export function patchChunks(): void {
   // Where a leaf fills the pixels around, its cover does not change and three divides by zero.
   C.alphatest_fragment = swap('alphatest_fragment', 'alphaTest + fwidth( diffuseColor.a )', 'alphaTest + max(1e-4, fwidth(diffuseColor.a))');
   // Skylight does not reach under the bridge. The share of open sky lost to the deck above.
-  C.lights_pars_begin += /* glsl */ `
+  C.lights_pars_begin += LAMP_GLSL + SHINE_GLSL + /* glsl */ `
     float hhBridgeShade(vec3 w) {
       float up = ${under.toFixed(2)} - w.y;
       // A little slack, because the girders' own undersides sit at exactly 0.
@@ -57,7 +59,10 @@ export function patchChunks(): void {
     #ifdef STANDARD
     {
       vec3 hhWp = (vec4(-vViewPosition, 0.) * viewMatrix).xyz + cameraPosition;
-      float hhS = hhBridgeShade(hhWp - hhBend(hhWp.z));
+      hhWp -= hhBend(hhWp.z);
+      float hhS = hhBridgeShade(hhWp);
+      // Without a sun the shade under a car is all that holds it to the road.
+      if (${inAir('under')} > 0. && hhWp.y < .6) hhS *= mix(1., hhBeside(hhWp, hhSlice(hhWp), vec3(0., 1., 0.)), ${inAir('under')} * .9 * smoothstep(.3, .8, (vec4(normal, 0.) * viewMatrix).y));
       reflectedLight.indirectDiffuse *= hhS; reflectedLight.indirectSpecular *= hhS;
       #ifdef USE_CLEARCOAT
         clearcoatSpecularIndirect *= hhS;
@@ -93,7 +98,25 @@ export function patchChunks(): void {
     reflectedLight.directDiffuse = diffuseColor.rgb * directLight.color * (saturate(dot(normal, directLight.direction)) * RECIPROCAL_PI);
     reflectedLight.indirectDiffuse = diffuseColor.rgb * hhSky;
     reflectedLight.indirectSpecular = hhSky * .04;
-  #else\n${C.lights_fragment_begin}\n#endif`;
+    #ifdef USE_ENVMAP
+      // Wet, it mirrors the sky all the same.
+      if (${inAir('wet')} > 0. && roughnessFactor < .55) {
+        float hhFr = 1. - saturate(dot(normal, geometryViewDir)); hhFr *= hhFr * hhFr * hhFr * hhFr;
+        reflectedLight.indirectSpecular = getIBLRadiance(geometryViewDir, normal, max(roughnessFactor, .12)) * (.03 + .97 * hhFr * (1. - roughnessFactor));
+      }
+    #endif
+    vec3 hhAlbedo = diffuseColor.rgb, hhF0 = vec3(.04); float hhGloss = roughnessFactor, hhCoated = 0.;
+    ${LAMP_LIT}
+  #else\n${C.lights_fragment_begin}
+    #ifdef STANDARD
+    {
+      vec3 hhAlbedo = material.diffuseContribution, hhF0 = material.specularColorBlended; float hhGloss = material.roughness, hhCoated = 0.;
+      #ifdef USE_CLEARCOAT
+        hhCoated = material.clearcoat;
+      #endif
+      ${LAMP_LIT}
+    }
+    #endif\n#endif`;
   for (const k of ['lights_fragment_maps', 'lights_fragment_end']) C[k] = `#ifndef HH_MATTE\n${C[k]}\n#endif`;
   // A mirror-like highlight can overflow the picture, and a slip in the lighting can give no number at all. Keep every pixel finite.
   C.opaque_fragment += '\n if (hhBroken(gl_FragColor)) gl_FragColor = hhBroken(diffuseColor) ? vec4(vec3(.05), opacity) : vec4(diffuseColor.rgb * .4, diffuseColor.a);\n gl_FragColor.rgb = clamp(gl_FragColor.rgb, vec3(0.), vec3(90.));';

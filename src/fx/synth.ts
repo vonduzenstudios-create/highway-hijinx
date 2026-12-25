@@ -24,7 +24,7 @@ export function lay(out: Float32Array, src: Float32Array | undefined, at: number
 }
 
 /** One struck resonance: a sine that rings down. `decay` is the time to fall to a third. */
-function ring(out: Float32Array, at: number, freq: number, decay: number, gain: number, phase = 0): void {
+export function ring(out: Float32Array, at: number, freq: number, decay: number, gain: number, phase = 0): void {
   const o = Math.round(at * RATE), n = Math.min(out.length - o, Math.ceil(decay * 7 * RATE));
   if (n <= 0 || freq > RATE * 0.45) return;
   const w = (TAU * freq) / RATE, d = Math.exp(-1 / (decay * RATE)), c = 2 * d * Math.cos(w), d2 = d * d;
@@ -33,7 +33,7 @@ function ring(out: Float32Array, at: number, freq: number, decay: number, gain: 
 }
 
 /** Filtered noise with a fast attack and exponential fade. */
-function hush(out: Float32Array, r: Rnd, at: number, lo: number, hi: number, attack: number, decay: number, gain: number): void {
+export function hush(out: Float32Array, r: Rnd, at: number, lo: number, hi: number, attack: number, decay: number, gain: number): void {
   const o = Math.round(at * RATE), n = Math.min(out.length - o, Math.ceil((attack + decay * 7) * RATE));
   const kl = 1 - Math.exp((-TAU * hi) / RATE), kh = 1 - Math.exp((-TAU * lo) / RATE);
   let a = 0, a2 = 0, b = 0;
@@ -499,7 +499,8 @@ export function tyreRoar(r: Rnd): Float32Array {
   return finish(seamless(x), 1, true);
 }
 
-function hum(out: Float32Array, r: Rnd, lo: number, hi: number): void {
+/** Noise between two pitches. */
+export function hum(out: Float32Array, r: Rnd, lo: number, hi: number): void {
   const kl = 1 - Math.exp((-TAU * hi) / RATE), kh = 1 - Math.exp((-TAU * lo) / RATE);
   let a = 0, a2 = 0, b = 0, b2 = 0;
   for (let i = 0; i < out.length; i++) {

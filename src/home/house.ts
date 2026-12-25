@@ -36,12 +36,12 @@ export class House {
       s.c = mix(s.c * 1.5, vec3(dot(s.c, vec3(.33))) * vec3(1.35, 1.5, 1.55), .45) * (.75 + .5 * big);
       // Paint that is left in patches, and green where the rain splashes.
       s.c = mix(s.c, vec3(.17, .21, .215) * (.7 + .6 * hhN(uv * vec2(3., 40.))), smoothstep(.42, .62, hhF(uv * vec2(.8, 2.6) + 3.)) * .75);
-      s.c = mix(s.c, vec3(.06, .075, .035), smoothstep(.9, 0., low + big * .8 - .3) * .6); s.r = .85;`, { bump: 1.2 });
-    const slates = worldMaterial('house-slates', { a: surf.slates }, 's = hhTake(aC, aN, uv / vec2(3., 2.25)); s.c *= .55 + .4 * hhF(uv * .7); s.c = mix(s.c, vec3(.07, .085, .035), smoothstep(.6, .8, hhF(uv * 1.3 + 5.)) * .6); s.r = .75;', { bump: 1.3 });
+      s.c = mix(s.c, vec3(.06, .075, .035), smoothstep(.9, 0., low + big * .8 - .3) * .6); s.r = .85;`, 'stone', { bump: 1.2 });
+    const slates = worldMaterial('house-slates', { a: surf.slates }, 's = hhTake(aC, aN, uv / vec2(3., 2.25)); s.c *= .55 + .4 * hhF(uv * .7); s.c = mix(s.c, vec3(.07, .085, .035), smoothstep(.6, .8, hhF(uv * 1.3 + 5.)) * .6); s.r = .75;', 'stone', { bump: 1.3 });
     const stone = worldMaterial('house-stone', { a: surf.concrete }, /* glsl */ `s = hhTake(aC, aN, uv / 1.7); s.c *= .62 + .35 * hhF(uv * 2.); s.r = .9;
-      if (N.y > .8) { float j = hhBand(mod(p.z, 1.) - .5, .012); s.c *= 1. - .6 * j; s.c = mix(s.c, vec3(.07, .085, .04), smoothstep(.5, .75, hhF(uv * 3.)) * .5); }`);
-    const boards = worldMaterial('house-boards', { a: surf.siding }, 's = hhTake(aC, aN, uv.yx / 1.1); s.c *= vec3(1.35, 1.25, 1.1) * (.8 + .4 * hhF(uv * 2.)); s.r = .8;');
-    const white = worldMaterial('house-trim', { a: surf.siding }, 's = hhTake(aC, aN, uv.yx / 1.3); float w = smoothstep(.30, .5, hhF(uv * vec2(7., 5.)) * .7 + hhN(uv * 60.) * .3 + .12); s.c = mix(s.c * 1.2, vec3(.50, .49, .44) * (.8 + .3 * hhF(uv)), w); s.n *= .4; s.r = .7;');
+      if (N.y > .8) { float j = hhBand(mod(p.z, 1.) - .5, .012); s.c *= 1. - .6 * j; s.c = mix(s.c, vec3(.07, .085, .04), smoothstep(.5, .75, hhF(uv * 3.)) * .5); }`, 'stone');
+    const boards = worldMaterial('house-boards', { a: surf.siding }, 's = hhTake(aC, aN, uv.yx / 1.1); s.c *= vec3(1.35, 1.25, 1.1) * (.8 + .4 * hhF(uv * 2.)); s.r = .8;', 'none');
+    const white = worldMaterial('house-trim', { a: surf.siding }, 's = hhTake(aC, aN, uv.yx / 1.3); float w = smoothstep(.30, .5, hhF(uv * vec2(7., 5.)) * .7 + hhN(uv * 60.) * .3 + .12); s.c = mix(s.c * 1.2, vec3(.50, .49, .44) * (.8 + .3 * hhF(uv)), w); s.n *= .4; s.r = .7;', 'none');
     const dark = new MeshStandardMaterial({ color: 0x050506, roughness: 1 });
 
     const mid = (z0 + z1) / 2, peak = EAVES + RISE, base = YARD.y - 0.6, dw = DOOR.w / 2 + 0.02, dh = DOOR.h + 0.02;
@@ -101,7 +101,7 @@ export class House {
     const hall = merged([box(1.6, 0.02, 2.4, door, PORCH - 0.01, z1 - 1.3), box(1.6, 2.6, 0.02, door, PORCH + 1.3, z1 - 2.5), box(0.02, 2.6, 2.4, door - 0.8, PORCH + 1.3, z1 - 1.3), box(0.02, 2.6, 2.4, door + 0.8, PORCH + 1.3, z1 - 1.3), box(1.6, 0.02, 2.4, door, PORCH + 2.6, z1 - 1.3)]);
     put(hall, dark);
     const l = this.leaf; l.position.set(door - DOOR.w / 2, PORCH, z1 - 0.07); g.add(l);
-    const red = worldMaterial('house-door', { a: surf.siding }, 's = hhTake(aC, aN, p.yx / 1.9); s.c = vec3(.17, .018, .02) * (.6 + 6. * dot(s.c, vec3(.33))); s.n *= .5; s.r = .42;');
+    const red = worldMaterial('house-door', { a: surf.siding }, 's = hhTake(aC, aN, p.yx / 1.9); s.c = vec3(.17, .018, .02) * (.6 + 6. * dot(s.c, vec3(.33))); s.n *= .5; s.r = .42;', 'none');
     const W = DOOR.w, H = DOOR.h, panels: BufferGeometry[] = [box(W, H, 0.035, W / 2, H / 2, 0)];
     for (const [y, h] of [[0.22, 0.62], [1.0, 0.92]] as const) for (const x of [0.12, 0.52]) { const w = 0.3; panels.push(box(w, 0.03, 0.02, x + w / 2, y, 0.02), box(w, 0.03, 0.02, x + w / 2, y + h, 0.02), box(0.03, h, 0.02, x, y + h / 2, 0.02), box(0.03, h, 0.02, x + w, y + h / 2, 0.02)); }
     put(merged(panels), red, l);

@@ -1,7 +1,11 @@
 import {
-  DepthTexture, HalfFloatType, LinearFilter, Mesh, NearestFilter, OrthographicCamera, PlaneGeometry, RedFormat, RGBAFormat, RGBFormat, Scene, ShaderMaterial,
+  DepthTexture, HalfFloatType, Matrix4, LinearFilter, Mesh, NearestFilter, OrthographicCamera, PlaneGeometry, RedFormat, RGBAFormat, RGBFormat, Scene, ShaderMaterial,
   UnsignedByteType, UnsignedInt101111Type, UnsignedIntType, Vector2, WebGLRenderTarget, type Camera, type IUniform, type PerspectiveCamera, type WebGLRenderer,
 } from 'three';
+
+import { AIR_UNIFORM, AIR_GLSL, inAir } from '../weather/air';
+import { BEND, ROAD_BEND } from '../world/bend';
+import { BRIDGE, RAIL_X } from '../world/road';
 
 const VERT = 'varying vec2 vUv; void main() { vUv = uv; gl_Position = vec4(position.xy, 0., 1.); }';
 /**
@@ -24,13 +28,18 @@ export class Post {
   blur = 0.012;
   exposure = 1.7;
   ambientOcclusion = true;
+  /** Sunlight against that of a clear day. Without any, corners are shaded in bright places too. */
+  sunny = 1;
+  /** How wet the road is. From 0 up, things on it are seen again in it, unless the chip is weak. */
+  wet = 0;
   private msaa = 4; private plain = false;
-  private main!: WebGLRenderTarget; private ao: WebGLRenderTarget[] = []; private glow: WebGLRenderTarget[] = [];
+  private main!: WebGLRenderTarget; private ao: WebGLRenderTarget[] = []; private pool: WebGLRenderTarget[] = []; private glow: WebGLRenderTarget[] = [];
   private size = new Vector2();
   private quad = new Mesh(new PlaneGeometry(2, 2));
   private scene = new Scene();
   private cam: Camera = new OrthographicCamera(-1, 1, 1, -1, 0, 1);
   private near = { value: new Vector2() }; private tan = { value: new Vector2() }; private depth: IUniform = { value: null };
+  private mirror: ShaderMaterial; private smear: ShaderMaterial; private world = { value: new Matrix4() };
   private aoMat: ShaderMaterial; private aoBlur: ShaderMaterial; private down: ShaderMaterial; private up: ShaderMaterial; private out: ShaderMaterial;
   private frame = 0;
 
@@ -68,6 +77,41 @@ export class Post {
         }
         gl_FragColor = vec4(s / w);
       }`, { ...shared, tAo: { value: null }, uDir: { value: new Vector2() } });
+    // What stands on a wet road, mirrored in it. The road leaves how much it mirrors in the alpha of the picture (1 is nothing),
+    // and has already mirrored plain sky; this is the difference.
+    this.mirror = mat(/* glsl */ `varying vec2 vUv; uniform sampler2D tMap; uniform mat4 uToWorld; ${BEND} ${AIR_GLSL} ${CLEAN} ${DEPTH}
+      void main() {
+        gl_FragColor = vec4(0.);
+        float shine = 1. - texture2D(tMap, vUv).a;
+        if (!(shine > .03 && shine <= 1.)) return;
+        vec3 p = viewPos(vUv); if (-p.z > 150.) return;
+        vec3 w = (uToWorld * vec4(p, 1.)).xyz; float z = w.z; w -= hhBend(z);
+        // Only roads: leaves, too, are half there at their edges.
+        if (abs(w.x) > ${(RAIL_X + 1).toFixed(2)} || abs(w.y) > .1 && abs(w.y - ${BRIDGE.deck.toFixed(2)}) > .1) return;
+        float rise = (hhBend(z + 1.).y - hhBend(z - 1.).y) * .5;
+        vec3 n = normalize(vec3(0., 1., -rise) * mat3(uToWorld)), v = normalize(p); float c = clamp(-dot(v, n), 0., 1.), fr = 1. - c;
+        fr = .02 + .98 * fr * fr * fr * fr * fr;
+        float j = ign(gl_FragCoord.xy); vec3 r = normalize(reflect(v, n) + n * (j - .4) * .16 * (1. - shine));
+        float t = .1 + .1 * j, was = 0.; vec2 uv; bool hit = false;
+        for (int i = 0; i < 22; i++) {
+          vec3 q = p + n * .02 + r * t; if (q.z > -.1) break;
+          uv = q.xy / (-q.z * uTan) * .5 + .5; if (uv.x < 0. || uv.x > 1. || uv.y < 0. || uv.y > 1.) break;
+          float in1 = -q.z - eye(uv);
+          if (in1 > .02 && in1 < .35 + (t - was) * 1.3) { hit = true; break; }
+          was = t; t *= 1.27;
+        }
+        if (!hit) return;
+        for (int i = 0; i < 4; i++) { float m = (was + t) * .5; vec3 q = p + n * .02 + r * m; vec2 u = q.xy / (-q.z * uTan) * .5 + .5; if (-q.z > eye(u)) { t = m; uv = u; } else was = m; }
+        vec2 e = min(uv, 1. - uv); float k = shine * fr * smoothstep(0., .06, min(e.x, e.y)) * smoothstep(34., 14., t) * smoothstep(150., 90., -p.z);
+        gl_FragColor = vec4((min(clean(tMap, uv).rgb, 2.5) - vec3(${inAir('haze')}, hhAir[1], hhAir[2]) * 1.15) * k, 1.);
+      }`, { ...shared, tMap: { value: null }, uToWorld: this.world, hhRoad: ROAD_BEND, hhAir: AIR_UNIFORM });
+    // Ripples draw reflections out, up and down more than sideways.
+    this.smear = mat(/* glsl */ `varying vec2 vUv; uniform sampler2D tMap; uniform vec2 uDir; ${DEPTH}
+      void main() {
+        float z = eye(vUv), w = 0.; vec3 s = vec3(0.);
+        for (int i = -4; i <= 4; i++) { vec2 q = vUv + uDir * float(i); float k = exp(-float(i * i) * .11) * step(abs(eye(q) - z), .12 * z + .3) + 1e-4; s += texture2D(tMap, q).rgb * k; w += k; }
+        gl_FragColor = vec4(s / w, 1.);
+      }`, { ...shared, tMap: { value: null }, uDir: { value: new Vector2() } });
     this.down = mat(/* glsl */ `varying vec2 vUv; uniform sampler2D tMap; uniform vec2 uPx; uniform float uFirst; ${CLEAN}
       vec3 s(vec2 o) { vec3 c = clean(tMap, vUv + o * uPx).rgb; return uFirst > .5 ? c / (1. + max(c.r, max(c.g, c.b)) * .12) : c; }
       void main() {
@@ -81,13 +125,13 @@ export class Post {
         vec3 c = s(0., 0.) * 4. + (s(-1., 0.) + s(1., 0.) + s(0., -1.) + s(0., 1.)) * 2. + s(-1., -1.) + s(1., -1.) + s(-1., 1.) + s(1., 1.);
         gl_FragColor = vec4(mix(texture2D(tBase, vUv).rgb, c / 16., .55), 1.);
       }`, { tMap: { value: null }, tBase: { value: null }, uPx: { value: new Vector2() } });
-    this.out = mat(/* glsl */ `varying vec2 vUv; uniform sampler2D tMap, tAo, tGlow; uniform vec2 uPx, uFocus; uniform float uSeed, uAspect; ${CLEAN} ${DEPTH}
+    this.out = mat(/* glsl */ `varying vec2 vUv; uniform sampler2D tMap, tAo, tGlow, tPool; uniform vec2 uPx, uFocus; uniform float uSeed, uAspect, uSunny, uPool; ${CLEAN} ${DEPTH}
       #include <tonemapping_pars_fragment>
       vec3 lit(vec2 uv) {
         vec3 c = clean(tMap, uv).rgb;
         float l = dot(c, vec3(.2, .7, .1));
         // Shade in corners belongs to skylight; surfaces in full sun keep most of their light.
-        return c * mix(1., texture2D(tAo, uv).r, 1. - .55 * smoothstep(.25, 1.1, l));
+        return c * mix(1., texture2D(tAo, uv).r, 1. - .55 * uSunny * smoothstep(.25, 1.1, l));
       }
       vec3 look(vec3 c) {
         c = AgXToneMapping(c);
@@ -117,6 +161,7 @@ export class Post {
           vec3 edge = raw.rgb / (1. + raw.rgb) - n.rgb / (1. + n.rgb);
           c = max(c * (1. + clamp(edge * .9, -.12, .12)), 0.);
         }
+        if (uPool > 0.) c = max(c * .12, c + texture2D(tPool, vUv).rgb);
         c = mix(c, texture2D(tGlow, vUv).rgb, .055);
         vec2 q = (vUv - .5) * vec2(uAspect, 1.) / uAspect;
         c *= 1. / pow(1. + dot(q, q) * .9, 2.);               // lens falloff
@@ -126,7 +171,7 @@ export class Post {
         gl_FragColor = vec4(c + g * (.012 + .008 * (1. - c)), 1.);
       }`, {
       ...shared, tMap: { value: null }, tAo: { value: null }, tGlow: { value: null }, uPx: { value: new Vector2() }, uFocus: { value: new Vector2() },
-      uSeed: { value: 0 }, uAspect: { value: 1 }, toneMappingExposure: { value: 1 },
+      uSeed: { value: 0 }, uSunny: { value: 1 }, uPool: { value: 0 }, tPool: { value: null }, uAspect: { value: 1 }, toneMappingExposure: { value: 1 },
     }, { defines: { TAPS: 28 } });
   }
 
@@ -155,13 +200,16 @@ export class Post {
   private allocate(): void {
     const { x: w, y: h } = this.size;
     if (!w) return;
-    for (const t of [this.main, ...this.ao, ...this.glow]) { t?.depthTexture?.dispose(); t?.dispose(); }
+    for (const t of [this.main, ...this.ao, ...this.pool, ...this.glow]) { t?.depthTexture?.dispose(); t?.dispose(); }
     const light = this.plain ? { type: UnsignedInt101111Type, format: RGBFormat } as const : { type: HalfFloatType, format: RGBAFormat } as const;
     const depthTexture = new DepthTexture(w, h, UnsignedIntType);
     depthTexture.minFilter = depthTexture.magFilter = NearestFilter;
     this.main = new WebGLRenderTarget(w, h, { ...light, samples: this.msaa, depthTexture, minFilter: LinearFilter, magFilter: LinearFilter });
     const half = () => new WebGLRenderTarget(w >> 1, h >> 1, { type: UnsignedByteType, format: RedFormat, depthBuffer: false });
     this.ao = [half(), half()];
+    // The card gives these memory only once they are drawn to.
+    const soft = () => new WebGLRenderTarget(w >> 1, h >> 1, { type: HalfFloatType, format: RGBAFormat, depthBuffer: false });
+    this.pool = this.plain ? [] : [soft(), soft()];
     this.glow = [];
     for (let i = this.plain ? 2 : 1; i <= (this.plain ? 5 : 6); i++) for (let k = 0; k < 2; k++) this.glow.push(new WebGLRenderTarget(Math.max(1, w >> i), Math.max(1, h >> i), { ...light, depthBuffer: false }));
   }
@@ -188,6 +236,13 @@ export class Post {
       u.tAo.value = this.ao[0].texture; u.uDir.value.set(2 / w, 0); this.pass(this.aoBlur, this.ao[1]);
       u.tAo.value = this.ao[1].texture; u.uDir.value.set(0, 2 / h); this.pass(this.aoBlur, this.ao[0]);
     } else { r.setRenderTarget(this.ao[0]); r.setClearColor(0xffffff, 1); r.clear(); }
+    const pools = this.wet > 0 && !this.plain;
+    if (pools) {
+      const m = this.smear.uniforms;
+      this.world.value.copy(camera.matrixWorld); this.mirror.uniforms.tMap.value = this.main.texture; this.pass(this.mirror, this.pool[0]);
+      m.tMap.value = this.pool[0].texture; m.uDir.value.set(0, 1.5 / h); this.pass(this.smear, this.pool[1]);
+      m.tMap.value = this.pool[1].texture; m.uDir.value.set(0.7 / w, 2.4 / h); this.pass(this.smear, this.pool[0]);
+    }
     const d = this.down.uniforms, levels = this.glow.length / 2, down = (i: number) => this.glow[i * 2], up = (i: number) => this.glow[i * 2 + 1];
     for (let i = 0; i < levels; i++) {
       const from = i ? down(i - 1) : this.main;
@@ -203,6 +258,7 @@ export class Post {
     }
     const o = this.out.uniforms;
     o.tMap.value = this.main.texture; o.tAo.value = this.ao[0].texture; o.tGlow.value = up(0).texture; o.uPx.value.set(1 / w, 1 / h);
+    o.uSunny.value = this.sunny; o.uPool.value = pools ? 1 : 0; o.tPool.value = pools ? this.pool[0].texture : null;
     o.uFocus.value.set(this.focus ?? 0, this.focus === null ? 0 : this.blur);
     o.uSeed.value = this.frame++ % 64; o.uAspect.value = w / h; o.toneMappingExposure.value = this.exposure;
     this.pass(this.out, null);

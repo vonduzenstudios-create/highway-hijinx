@@ -2,9 +2,14 @@ import { Vector3 } from 'three';
 import { mulberry, type GameContext, type System } from '../core/context';
 import type { Household } from '../core/events';
 import type { ItemDef } from '../throwing/catalog';
+import { coverAt } from '../core/weather';
 import type { Vehicle } from '../vehicles/vehicle';
 import type { Item } from '../throwing/item';
 import type { Tricks } from '../throwing/tricks';
+import { AIR, air } from '../weather/air';
+import { swish } from '../weather/noise';
+import { WeatherSound } from '../weather/sound';
+import { BRIDGE, wrap } from '../world/road';
 import type { Burning } from './burning';
 import * as S from './synth';
 import { Voices } from './voices';
@@ -34,7 +39,7 @@ const RECIPES: Record<string, [number, (b: S.Bank, r: () => number) => Float32Ar
   doorOpens: [1, S.doorOpens], bikeBell: [1, (_b, r) => S.bikeBell(r)], bikeBrake: [1, (_b, r) => S.bikeBrake(r)],
   piano: [2, (b, r) => S.piano(b, r, false)], pianoBreak: [2, (b, r) => S.piano(b, r, true)], balloon: [2, (_b, r) => S.balloon(r)], blowout: [3, S.blowout],
   explosion: [2, S.explosion], rocket: [3, (_b, r) => S.rocket(r)], rocketBurst: [3, S.rocketBurst], buzz: [1, (_b, r) => S.buzz(r)],
-  whoomp: [3, (_b, r) => S.whoomp(r)], flames: [2, (_b, r) => S.flames(r)],
+  whoomp: [3, (_b, r) => S.whoomp(r)], flames: [2, (_b, r) => S.flames(r)], swish: [2, (_b, r) => swish(r)],
 };
 
 /** What his place sounds like: which take, how loud, how fast. */
@@ -98,9 +103,9 @@ export class GameAudio implements System {
   private shots = new Set<Shot>();
   private rnd = mulberry(99);
   private heat = new Map<object, { level: number; t: number }>();
-  private loops?: { roar: Loops; engine: Loops; skid: Loops; scrape: Loops; hiss: Loops; jet: Loops; bees: Loops; flames: Loops; horn: Loops[]; siren: Loops[] };
+  private loops?: { roar: Loops; engine: Loops; skid: Loops; scrape: Loops; hiss: Loops; jet: Loops; bees: Loops; swish: Loops; flames: Loops; horn: Loops[]; siren: Loops[] };
   private grind = new Map<Vehicle, { at: Vector3; force: number }>();
-  private bed!: GainNode;
+  private bed!: GainNode; private weather!: WeatherSound;
   private pace = 1;
   /** How much of the highway can be heard from where he is. */
   private near = 1;
@@ -133,7 +138,8 @@ export class GameAudio implements System {
     const ac = this.ac, k = this.takes;
     if (!ac || !this.ready || this.loops) return;
     const L = (name: string, n: number, tone?: number) => new Loops(ac, this.out, k[name], n, tone);
-    this.loops = { roar: L('roar', 10), engine: L('engine', 6, 1400), skid: L('squeal', 4), scrape: L('scrape', 3), hiss: L('hiss', 2), jet: L('hiss', 2), bees: L('buzz', 2), flames: L('flames', 4), horn: ['hornA', 'hornB', 'hornC'].map((h) => L(h, 2)), siren: ['wail', 'yelp'].map((h) => L(h, 3, 7000)) };
+    this.loops = { roar: L('roar', 10), engine: L('engine', 6, 1400), skid: L('squeal', 4), scrape: L('scrape', 3), hiss: L('hiss', 2), jet: L('hiss', 2), bees: L('buzz', 2), swish: L('swish', 7), flames: L('flames', 4), horn: ['hornA', 'hornB', 'hornC'].map((h) => L(h, 2)), siren: ['wail', 'yelp'].map((h) => L(h, 3, 7000)) };
+    this.weather = new WeatherSound(ac, this.out);
     const s = ac.createBufferSource(); this.bed = ac.createGain();
     s.buffer = k.distance[0]; s.loop = true; this.bed.gain.value = 0; s.connect(this.bed).connect(this.out); s.start();
   }
@@ -285,7 +291,9 @@ export class GameAudio implements System {
     if (Math.abs(pace - this.pace) > 0.004) { this.pace = pace; for (const s of this.shots) s.src.playbackRate.setTargetAtTime(s.rate * pace, t, 0.03); }
     this.voices.render(ctx, ac, dt);
     if (!L) return;
-    const roar: Want[] = [], engine: Want[] = [], skid: Want[] = [], hiss: Want[] = [], horn: Want[][] = [[], [], []], siren: Want[][] = [[], []];
+    const roar: Want[] = [], engine: Want[] = [], skid: Want[] = [], hiss: Want[] = [], swishes: Want[] = [], horn: Want[][] = [[], [], []], siren: Want[][] = [[], []];
+    // Snow swallows sound, and on a slippery road tyres do not squeal.
+    const w = ctx.weather, soft = 1 - 0.55 * (w.snow ? w.cover : 0), dry = 1 - 0.85 * Math.max(w.wet, w.cover);
     for (const v of this.near < 1 ? [] : ctx.vehicles) {
       R.copy(v.position).sub(pos);
       const d = Math.max(1, R.length());
@@ -293,13 +301,15 @@ export class GameAudio implements System {
       if (d > (wail ? 400 : 170)) continue;
       const doppler = Math.max(0.7, Math.min(1.45, SOUND / (SOUND + R.dot(v.velocity) / d))) * pace, near = 1 / (1 + d / 60);
       const at = v.position;
-      roar.push({ key: v, at, gain: Math.min(1, (v.speed / 30) ** 2) * 1.15 * near * 1.6, rate: doppler * (0.7 + v.speed / 100) });
+      roar.push({ key: v, at, gain: Math.min(1, (v.speed / 30) ** 2) * 1.15 * near * 1.6 * soft, rate: doppler * (0.7 + v.speed / 100) });
       const heavy = !!v.spec.truck;
       if (v.spec.crewless) { /* no engine, only tyres */ } else if (v.engineAlive) engine.push({ key: v, at, gain: (heavy ? 0.24 + 0.4 * v.controls.throttle : 0.09 + 0.3 * v.controls.throttle) * near, rate: doppler * (heavy ? 0.42 + v.speed / 110 : 0.75 + v.speed / 34) });
       else if (v.speed < 15) hiss.push({ key: v, at, gain: 0.16 * near, rate: pace });
       let slip = 0;
       for (const w of v.wheels) if (w.attached && w.slip > 2.5) slip = Math.max(slip, w.slip);
-      if (slip) skid.push({ key: v, at, gain: Math.min(0.7, slip / 16) * near * 1.5, rate: doppler * (0.82 + Math.min(0.3, slip / 70)) });
+      if (slip) skid.push({ key: v, at, gain: Math.min(0.7, slip / 16) * near * 1.5 * dry, rate: doppler * (0.82 + Math.min(0.3, slip / 70)) });
+      const water = Math.max(w.wet, 0.4 * coverAt(w, at.x)) * (Math.abs(wrap(at.z)) < BRIDGE.halfWidth ? 0.4 : 1);
+      if (water > 0.1) swishes.push({ key: v, at, gain: water * near * (Math.min(1, (v.speed / 28) ** 2) + Math.min(0.5, slip / 25)) * 1.1, rate: doppler * (0.75 + v.speed / 110) });
       if (wail) siren[wail - 1].push({ key: v, at, gain: 0.6 / (1 + d / 90) + 0.05, rate: doppler });
       if (v.controls.horn) horn[Math.floor(v.spec.mass + v.color.r * 97) % 3].push({ key: v, at, gain: (v.spec.truck ? 1.1 : 0.75) * near + 0.05, rate: doppler * (v.spec.truck ? 0.62 : 1) });
     }
@@ -309,13 +319,14 @@ export class GameAudio implements System {
       g.force *= 0.86;
       if (g.force < 40) this.grind.delete(v);
     }
-    L.roar.update(roar); L.engine.update(engine); L.skid.update(skid); L.scrape.update(scrape); L.hiss.update(hiss);
+    L.roar.update(roar); L.engine.update(engine); L.skid.update(skid); L.scrape.update(scrape); L.hiss.update(hiss); L.swish.update(swishes);
     for (const o of this.vents) o.left -= dt;
     this.vents = this.vents.filter((o) => o.left > 0);
     L.jet.update(this.vents.map((o) => ({ key: o.item, at: o.item.position, gain: ((o.what === 'gas' ? 1.5 : 0.35) * Math.min(1, o.left)) / (1 + o.item.position.distanceTo(pos) / 45), rate: pace * (o.what === 'gas' ? 1.5 : 1) })));
     L.bees.update((this.tricks?.swarms ?? []).slice(0, HUM.length).map((s, i) => ({ key: HUM[i], at: s.at, gain: (0.8 * s.amount) / (1 + s.at.distanceTo(pos) / 14), rate: pace })));
     L.flames.update((this.fires?.shown ?? []).map((f) => ({ key: f.key, at: f.at, gain: 1.7 * f.heat * Math.min(1.2, 0.45 + 0.4 * f.radius) / (1 + f.at.distanceTo(pos) / 50), rate: pace * (1.25 - 0.18 * Math.min(2, f.radius)) })));
     L.horn.forEach((h, i) => h.update(horn[i])); L.siren.forEach((h, i) => h.update(siren[i]));
-    this.bed.gain.setTargetAtTime(0.09 * pace * this.near, t, 0.4);
+    this.bed.gain.setTargetAtTime(0.09 * pace * this.near * soft, t, 0.4);
+    this.weather.render(w, air[AIR.within] > 0, pos.y < BRIDGE.under && Math.abs(wrap(pos.z)) < BRIDGE.halfWidth, this.near === 0, pace);
   }
 }

@@ -295,7 +295,7 @@ function trim(shell: Builder, glass: Builder, sh: Shape, C: ReturnType<typeof cu
   const onGlass = (x: number, y: number) => { let a = s.roofFront - 0.1, b = s.cowl + 0.3; for (let i = 0; i < 18; i++) { const m = (a + b) / 2; if (sh.at(x, y, m) < 0) a = m; else b = m; } return [x, y + 0.012, a + 0.012]; };
   for (const [x0, x1] of [[0.62, 0.05], [0, -0.55]]) {
     const p = Array.from({ length: 6 }, (_, i) => onGlass((x0 + (x1 - x0) * (i / 5)) * hw / 0.92, s.cowlY + 0.045 + 0.05 * Math.sin((i / 5) * 2.6)));
-    shell.add(tube(p, 0.007, 5), 0, Mat.rubber);
+    shell.add(tube(p, 0.007, 5), 0, Mat.rubber, far, () => 9);
   }
   if (s.id !== 'van' && s.width < 2.1) for (const k of s.id === 'sedan' ? [1, -1] : [-1]) {
     const x = k * hw * 0.62, y = sh.sill(-s.length / 2 + 0.1) + 0.045, z = faceZ(sh, x, y + 0.05, -1);

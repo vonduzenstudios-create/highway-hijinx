@@ -1,6 +1,6 @@
 import { EventBus } from './core/events';
 import { mulberry, type GameContext, type System } from './core/context';
-import { FORECASTS, nextForecast, setWeather, weatherOf, type Forecast } from './core/weather';
+import { FORECASTS, nextForecast, setWeather, WARMTH, weatherOf, type Forecast } from './core/weather';
 import { Drive } from './drive/drive';
 import { DriverSystem } from './drivers/drivers';
 import { GameAudio } from './fx/audio';
@@ -28,6 +28,7 @@ import type { Shop } from './shop/shop';
 import { gps } from './vehicles/carMaterial';
 import { Mirrors } from './vehicles/mirrors';
 import { Traffic } from './vehicles/traffic';
+import { WeatherSystem } from './weather/system';
 import { Environment } from './world/environment';
 
 /** Products that must have their picture before he goes shopping. */
@@ -65,6 +66,8 @@ export class Game {
   readonly burning = new Burning();
   readonly effects = new Effects(this.items, this.burning, this.tricks);
   readonly audio = new GameAudio(this.burning, this.tricks);
+  /** Sky, light, lamps and all that falls. After whoever moves cars and camera. */
+  readonly sky: WeatherSystem;
   /** Mirrors of the car the player looks out of. */
   readonly mirrors: Mirrors;
   /** The map in the dashboards. */
@@ -118,11 +121,12 @@ export class Game {
     this.drive = this.round.drive = new Drive({ environment: this.environment, traffic: this.traffic });
     this.drive.window = this.window; this.drive.chase = this.pursuit;
     this.gfx.mirrors = this.mirrors = new Mirrors(this.gfx.scene, [this.environment, this.effects]);
-    this.systems = [this.environment, this.drivers, this.drive, this.traffic, this.damage, this.items, this.player, this.window, this.round, this.tricks, this.burning, this.effects, this.audio];
+    this.sky = new WeatherSystem(this.gfx);
+    this.systems = [this.environment, this.drivers, this.drive, this.traffic, this.damage, this.items, this.player, this.window, this.round, this.tricks, this.burning, this.effects, this.sky, this.audio];
     this.ctx = {
       scene: this.gfx.scene, camera: this.gfx.camera, renderer: this.gfx.renderer, events: new EventBus(), physics: new PhysicsWorld(),
       vehicles: [], items: [], time: 0, timeScale: 1, random: mulberry(seed),
-      weather: weatherOf(...FORECASTS[this.outside]),
+      weather: weatherOf(...FORECASTS[this.outside]), daylight: (take) => this.gfx.daylight(take),
     };
   }
 
@@ -168,6 +172,7 @@ export class Game {
   /** One displayed frame. */
   frame(realDt: number, draw = true): void {
     // The world holds its breath during the instant replay, and recorded frames are drawn instead.
+    this.gfx.lamps.bulbs = this.ctx.weather.night && this.round.home?.bulbs || [];
     if (this.round.away) { this.indoors(realDt, draw); return; }
     const step = this.round.replaying ? this.round.replay(this.ctx, realDt) : this.simulate(realDt * this.ctx.timeScale);
     for (const s of this.systems) s.render?.(this.ctx, step, realDt);
@@ -180,7 +185,7 @@ export class Game {
   private indoors(dt: number, draw: boolean): void {
     const c = this.ctx, home = this.round.home!;
     this.player.render(c, 0, dt); this.round.render(c, 0, dt);
-    if (home.place !== 'room') this.environment.render(c);
+    if (home.place !== 'room') { this.environment.render(c); this.sky.render(c, dt); }
     this.audio.render(c, dt);
     this.mirrors.car = null;
     if (draw && !home.still) this.gfx.draw();
@@ -190,6 +195,9 @@ export class Game {
   private seat(dt: number): void {
     const m = this.mirrors, { drive, drivers } = this, own = drive.steering && this.round.phase === 'drive';
     m.car = own ? drive.car : drivers.pointOfView;
+    const w = this.ctx.weather;
+    this.traffic.fleet.within = w.rain || w.snow || w.hail ? m.car : null;
+    this.gps.outside = WARMTH[w.kind][w.night ? 1 : 0];
     this.gps.update(m.car, own ? drive.reports.ahead : null, dt);
     // The head of whoever looks out is missing, so the body must not be seen. Nor what he holds in front of the camera.
     m.hide = [this.ctx.camera, own && quality.level !== 'low' ? null : drivers.figures?.group, own ? this.round.figure?.group : null];

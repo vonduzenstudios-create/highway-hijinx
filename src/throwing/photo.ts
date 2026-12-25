@@ -21,7 +21,9 @@ export function photograph(ctx: GameContext, def: ItemDef, px: number): HTMLCanv
   cam.position.copy(new Vector3(0.62, 0.42, 1).normalize().applyAxisAngle(o.up, o.rotation.y).multiplyScalar((ball.radius * 1.04) / Math.sin((12 * Math.PI) / 180)).add(ball.center)); cam.lookAt(ball.center);
   scene.add(o);
   const was = r.getRenderTarget(), shadows = r.shadowMap.autoUpdate, alpha = r.getClearAlpha(), auto = r.autoClear, back = scene.background;
-  r.shadowMap.autoUpdate = false; r.autoClear = true; scene.background = null; r.setClearAlpha(0); r.setRenderTarget(target); r.clear(); r.render(scene, cam);
+  r.shadowMap.autoUpdate = false; r.autoClear = true; scene.background = null; r.setClearAlpha(0); r.setRenderTarget(target); r.clear();
+  const take = () => r.render(scene, cam);
+  if (ctx.daylight) ctx.daylight(take); else take();
   const raw = new Uint16Array(px * px * 4);
   r.readRenderTargetPixels(target, 0, 0, px, px, raw);
   r.setRenderTarget(was); r.setClearAlpha(alpha); r.autoClear = auto; r.shadowMap.autoUpdate = shadows; scene.background = back; scene.remove(o); target.dispose();

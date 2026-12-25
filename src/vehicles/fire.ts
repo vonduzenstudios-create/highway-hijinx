@@ -1,6 +1,7 @@
 import { DynamicDrawUsage, InstancedBufferAttribute, InstancedBufferGeometry, Mesh, PlaneGeometry, PointLight, ShaderMaterial, Vector3 } from 'three';
 import type { GameContext } from '../core/context';
 import { Flames, share } from '../fx/flames';
+import { AIR_GLSL, AIR_UNIFORM, inAir } from '../weather/air';
 import { BEND, ROAD_BEND } from '../world/bend';
 import type { Vehicle } from './vehicle';
 
@@ -44,7 +45,7 @@ export class Fires {
       const a = new InstancedBufferAttribute(new Float32Array(cap * 4), 4), b = new InstancedBufferAttribute(new Float32Array(cap * 4), 4);
       a.setUsage(DynamicDrawUsage); b.setUsage(DynamicDrawUsage);
       g.setAttribute('iA', a); g.setAttribute('iB', b); g.instanceCount = 0;
-      const m = new Mesh(g, new ShaderMaterial({ vertexShader: BEND + vs, fragmentShader: fs, transparent: true, depthWrite: false, uniforms: { hhRoad: ROAD_BEND, } }));
+      const m = new Mesh(g, new ShaderMaterial({ vertexShader: BEND + vs, fragmentShader: fs, transparent: true, depthWrite: false, uniforms: { hhRoad: ROAD_BEND, hhAir: AIR_UNIFORM } }));
       m.frustumCulled = false;
       ctx.scene.add(m);
       return { m, a, b };
@@ -52,11 +53,11 @@ export class Fires {
     const s = quad(MAX_FIRES * PUFFS, /* glsl */ `
       attribute vec4 iA, iB; varying vec2 u; varying vec4 k;
       void main() { u = uv; k = iB; vec4 c = viewMatrix * vec4(iA.xyz + hhBend(iA.z), 1.); float a = iB.x * 6.283; c.xy += mat2(cos(a), sin(a), -sin(a), cos(a)) * position.xy * iA.w; gl_Position = projectionMatrix * c; }`, /* glsl */ `
-      varying vec2 u; varying vec4 k; ${NOISE}
+      varying vec2 u; varying vec4 k; ${AIR_GLSL} ${NOISE}
       void main() {
         vec2 q = u * 2. - 1.; float r = length(q), s = k.x * 61.;
         float w = fbm(vec3(q * 1.7 + s, k.w * 1.3 + s)), a = smoothstep(1., .15, r + (w - .5) * 1.25);
-        vec3 lit = mix(vec3(.018), vec3(.17, .165, .16), k.z) * (.55 + .9 * w + .25 * q.y);
+        vec3 lit = mix(vec3(.018), vec3(.17, .165, .16), k.z) * (.55 + .9 * w + .25 * q.y) * ${inAir('day')};
         gl_FragColor = vec4(lit, a * k.y);
         #include <tonemapping_fragment>
         #include <colorspace_fragment>

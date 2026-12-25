@@ -35,6 +35,9 @@ const TYPICAL: Record<WeatherKind, Numbers> = {
 };
 
 /** Changes a weather in place to the typical values of a kind. */
+/** Degrees Fahrenheit, by day and at night. */
+export const WARMTH: Record<WeatherKind, readonly [number, number]> = { clear: [72, 61], rain: [56, 50], hail: [51, 46], snow: [31, 27], blizzard: [14, 6] };
+
 export function setWeather(w: Weather, kind: WeatherKind, night = false): Weather {
   const { wind, ...rest } = TYPICAL[kind];
   Object.assign(w, rest, { kind, night });

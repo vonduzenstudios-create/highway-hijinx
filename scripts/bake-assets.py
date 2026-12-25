@@ -2,13 +2,14 @@
 """Rebuilds src/assets from public domain photographs. Only needed when a source or a setting changes.
 
     pip install numpy pillow
-    python3 scripts/bake-assets.py [work-dir]
+    python3 scripts/bake-assets.py [work-dir [job ...]]
 
-Sources come from three npm packages that carry Poly Haven, ambientCG and EZ-Tree files; see CREDITS.md.
+Sources come from npm packages that carry Poly Haven, ambientCG and EZ-Tree files, and from Poly Haven itself; see CREDITS.md.
+Name jobs to do only those: `bake-assets.py /tmp/hh-assets sky_night snow`.
 Surfaces become two JPEGs each: `*_c` is colour, `*_n` holds normal x and y in red and green and roughness in blue.
 The sky is one JPEG from 4 degrees below the horizon to straight up, stored as x / (1 + x) so 8 bits hold its range.
 """
-import io, os, subprocess, sys, tarfile
+import io, os, subprocess, sys, tarfile, urllib.request
 import numpy as np
 from PIL import Image
 
@@ -90,8 +91,55 @@ def fbm(h, w, cells, octaves, seed):
     return out
 
 
-def sky():
-    a = radiance(read(LIB, 'HDRIs/kloofendal_48d_partly_cloudy_puresky_2k.hdr'))
+def haven(path):
+    """A file straight from Poly Haven."""
+    p = os.path.join(WORK, os.path.basename(path))
+    if not os.path.exists(p):
+        ask = urllib.request.Request('https://dl.polyhaven.org/file/ph-assets/' + path, headers={'User-Agent': 'bake-assets'})
+        open(p, 'wb').write(urllib.request.urlopen(ask).read())
+    return open(p, 'rb').read()
+
+
+def grey_sky():
+    """Closed cloud for rain, hail and snow. No sun in it, so nothing has to move."""
+    a = radiance(haven('HDRIs/hdr/2k/mud_road_puresky_2k.hdr'))
+    h, w = a.shape[:2]
+    W, H = 2048, int(round(2048 / 360 * (90 - SKY_BOTTOM)))
+    v = np.repeat(((np.arange(H) + 0.5) / H * (90 - SKY_BOTTOM) / 180 * h - 0.5)[:, None], W, 1)
+    b = bilinear(a, np.repeat(np.arange(W)[None].astype(np.float32) * w / W, H, 0), v)
+    keep(b, 'sky_grey.jpg', 86)
+
+
+def keep(b, name, q):
+    x = b / (1 + b)
+    x = np.where(x <= 0.0031308, x * 12.92, 1.055 * np.maximum(x, 1e-6) ** (1 / 2.4) - 0.055)
+    x = x * 255 + np.random.default_rng(4).random(x.shape, np.float32)
+    save(Image.fromarray(np.clip(x, 0, 255).astype(np.uint8)), name, q)
+
+
+def night_sky():
+    """Only the glow of a moonlit night. The stars are taken out, as the game draws sharper ones."""
+    a = radiance(haven('HDRIs/hdr/2k/kloppenheim_02_puresky_2k.hdr'))
+    a[:14] = a[14]
+    h, w = a.shape[:2]
+    lum = a.mean(2)
+    for r in (3, 5):  # whatever is brighter than the darkest quarter around it goes
+        n = np.sort(np.stack([np.roll(a, (i * r, j * r), (0, 1)).mean(2) for i in range(-2, 3) for j in range(-2, 3)]), 0)[8]
+        k = np.minimum(1, n * 1.15 / np.maximum(a.mean(2), 1e-6))
+        a = np.where((np.arange(h)[:, None, None] > 12) & (k < 1)[..., None], n[..., None] * a[..., :].mean((0, 1)) / a.mean(), a)
+    sy, sx = np.unravel_index(lum.argmax(), lum.shape)
+    W, H = 1024, int(round(1024 / 360 * (90 - SKY_BOTTOM)))
+    e = 90 - (np.arange(H) + 0.5) / H * (90 - SKY_BOTTOM)
+    moon = 90 - (sy + 0.5) / h * 180
+    s = (moon - SUN_ELEVATION) / (SUN_ELEVATION * (90 - SUN_ELEVATION))
+    v = np.repeat(((90 - np.where(e > 0, e + s * e * (90 - e), e)) / 180 * h - 0.5)[:, None], W, 1)
+    b = np.minimum(bilinear(a, np.repeat((((np.arange(W) + 0.5) / W - 0.5) * w + sx)[None], H, 0), v), 2.5)
+    keep(b, 'sky_night.jpg', 88)
+
+
+def sky(source, name, q):
+    """The sun is taken out and what is around it moved to where the game has its own."""
+    a = radiance(source)
     h, w = a.shape[:2]
     lum = a.mean(2)
     sy, sx = np.unravel_index(lum.argmax(), lum.shape)
@@ -123,10 +171,7 @@ def sky():
     b = bilinear(a, u, v)
     b *= 1 + fbm(H, W, 160, 4, 3)[..., None] * 0.10 * np.clip(b.min(2, keepdims=True) / b.max(2, keepdims=True) * 2 - 0.9, 0, 1)
     print('horizon', b[H - int(H * 7 / 94):H - int(H * 5 / 94)].mean((0, 1)).round(3), 'max', b.max())
-    x = b / (1 + b)
-    x = np.where(x <= 0.0031308, x * 12.92, 1.055 * np.maximum(x, 1e-6) ** (1 / 2.4) - 0.055)
-    x = x * 255 + np.random.default_rng(4).random(x.shape, np.float32)
-    save(Image.fromarray(np.clip(x, 0, 255).astype(np.uint8)), 'sky.jpg', 88)
+    keep(b, name, q)
 
 
 def leaf(name, size=512):
@@ -146,13 +191,24 @@ def leaf(name, size=512):
     print(name, im.size, os.path.getsize(p) // 1024, 'KB')
 
 
+def snow():
+    pic = lambda kind: Image.open(io.BytesIO(haven(f'Textures/jpg/1k/snow_02/snow_02_{kind}_1k.jpg'))).convert('RGB').resize((512, 512), Image.LANCZOS)
+    # Its colour has twigs in it that would show every repeat. Snow is white anyway.
+    x, y, _ = pic('nor_gl').split()
+    save(Image.merge('RGB', (x, y, pic('rough').getchannel(0))), 'snow_n.jpg', 84)
+
+
 P, A = 'Textures/PolyHaven/', 'Textures/ambientCG/'
-surface('asphalt', 1024, LIB, P + 'clean_asphalt/clean_asphalt_diff_1k.jpg', P + 'clean_asphalt/clean_asphalt_nor_gl_1k.jpg', P + 'clean_asphalt/clean_asphalt_MetallicSmoothness.png')
-for name, src in (('grass', 'leafy_grass'), ('verge', 'forrest_ground_01'), ('gravel', 'rocky_trail')):
-    surface(name, 1024, LIB, f'{P}{src}/{src}_diff_1k.jpg', f'{P}{src}/{src}_nor_gl_1k.jpg', f'{P}{src}/{src}_mask_1k.png', 80)
-surface('concrete', 1024, LIB, A + 'Concrete034/Concrete034_1K-JPG_Color.jpg', A + 'Concrete034/Concrete034_1K-JPG_NormalGL.jpg', A + 'Concrete034/Concrete034_MetallicSmoothness.png')
-surface('weathered', 1024, LIB, P + 'plaster_grey_04/plaster_grey_04_diff_1k.jpg', P + 'plaster_grey_04/plaster_grey_04_nor_gl_1k.jpg', P + 'plaster_grey_04/plaster_grey_04_MetallicSmoothness.png')
-surface('steel', 512, LIB, A + 'Metal041A/Metal041A_1K-JPG_Color.jpg', A + 'Metal041A/Metal041A_1K-JPG_NormalGL.jpg', A + 'Metal041A/Metal041A_MetallicSmoothness.png')
-surface('bark', 512, EZ, 'src/lib/assets/bark/oak_color_1k.jpg', 'src/lib/assets/bark/oak_normal_1k.jpg', 'src/lib/assets/bark/oak_roughness_1k.jpg')
-for n in ('oak', 'ash', 'pine'): leaf(n)
-sky()
+haven_surface = lambda n, src: lambda: surface(n, 1024, LIB, f'{P}{src}/{src}_diff_1k.jpg', f'{P}{src}/{src}_nor_gl_1k.jpg', f'{P}{src}/{src}_mask_1k.png', 80)
+JOBS = {
+    'asphalt': lambda: surface('asphalt', 1024, LIB, P + 'clean_asphalt/clean_asphalt_diff_1k.jpg', P + 'clean_asphalt/clean_asphalt_nor_gl_1k.jpg', P + 'clean_asphalt/clean_asphalt_MetallicSmoothness.png'),
+    'grass': haven_surface('grass', 'leafy_grass'), 'verge': haven_surface('verge', 'forrest_ground_01'), 'gravel': haven_surface('gravel', 'rocky_trail'),
+    'concrete': lambda: surface('concrete', 1024, LIB, A + 'Concrete034/Concrete034_1K-JPG_Color.jpg', A + 'Concrete034/Concrete034_1K-JPG_NormalGL.jpg', A + 'Concrete034/Concrete034_MetallicSmoothness.png'),
+    'weathered': lambda: surface('weathered', 1024, LIB, P + 'plaster_grey_04/plaster_grey_04_diff_1k.jpg', P + 'plaster_grey_04/plaster_grey_04_nor_gl_1k.jpg', P + 'plaster_grey_04/plaster_grey_04_MetallicSmoothness.png'),
+    'steel': lambda: surface('steel', 512, LIB, A + 'Metal041A/Metal041A_1K-JPG_Color.jpg', A + 'Metal041A/Metal041A_1K-JPG_NormalGL.jpg', A + 'Metal041A/Metal041A_MetallicSmoothness.png'),
+    'bark': lambda: surface('bark', 512, EZ, 'src/lib/assets/bark/oak_color_1k.jpg', 'src/lib/assets/bark/oak_normal_1k.jpg', 'src/lib/assets/bark/oak_roughness_1k.jpg'),
+    'leaves': lambda: [leaf(n) for n in ('oak', 'ash', 'pine')],
+    'sky': lambda: sky(read(LIB, 'HDRIs/kloofendal_48d_partly_cloudy_puresky_2k.hdr'), 'sky.jpg', 88),
+    'sky_night': night_sky, 'sky_grey': grey_sky, 'snow': snow,
+}
+for job in sys.argv[2:] or JOBS: JOBS[job]()

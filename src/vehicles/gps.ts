@@ -64,6 +64,8 @@ export class Gps {
   }
 
   /** Once a frame. `police`: metres to where some have been reported, or null. */
+  /** Degrees Fahrenheit outside. */
+  outside = 72;
   update(car: Driven | null, police: number | null, dt: number): void {
     this.time += dt;
     if (car !== this.car) { this.car = car; this.wait = 0; this.card = 0; }
@@ -173,7 +175,7 @@ export class Gps {
     g.font = `600 21px ${FONT}`; const y = HGT - BAR / 2;
     g.fillStyle = '#dbe6f1'; g.textAlign = 'left'; g.fillText(clock(this.time), 16, y);
     g.textAlign = 'center'; g.fillStyle = '#5fd08a'; g.fillText(`Arrive ${clock(this.time + this.left / 27)}`, W / 2, y);
-    g.textAlign = 'right'; g.fillStyle = '#dbe6f1'; g.fillText('72\u00b0', W - 16, y);
+    g.textAlign = 'right'; g.fillStyle = '#dbe6f1'; g.fillText(`${this.outside}\u00b0`, W - 16, y);
     if (this.card <= 0) return;
     // Slides down over the far part of the map.
     const h = 92, cy = h * (this.card - 1);

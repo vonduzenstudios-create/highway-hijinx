@@ -22,8 +22,8 @@ const num = (k: string) => (params.has(k) ? Number(params.get(k)) : undefined);
 
 async function boot(): Promise<void> {
   const kept = load(), asked: Level | undefined = parse(JSON.stringify({ level: params.get('level') })).level;
-  // A clear day unless asked, until every weather can be seen.
-  const sky = params.get('weather'), outside = isForecast(sky) ? sky : 'clear';
+  // Scripts have a clear day unless they ask for something else.
+  const sky = params.get('weather'), outside = isForecast(sky) ? sky : scripted ? 'clear' : kept.weather ?? 'any';
   const game = new Game($<HTMLCanvasElement>('view'), {
     seed: num('seed'), pixelRatio: num('pr'), shadowSize: num('shadow'), adaptive: !scripted, level: asked ?? (scripted ? 'high' : kept.level),
     forecast: asForecast(outside),
@@ -148,8 +148,9 @@ function run(game: Game, menu: Menu, shop: Shop, trays: Tray[], slow: () => bool
     waiting = true; menu.busy(true);
     requestAnimationFrame(() => setTimeout(() => {
       waiting = false;
-      if (gfx.level !== menu.settings.level) gfx.level = menu.settings.level;
+      if (gfx.level !== menu.settings.level) { gfx.level = menu.settings.level; game.sky.change(ctx); }
       game.forecast = asForecast(menu.settings.weather);
+      game.sky.render(ctx);
       game.environment.render(ctx); // as many trees as the level has
       gfx.draw(true);
       menu.busy(false);

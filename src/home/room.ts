@@ -25,11 +25,11 @@ const plain = (color: number, roughness = 0.7, metalness = 0) => new MeshStandar
 const box = (w: number, h: number, d: number, x: number, y: number, z: number) => new BoxGeometry(w, h, d).translate(x, y, z);
 const merged = (parts: BufferGeometry[]) => mergeGeometries(parts.map((g) => (g.index ? g.toNonIndexed() : g)))!;
 
-/** What is seen through the window: moon and stars, then dawn. `uDay` runs from 0 to 1. */
+/** What is seen through the window: moon and stars, then dawn. `uDay` runs from 0 to 1. `uGrey` is a sky full of clouds, `uWhite` snow on the hills. */
 const outside = () => new ShaderMaterial({
-  toneMapped: false, uniforms: { uDay: { value: 0 } },
+  toneMapped: false, uniforms: { uDay: { value: 0 }, uGrey: { value: 0 }, uWhite: { value: 0 } },
   vertexShader: 'varying vec2 vUv; void main() { vUv = uv; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.); }',
-  fragmentShader: /* glsl */ `varying vec2 vUv; uniform float uDay;
+  fragmentShader: /* glsl */ `varying vec2 vUv; uniform float uDay, uGrey, uWhite;
     float hash(vec2 p) { return fract(sin(dot(p, vec2(12.9898, 78.233))) * 43758.5453); }
     void main() {
       float y = vUv.y, hill = .16 + .05 * sin(vUv.x * 9.) + .03 * sin(vUv.x * 23. + 1.), tree = hill + .04 * hash(vec2(floor(vUv.x * 60.), 1.));
@@ -40,7 +40,8 @@ const outside = () => new ShaderMaterial({
       night += vec3(.9, .92, 1.) * 1.6 * (1. - smoothstep(.05, .056, r)) * (.8 + .2 * hash(floor(vUv * 70.))) + vec3(.10, .13, .2) * exp(-r * 9.);
       vec3 red = mix(vec3(2.4, .9, .35), vec3(.35, .4, .75), smoothstep(.1, .8, y)), day = mix(vec3(.95, .92, .84), vec3(.26, .50, 1.), y);
       vec3 c = mix(mix(night, red, smoothstep(.25, .6, uDay)), day, smoothstep(.6, 1., uDay));
-      c = mix(mix(vec3(.002, .003, .004), vec3(.10, .13, .07), smoothstep(.5, 1., uDay)), c, smoothstep(tree - .004, tree + .004, y));
+      c = mix(c, mix(vec3(.022, .024, .032), vec3(.62, .66, .72) * (.85 + .3 * y), smoothstep(.25, 1., uDay)), uGrey);
+      c = mix(mix(vec3(.002, .003, .004), mix(vec3(.10, .13, .07) * (1. - .4 * uGrey), vec3(.5, .53, .58), uWhite), smoothstep(.5, 1., uDay)), c, smoothstep(tree - .004, tree + .004, y));
       gl_FragColor = vec4(c, 1.);
     }`,
 });
@@ -68,6 +69,8 @@ export class Room {
   day = 0; lamp = 1; screen = 1;
   /** Time on the alarm clock, hours. */
   hour = 23.2;
+  /** Clouds and snow outside, 0..1. */
+  grey = 0; white = 0;
 
   constructor(things: Things, surf: Record<'wallpaper' | 'floor' | 'damask', Surface>) {
     this.canvas.width = 1024; this.canvas.height = 576;
@@ -86,9 +89,9 @@ export class Room {
       float leaf = length(c * vec2(1.5, 1.) - vec2(.14, .06)) - .13, bud = length(c * vec2(1.3, .8) - vec2(0., -.17)) - .09, stem = abs(length(c - vec2(.2, -.1)) - .2) - .012;
       float fig = 1. - smoothstep(0., max(.012, hhPx * 4.), min(min(leaf, bud), stem)), old = dot(s.c, vec3(.4)) * 2.6;
       s.c = mix(vec3(.030, .062, .050), vec3(.135, .115, .052), fig * .75) * (.55 + old * .85); s.r = .78 - .12 * fig;
-      `, { gloss: true, bump: 0.5 });
-    const boards = worldMaterial('home-floor', { a: surf.floor }, 's = hhTake(aC, aN, uv / 2.0); s.c *= .62; s.r = clamp(s.r * .9 + .06, .2, 1.);', { gloss: true });
-    const wood = worldMaterial('home-wood', { a: surf.floor }, 's = hhTake(aC, aN, uv.yx / vec2(1.7, 1.3)); s.c *= vec3(.20, .17, .16); s.r = .42; s.n *= .6;', { gloss: true });
+      `, 'none', { gloss: true, bump: 0.5 });
+    const boards = worldMaterial('home-floor', { a: surf.floor }, 's = hhTake(aC, aN, uv / 2.0); s.c *= .62; s.r = clamp(s.r * .9 + .06, .2, 1.);', 'none', { gloss: true });
+    const wood = worldMaterial('home-wood', { a: surf.floor }, 's = hhTake(aC, aN, uv.yx / vec2(1.7, 1.3)); s.c *= vec3(.20, .17, .16); s.r = .42; s.n *= .6;', 'none', { gloss: true });
     put(new PlaneGeometry(x1 - x0, z1 - z0).rotateX(-Math.PI / 2).translate((x0 + x1) / 2, 0, (z0 + z1) / 2), boards, false);
     put(new PlaneGeometry(x1 - x0, z1 - z0).rotateX(Math.PI / 2).translate((x0 + x1) / 2, high, (z0 + z1) / 2), plain(0x8d8272, 0.95), false);
     const back = new Shape(); back.moveTo(x0, 0); back.lineTo(x1, 0); back.lineTo(x1, high); back.lineTo(x0, high); back.closePath();
@@ -113,7 +116,7 @@ export class Room {
     put(merged(trim), wood);
     const view = new Mesh(new PlaneGeometry(5, 3.4).translate(mx, my + 0.4, z0 - 1.6), this.sky); g.add(view);
     // Heavy curtains.
-    const cloth = worldMaterial('home-damask', { a: surf.damask }, 's = hhTake(aC, aN, uv / .28); s.c = vec3(.125, .055, .012) * (.75 + 3. * abs(s.n.x)); s.r = .8;', { gloss: true, bump: 0.7 });
+    const cloth = worldMaterial('home-damask', { a: surf.damask }, 's = hhTake(aC, aN, uv / .28); s.c = vec3(.125, .055, .012) * (.75 + 3. * abs(s.n.x)); s.r = .8;', 'none', { gloss: true, bump: 0.7 });
     for (const s of [-1, 1]) {
       const c = new PlaneGeometry(0.42, 1.95, 40, 6), a = c.attributes.position as BufferAttribute;
       for (let i = 0; i < a.count; i++) { const u = a.getX(i) / 0.42, v = 0.5 - a.getY(i) / 1.95; a.setXYZ(i, a.getX(i) * (0.85 + 0.25 * v) + s * 0.02 * v, a.getY(i), 0.035 * Math.sin(u * 34 + Math.sin(v * 3)) * (0.6 + 0.4 * v)); }
@@ -163,7 +166,7 @@ export class Room {
     const poster = (m: CanvasTexture, x: number, y: number, w: number, h: number, tilt: number) => { const p = put(new PlaneGeometry(w, h), new MeshStandardMaterial({ map: m, roughness: 0.7 }), false); p.position.set(x, y, z0 + 0.012); p.rotation.z = tilt; };
     poster(plan(), -0.78, 1.78, 0.84, 0.56, 0.012); poster(wanted(), 0.2, 1.66, 0.42, 0.6, -0.03);
 
-    this.sheet = new Mesh(new BufferGeometry(), Object.assign(worldMaterial('home-sheet', { a: surf.damask }, 's = hhTake(aC, aN, p.xz / .30); s.c = vec3(.062, .030, .125) * (.7 + 3.5 * abs(s.n.y)); s.r = .72;', { gloss: true, bump: 0.5 }), { side: 2 }));
+    this.sheet = new Mesh(new BufferGeometry(), Object.assign(worldMaterial('home-sheet', { a: surf.damask }, 's = hhTake(aC, aN, p.xz / .30); s.c = vec3(.062, .030, .125) * (.7 + 3.5 * abs(s.n.y)); s.r = .72;', 'none', { gloss: true, bump: 0.5 }), { side: 2 }));
     this.sheet.castShadow = this.sheet.receiveShadow = true; this.sheet.frustumCulled = false; g.add(this.sheet);
     this.cover([], BED.x + 0.45);
 
@@ -208,14 +211,16 @@ export class Room {
   /** Sets every light by the hour. */
   light(): void {
     const { day, lamp, screen } = this, dawn = Math.max(0, (day - 0.35) / 0.65);
-    (this.sky.uniforms.uDay as IUniform<number>).value = day;
+    const u = this.sky.uniforms as Record<string, IUniform<number>>;
+    u.uDay.value = day; u.uGrey.value = this.grey; u.uWhite.value = this.white;
     this.bulb.intensity = 9 * lamp; this.hot.emissiveIntensity = 14 * lamp;
     this.shine.intensity = 1.15 * screen; this.glass.emissiveIntensity = 1.05 * screen;
     // The moon sets, and the sun comes round low and climbs.
     const moon = dawn <= 0, a = moon ? -0.9 + day * 1.2 : -0.62 + 0.5 * dawn, h = moon ? 0.78 - 0.8 * day : 0.42 + 0.3 * dawn;
     this.sun.position.copy(this.sun.target.position).add(P.set(Math.sin(a) * 4, h * 4, -Math.cos(a) * 4));
-    this.sun.color.copy(moon ? MOON : C.copy(RED).lerp(DAY, dawn)); this.sun.intensity = moon ? 5 * (1 - day / 0.35) : 9 * dawn;
-    this.fill.color.copy(MOON).lerp(WARM, Math.min(1, 0.7 * lamp + dawn)); this.fill.intensity = Math.max(1.1 - 0.3 * lamp, 1.7 * dawn);
+    this.sun.color.copy(moon ? MOON : C.copy(RED).lerp(DAY, dawn)); this.sun.intensity = (moon ? 5 * (1 - day / 0.35) : 9 * dawn) * (1 - (moon ? 0.35 : 0.88) * this.grey);
+    if (!moon) this.sun.color.lerp(MOON, this.grey);
+    this.fill.color.copy(MOON).lerp(WARM, Math.min(1, 0.7 * lamp + dawn * (1 - this.grey))); this.fill.intensity = Math.max(1.1 - 0.3 * lamp, 1.7 * dawn);
     if (this.env) {
       this.scene.environment = (day < 0.5 ? this.env.night : this.env.day).texture;
       this.scene.environmentIntensity = day < 0.5 ? 3 * (0.25 + 0.75 * lamp) : 0.4 + 2 * dawn;

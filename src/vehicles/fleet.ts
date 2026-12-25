@@ -5,6 +5,7 @@ import {
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { buildBody, buildShade, LODS, type BodyGeometry } from './bodyMesh';
 import { quality } from '../graphics/quality';
+import { AIR, air } from '../weather/air';
 import { DENTS, makeCarMaterials, makeNodeTexture, MAX_VEHICLES, PARTS_AT, ROW, SPLATS, STATE, type CarMaterials } from './carMaterial';
 import { shiftX, shiftY } from '../world/bend';
 import { fitted, fittedShade, strobe } from './policeCar';
@@ -40,6 +41,9 @@ function worn(v: Vehicle): boolean {
  */
 export class FleetRenderer {
   readonly group = new Group();
+  /** The car whose windscreen the camera looks through, while something falls on it. */
+  within: Vehicle | null = null;
+  private worn(v: Vehicle): boolean { return v === this.within || worn(v); }
   private nodes: DataTexture = makeNodeTexture();
   private looks = new Map<string, { clean: Look; worn: Look }>();
   private all: Batch[] = [];
@@ -122,7 +126,7 @@ export class FleetRenderer {
   private lamps(v: Vehicle, d: Float32Array, o: number): void {
     const c = v.controls, lit = v.damage > 0.75 || v.soot > 0.3 ? 0 : 1;
     d[o] = c.brake > 0.05 ? lit : 0;
-    d[o + 1] = d[o + 2] = c.hazards && this.time % 0.7 < 0.38 ? lit : 0; d[o + 3] = 0.6 * lit;
+    d[o + 1] = d[o + 2] = c.hazards && this.time % 0.7 < 0.38 ? lit : 0; d[o + 3] = (air[AIR.beams] ? 2 : 0.6) * lit;
     // Below zero they drive the light bar instead of the indicators.
     if (v.police?.lights && lit) { d[o + 1] = -strobe(this.time, v.slot, 0); d[o + 2] = -strobe(this.time, v.slot, 1); }
   }
@@ -132,7 +136,7 @@ export class FleetRenderer {
     this.time += dt;
     this.cars = vehicles.filter((v) => v.slot >= 0);
     let any = false;
-    for (const v of this.cars) if (worn(v)) { this.record(v); any = true; }
+    for (const v of this.cars) if (this.worn(v)) { this.record(v); any = true; }
     if (any) this.nodes.needsUpdate = true;
   }
 
@@ -181,7 +185,7 @@ export class FleetRenderer {
       // A shadow reaches a little further than the car that casts it.
       ball.radius = reach + 2.3 * v.spec.height;
       if (!view.intersectsSphere(ball)) continue;
-      const hurt = worn(v), look = this.looks.get(lookOf(v.spec))![hurt ? 'worn' : 'clean'], shade = away < SHADE_REACH;
+      const hurt = this.worn(v), look = this.looks.get(lookOf(v.spec))![hurt ? 'worn' : 'clean'], shade = away < SHADE_REACH;
       if (shade) this.put(look.shade, v);
       ball.radius = reach;
       const drawn = view.intersectsSphere(ball), d = away * zoom * (hurt ? 0.75 : 1) * quality.cars;

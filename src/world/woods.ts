@@ -4,6 +4,7 @@ import {
   WebGLRenderTarget, type BufferGeometry, type IUniform, type Object3D, type Texture, type WebGLRenderer,
 } from 'three';
 import { mulberry, type GameContext } from '../core/context';
+import { inAir } from '../weather/air';
 import { SUN } from '../graphics/sky';
 import { canSimplify } from '../graphics/simple';
 import { loadSurface, loadTexture } from '../graphics/surfaces';
@@ -39,6 +40,8 @@ export function terrainHeight(x: number, z: number): number {
 /** The woods are planted from here on for one PERIOD; what stands further off only closes the view from the bridge. */
 const END = -1150;
 
+const HASH = 'float hhH1(vec2 p) { vec3 q = fract(vec3(p.xyx) * .1031); q += dot(q, q.yzx + 33.33); return fract((q.x + q.y) * q.z); }';
+
 const SWAY = /* glsl */ `
   uniform float uTime;
   vec3 hhSway(vec3 p, vec3 root, float h) {
@@ -51,6 +54,15 @@ const SWAY = /* glsl */ `
 const THROUGH = (amount: number) => /* glsl */ `#include <lights_fragment_end>
   { float hhB = max(0., .35 - dot(normal, directLight.direction)) + .55 * pow(max(0., dot(geometryViewDir, -directLight.direction)), 3.);
     reflectedLight.directDiffuse += directLight.color * diffuseColor.rgb * vec3(1.15, 1.25, .45) * hhB * ${amount.toFixed(2)} * RECIPROCAL_PI; }`;
+
+/** Snow on a crown: on what faces up, thicker the more has fallen. `shade` is 1 on the outside of the crown. */
+const SNOWY = (shade: string, at: string) => /* glsl */ `
+  if (${inAir('white')} > 0.) {
+    float hhTop = dot(normal, viewMatrix[1].xyz), hhB = dot(diffuseColor.rgb, vec3(.3, .6, .1));
+    diffuseColor.rgb = mix(diffuseColor.rgb, hhB * vec3(1.02, .96, .84), .45);
+    float hhA = smoothstep(.62, 1.02, hhTop * .45 + ${shade} * .32 + ${inAir('white')} * .42 + (hhH1(floor(${at})) - .5) * .5);
+    diffuseColor.rgb = mix(diffuseColor.rgb, vec3(.78, .80, .84), hhA * .92);
+  }`;
 
 /** Patches per side of a square of grass. Those behind the camera are not drawn. */
 const PATCHES = 8;
@@ -164,11 +176,11 @@ export class Woods {
         sh.vertexShader = sh.vertexShader.replace('#include <common>', `#include <common>\n attribute float aShade; varying float vShade; ${SWAY}`)
           .replace('#include <begin_vertex>', `vec3 transformed = position; vShade = aShade; transformed += hhSway(position, instanceMatrix[3].xyz, max(0., position.y) * .045)${leafy ? '' : ' * .8'};`);
         if (!leafy) return;
-        sh.fragmentShader = sh.fragmentShader.replace('#include <common>', '#include <common>\n varying float vShade;')
+        sh.fragmentShader = sh.fragmentShader.replace('#include <common>', `#include <common>\n varying float vShade; ${HASH}`)
           // Far away the small gaps blur shut and leaves vanish; make up for it.
           .replace('#include <alphatest_fragment>', 'diffuseColor.a *= 1. + .3 * max(0., log2(max(length(dFdx(vMapUv)), length(dFdy(vMapUv))) * 512.));\n#include <alphatest_fragment>')
           .replace('#include <color_fragment>', '#include <color_fragment>\n diffuseColor.rgb *= .55 + .45 * vShade;')
-          .replace('#include <normal_fragment_begin>', '#include <normal_fragment_begin>\n normal = normalize(vNormal);')
+          .replace('#include <normal_fragment_begin>', `#include <normal_fragment_begin>\n normal = normalize(vNormal);\n${SNOWY('vShade', 'vMapUv * 9.')}`)
           .replace('#include <lights_fragment_end>', THROUGH(0.75))
           .replace('#include <aomap_fragment>', 'reflectedLight.directDiffuse *= .3 + .7 * vShade * vShade; reflectedLight.indirectDiffuse *= .45 + .55 * vShade; reflectedLight.indirectSpecular *= .05 + .30 * vShade; reflectedLight.directSpecular *= .6 * vShade;\n#include <aomap_fragment>');
       };
@@ -232,12 +244,13 @@ export class Woods {
       sh.vertexShader = sh.vertexShader.replace('#include <common>', `#include <common>\n${attrs} uniform float uFlat; varying vec3 vTint; varying float vFlip;`)
         .replace('#include <beginnormal_vertex>', `${place('cameraPosition - aAt.xyz', 'max(aOn, uFlat)')} vec3 objectNormal = hhD; vRt = hhRt; vTint = aLook.rgb; vFlip = fract(aLook.w) > .25 ? -1. : 1.; ${sheetUv}`)
         .replace('#include <begin_vertex>', '');
-      sh.fragmentShader = sh.fragmentShader.replace('#include <common>', '#include <common>\n uniform sampler2D uSheet; varying vec2 vSheet; varying vec3 vRt; varying vec3 vTint; varying float vFlip;')
+      sh.fragmentShader = sh.fragmentShader.replace('#include <common>', `#include <common>\n uniform sampler2D uSheet; varying vec2 vSheet; varying vec3 vRt; varying vec3 vTint; varying float vFlip; ${HASH}`)
         .replace('#include <map_fragment>', `vec4 hhC = texture2D(map, vSheet), hhS = texture2D(uSheet, vSheet); vec3 hhT = hhC.rgb / max(hhC.a, .05); hhT *= hhT;
           float hhLod = log2(max(length(dFdx(vSheet * vec2(${n}., 1.))), length(dFdy(vSheet * vec2(${n}., 1.)))) * ${TILE}.);
           diffuseColor = vec4(hhT * vTint * vec3(.52, .49, .36), hhC.a * (1. + .22 * max(0., hhLod))); hhS.rgb = mix(vec3(.5, .5, .6), hhS.rgb / max(hhS.a, .05), step(.05, hhS.a));`)
         .replace('#include <normal_fragment_maps>', `vec2 hhXy = hhS.xy * 2. - 1.; hhXy.x *= vFlip; vec3 hhF3 = normalize(cross(vRt, vec3(0., 1., 0.)));
-          normal = normalize((viewMatrix * vec4(vRt * hhXy.x + vec3(0., hhXy.y, 0.) + hhF3 * sqrt(max(.04, 1. - dot(hhXy, hhXy))), 0.)).xyz);`)
+          normal = normalize((viewMatrix * vec4(vRt * hhXy.x + vec3(0., hhXy.y, 0.) + hhF3 * sqrt(max(.04, 1. - dot(hhXy, hhXy))), 0.)).xyz);
+          ${SNOWY('hhS.b', `vSheet * vec2(${n}., 1.) * 110.`)}`)
         .replace('#include <lights_fragment_end>', THROUGH(0.75))
         // Trees in a wood shade each other from below; a flat picture cannot take real shadows.
         .replace('#include <aomap_fragment>', `float hhUp = smoothstep(.02, .75, vSheet.y); reflectedLight.directDiffuse *= hhS.b * hhS.b * (.12 + .88 * hhUp); reflectedLight.indirectDiffuse *= (.2 + .7 * hhS.b) * (.45 + .55 * hhUp); reflectedLight.indirectSpecular *= .2; reflectedLight.directSpecular *= .3;
@@ -342,14 +355,15 @@ export class Woods {
           float hhEdge = abs(hhQ.x) - ${(RAIL_X + 0.35).toFixed(3)}, hhW = hhWoods(hhQ), hhPatch = hhF(hhQ * .35), hhDry = clamp(hhF(hhQ * .021) * 1.5 - .5 + (hhF(hhQ * .13 + 9.) - .5) * .8, 0., 1.);
           float hhFoot = smoothstep(1.6, .3, hhEdge) * step(.5, hhN(hhQ * .8));
           float hhH = (.07 + .16 * aSeed.z * hhPatch + .50 * hhFoot * aSeed.z + .26 * smoothstep(3., 9., hhEdge) * hhPatch * aSeed.w * aSeed.z) * step(0., hhEdge);
-          hhH *= step(aSeed.w, mix(1., .35, hhW)) * smoothstep(${SIDE / 2}., ${(SIDE * 0.36).toFixed(1)}, length(hhQ - uCam.xz));
+          hhH *= 1. - .6 * ${inAir('white')}; hhH *= step(aSeed.w, mix(1., .35, hhW)) * smoothstep(${SIDE / 2}., ${(SIDE * 0.36).toFixed(1)}, length(hhQ - uCam.xz));
           hhH *= step(${(BRIDGE.halfWidth + 0.5).toFixed(2)}, max(abs(hhWrap(hhQ.y)), step(abs(hhQ.x), 24.) * 99.)) * step(abs(hhQ.x), 125.) * (1. - hhBuilt(hhQ));
           float hhA = aSeed.w * 6.283, hhCs = cos(hhA), hhSn = sin(hhA);
           vec3 transformed = vec3(position.x * hhCs - position.z * hhSn, position.y, position.x * hhSn + position.z * hhCs) * vec3(1.25, 1., 1.25) * vec3(.35 + hhH, hhH, .35 + hhH);
           transformed.xz += vec2(sin(uTime * 1.7 + hhQ.x * .4 + hhQ.y * .25), cos(uTime * 1.3 + hhQ.y * .5)) * .10 * hhH * aTip * aTip;
           transformed += vec3(hhQ.x, hhGround(hhQ) - .02, hhQ.y) - modelMatrix[3].xyz;
           if (hhH < .02) transformed = vec3(0., -50., 0.);
-          vBlade = mix(vec3(.085, .105, .036), vec3(.27, .225, .125), clamp(hhDry * .85 + (aSeed.z - .5) * .5 + hhFoot * .35, 0., 1.)) * (.62 + .62 * aTip) * (.8 + .4 * aSeed.w);`);
+          vBlade = mix(vec3(.085, .105, .036), vec3(.27, .225, .125), clamp(hhDry * .85 + (aSeed.z - .5) * .5 + hhFoot * .35, 0., 1.)) * (.62 + .62 * aTip) * (.8 + .4 * aSeed.w);
+          vBlade = mix(vBlade, vec3(.74, .76, .80), ${inAir('white')} * step(aSeed.y, .35 + .5 * ${inAir('white')}));`);
       sh.fragmentShader = sh.fragmentShader.replace('#include <common>', '#include <common>\n varying vec3 vBlade;')
         .replace('#include <color_fragment>', 'diffuseColor.rgb = vBlade;').replace('#include <normal_fragment_begin>', '#include <normal_fragment_begin>\n normal = normalize(vNormal);')
         .replace('#include <lights_fragment_end>', THROUGH(0.5));

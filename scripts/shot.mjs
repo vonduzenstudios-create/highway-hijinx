@@ -2,6 +2,7 @@
  * Plays the built game headlessly and saves pictures. Needs `npm run build` first.
  *   node scripts/shot.mjs [out-dir] [scenario ...]
  * LEVEL=low draws at that graphics level, at the size it would have on a screen.
+ * WEATHER=night-rain has that weather; see FORECASTS in src/core/weather.ts.
  * STRICT=1 plays a graphics chip without mercy: where a shader does maths that GLSL leaves open (a power of a negative
  * number, `smoothstep` between equal edges), it gets not-a-number, and the guards against that are off. Fails on any such pixel.
  * A scenario is a file name plus steps run inside the page; see SCENES.
@@ -120,7 +121,7 @@ for (const name of want.length ? want : ['view']) {
   page.on('console', (m) => { if (['error', 'warning'].includes(m.type()) && !/GPU stall|swiftshader/i.test(m.text())) { console.log(name, m.type(), m.text().slice(0, 1500)); if (m.type() === 'error' && !/favicon|404/.test(m.text())) failed = true; } });
   page.on('pageerror', (e) => { failed = true; console.log(name, 'pageerror', e.message); });
   if (process.env.STRICT) await page.addInitScript(strict);
-  await page.goto(`http://localhost:${server.address().port}/?manual${/\bhome\(/.test(SCENES[name] ?? name) ? '&rounds&shop' : ''}&seed=${process.env.SEED ?? 7}${process.env.LEVEL ? `&level=${process.env.LEVEL}` : '&pr=1&shadow=2048'}`);
+  await page.goto(`http://localhost:${server.address().port}/?manual${/\bhome\(/.test(SCENES[name] ?? name) ? '&rounds&shop' : ''}&seed=${process.env.SEED ?? 7}${process.env.LEVEL ? `&level=${process.env.LEVEL}` : '&pr=1&shadow=2048'}${process.env.WEATHER ? `&weather=${process.env.WEATHER}` : ''}`);
   await page.waitForFunction(() => window.game && (window.game.round.home || !location.search.includes('shop')), null, { timeout: 120000 });
   const res = await page.evaluate(async (code) => {
     const { game } = window, { ctx } = game;
