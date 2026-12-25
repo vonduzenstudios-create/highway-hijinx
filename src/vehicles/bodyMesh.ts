@@ -7,13 +7,17 @@ import { border, skin, solid, split, type Cut, type Pt, type Tris } from './mesh
 import { mirrorPlan } from './mirrorPlan';
 import { Mat, PARTS, partId, shapeFor, type PartName, type Shape } from './shape';
 import type { VehicleSpec } from './spec';
+import { floorCut, under } from './under';
 
 /**
  * Vertex layout: position, normal, aLatt (place in the crash grid) and
  * aInfo = part, material, metres to the nearest panel gap (glass: to the pane's rim), extra (pane bit or metres to a lamp's rim).
  */
-/** `covered` is how many indices of the shell to draw while nothing is open: the engine bay comes after them. */
-export interface BodyGeometry { shell: BufferGeometry; glass: BufferGeometry; covered: number }
+/**
+ * The indices of the shell come in three groups. The first `belly` are a flat floor, only for cars nothing has happened to.
+ * After the first `covered` come the engine bay and the real underside, only for the others.
+ */
+export interface BodyGeometry { shell: BufferGeometry; glass: BufferGeometry; belly: number; covered: number }
 
 export class Builder {
   pos: number[] = []; nor: number[] = []; info: number[] = []; idx: number[] = [];
@@ -114,6 +118,10 @@ export function buildBody(s: VehicleSpec, lod: Detail): BodyGeometry {
   // Wheel openings.
   take((q) => Math.max(C.arch(q), hw - 0.36 - Math.abs(q.x)));
 
+  // The flat floor comes first, so cars that show their real underside can leave it out.
+  if (lod.panels) shell.add(take(floorCut(sh)), 0, Mat.plastic);
+  const belly = shell.idx.length;
+
   // Materials first, so a panel cut later runs through whatever is on it.
   interface Piece { t: Tris; mat: number; aux?: (q: Pt) => number; recess?: number; rim?: Cut }
   const pieces: Piece[] = [];
@@ -213,7 +221,8 @@ export function buildBody(s: VehicleSpec, lod: Detail): BodyGeometry {
   if (lod.panels) wells(shell, sh, lod);
   const covered = shell.idx.length;
   if (lod.fine) mechanics(shell, sh);
-  return { shell: shell.finish(s), glass: glass.finish(s), covered };
+  if (lod.panels) under(shell, sh, LODS.indexOf(lod));
+  return { shell: shell.finish(s), glass: glass.finish(s), belly, covered };
 }
 
 /** Finds the skin along a ray in z from outside. dir +1 looks for the nose, -1 the tail. */
@@ -312,10 +321,10 @@ function wells(shell: Builder, sh: Shape, lod: Detail): void {
   // Wheel wells: a drum around each wheel, closed on the inside.
   const seg = lod.fine ? 18 : 8;
   for (const z0 of [s.frontAxle, s.rearAxle]) for (const k of [1, -1]) {
-    const well: Tris = [], y0 = s.wheelRadius + 0.01, xi = k * (hw - 0.37);
+    const well: Tris = [], y0 = s.wheelRadius + 0.01, xi = k * (hw - 0.37), dip = Math.asin(Math.min(0.48, Math.max(0, (y0 - sh.sill(z0) - 0.01) / R))); // no lower than the floor
     for (let i = 0; i < seg; i++) {
       const P = (j: number, inner: boolean) => {
-        const a = -0.5 + ((Math.PI + 1) * j) / seg, y = y0 + Math.sin(a) * R, z = z0 + Math.cos(a) * R, xo = Math.max(0.3, sh.halfAt(Math.max(y, c + 0.12), z) - 0.02);
+        const a = -dip + ((Math.PI + 2 * dip) * j) / seg, y = y0 + Math.sin(a) * R, z = z0 + Math.cos(a) * R, xo = Math.max(0.3, sh.halfAt(Math.max(y, c + 0.12), z) - 0.02);
         return pt([inner ? xi : k * xo, y, z], [0, -Math.sin(a), -Math.cos(a)]);
       };
       const a = P(i, false), b = P(i + 1, false), e = P(i, true), f = P(i + 1, true), m = pt([xi, y0, z0], [k, 0, 0]);
@@ -348,14 +357,15 @@ function mechanics(shell: Builder, sh: Shape): void {
     shell.add(tube([[k * (hw - 0.3), s.wheelRadius, s.frontAxle - 0.02], [k * (hw - 0.44), Math.min(top, s.wheelRadius + 0.5), s.frontAxle - 0.04]], 0.05, 9), 0, Mat.steel);
   }
   shell.add(tube([[hw - 0.16, s.wheelRadius, s.rearAxle], [0, s.wheelRadius + 0.01, s.rearAxle], [-hw + 0.16, s.wheelRadius, s.rearAxle]], 0.04), 0, Mat.steel);
-  shell.add(tube([[0.12, c + 0.01, s.frontAxle - 0.4], [0.16, c - 0.005, 0], [-0.1, c + 0.02, s.rearAxle + 0.3], [-hw * 0.6, sh.sill(-hl + 0.2) + 0.04, -hl + 0.5]], 0.032), 0, Mat.steel);
 }
 
 export const PART_COUNT = PARTS.length;
 
 /** Outline used to cast the car's shadow. */
 export function buildShade(s: VehicleSpec): BufferGeometry {
-  const g = buildBody(s, SHADE).shell, P = g.attributes.position, N = g.attributes.normal;
-  for (let i = 0; i < P.count; i++) P.setXYZ(i, P.getX(i) - N.getX(i) * 0.025, P.getY(i) - N.getY(i) * 0.025, P.getZ(i) - N.getZ(i) * 0.025);
+  const g = buildBody(s, SHADE).shell, P = g.attributes.position, N = g.attributes.normal, floor = floorCut(shapeFor(s));
+  // The floor is pushed in, or a car on its roof would shade everything there is to see underneath.
+  const onFloor = (i: number) => N.getY(i) < -0.7 && floor(pt([P.getX(i), P.getY(i), P.getZ(i)], [0, 0, 0])) < 0;
+  for (let i = 0; i < P.count; i++) P.setXYZ(i, P.getX(i) - N.getX(i) * 0.025, P.getY(i) - N.getY(i) * 0.025 + (onFloor(i) ? 0.15 : 0), P.getZ(i) - N.getZ(i) * 0.025);
   return g;
 }

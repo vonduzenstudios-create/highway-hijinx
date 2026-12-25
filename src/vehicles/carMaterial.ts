@@ -424,10 +424,40 @@ const fragmentShell = /* glsl */ `
       hhGlow = (red ? vec3(1., .02, .03) : vec3(.03, .16, 1.)) * max(-flash, 0.) * (5. + 22. * leds);
       break;
     }
+    case ${m('under')}: {
+      // Sprayed underseal over pressed sheet: beads across it, drain plugs, and rust where stones have been at it.
+      col = vec3(.075, .074, .072); hhRough = .85;
+      #ifndef HH_SIMPLE
+        float w = hhNoise(p * vec3(7., 1., 5.)), rust = smoothstep(.6, .8, w * .7 + hhNoise(p * 31.) * .3);
+        col = mix(col * (.75 + .5 * hhNoise(p * 60.)), vec3(.11, .055, .028), rust * .6);
+        float seen = hhSeen(11.), s = abs(fract(p.z * 5.5) - .5) * 2., across = smoothstep(.09, .13, ax) * smoothstep(.2, .3, vEdge.y);
+        hhBump += vec3(0., 0., (smoothstep(.3, .5, s) - smoothstep(.5, .7, s)) * sign(fract(p.z * 5.5) - .5)) * .5 * across * seen;
+        vec2 q = vec2(ax - .3, (fract(p.z * 1.1) - .5) / 1.1); float d = length(q), px = fwidth(d);
+        col *= 1. - .8 * (1. - smoothstep(.024, .024 + px + .002, d)) * across;
+      #endif
+      col *= vEdge.y; break;
+    }
+    case ${m('shield')}: {
+      // Thin aluminium with a pattern of dimples, dulled by heat and road.
+      col = vec3(.42, .41, .39) * vEdge.y; hhMetal = .8; hhRough = .5;
+      #ifndef HH_SIMPLE
+        col *= mix(vec3(1.), vec3(.62, .5, .38), smoothstep(.45, .85, hhNoise(p * vec3(9., 9., 6.))));
+        vec2 q = fract(p.xz * 55.) - .5; float r = length(q);
+        hhBump += vec3(q.x, 0., q.y) * smoothstep(.45, .3, r) * .8 * hhSeen(55.) * step(abs(p.x), .15) * step(vRestN.y, -.1);
+      #endif
+      break;
+    }
+    case ${m('frame')}: {
+      col = vec3(.032, .032, .034); hhMetal = .3; hhRough = .6;
+      #ifndef HH_SIMPLE
+        float rust = smoothstep(.55, .75, hhNoise(p * 9.) * .65 + hhNoise(p * 40.) * .35); col = mix(col, vec3(.13, .06, .028), rust * .75); hhRough = mix(.55, .9, rust); hhMetal *= 1. - rust;
+      #endif
+      break;
+    }
     case ${m('hidden')}: col = vec3(.012); hhRough = .95; break;
   }
   // Both sheets of a pillar look alike from the seat, so it does not matter which of them wins.
-  bool inside = kind == ${m('cabin')} || kind == ${m('seat')} || kind == ${m('dials')} || kind == ${m('screen')} || kind > ${m('beacon')};
+  bool inside = kind == ${m('cabin')} || kind == ${m('seat')} || kind == ${m('dials')} || kind == ${m('screen')} || kind > ${m('beacon')} && kind < ${m('under')};
   bool lining = (vKind.x < .5 || p.y > uCab.x + .1) && p.z > uCab.y && p.z < uCab.z && p.y > uCab.x - .12 && (kind == ${m('inner')} || back && kind == ${m('paint')});
   if (lining) { col = mix(vec3(.02), vec3(.3, .29, .275), smoothstep(uCab.x + .1, uCab.x + .14, p.y)); inside = true; hhBump = vec3(0.); hhRough = .88; hhMetal = 0.; hhCoat = 0.; hhGlow = vec3(0.); hhFlake = 0.; }
   if (inside) {
@@ -470,6 +500,7 @@ const fragmentShell = /* glsl */ `
   }
   // Road film along the sills, and soot where it has burnt.
   float film = vHurt.w * smoothstep(uSize.w + .55, uSize.w, p.y + .12 * hhNoise(p * 5.));
+  if (kind >= ${m('under')}) film *= .55;
   if (kind != ${m('lampHouse')} && kind != ${m('projector')} && !inside) { col = mix(col, vec3(.11, .1, .088), film * .55); hhRough = mix(hhRough, .92, film * .7); hhCoat *= 1. - film * .75; }
   if (vHurt.z > .001) {
     float s = clamp(vHurt.z * 2.2 - (1. - smoothstep(-.3, 1.2, p.z / uSize.x + .35 * hhNoise(p * 4.))) * 1.2, 0., 1.);

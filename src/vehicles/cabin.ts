@@ -206,7 +206,7 @@ function console_(shell: Builder, s: VehicleSpec, D: number, T: number, eye: num
   const across = [[-1, -0.3], [-1, -0.012], [-0.965, -0.003], [-0.9, 0], [0.9, 0], [0.965, -0.003], [1, -0.012], [1, -0.3]], half = 0.128;
   const rows = run.map((k, i) => {
     const a = run[Math.max(0, i - 1)], b = run[Math.min(run.length - 1, i + 1)], l = Math.hypot(b[1] - a[1], b[2] - a[2]), n = [-(b[2] - a[2]) / l, (b[1] - a[1]) / l], w = half - 0.024 * sat(k[3] - 3);
-    return across.map(([x, d]): Knot => [x * w, k[1] + d * n[0], k[2] + d * n[1], k[3]]);
+    return across.map(([x, d]): Knot => [x * w, Math.max(s.clearance + 0.16, k[1] + d * n[0]), k[2] + d * n[1], k[3]]);
   });
   skin(shell, rows, 0, (at, _i, j) => (j < 2 || j > 4 ? Mat.soft : at < 5.6 ? Mat.gloss : Mat.trim), [0, eye[1], sz + 0.2]);
   face([0, T - 0.2, D - 0.0385], 0.232, 0.058, 0.03, Mat.print, SHEET.climate);
@@ -386,7 +386,8 @@ function floor(shell: Builder, sh: Shape, D: number, T: number, eye: number[], b
   skin(shell, along.map(([h, z]) => xs.map((x): Knot => [z < s.rearAxle + 0.5 ? Math.max(-X + 0.26, Math.min(X - 0.26, x)) : x, h + (z < s.cowl - 0.3 ? 0.1 * step01(0.18, 0.11, Math.abs(x)) : 0), z, 0])), 0, () => Mat.carpet, [0, s.height, sz]);
   // Mats, pedals.
   for (const k of [1, -1]) box(0, Mat.rubber, [k * sx, y + 0.008, sz + 0.52], [0.42, 0.014, 0.5], 0.006);
-  const pedal = (x: number, py: number, pz: number, w: number, h: number) => {
+  const pedal = (x: number, at: number, pz: number, w: number, h: number) => {
+    const py = Math.max(at, y + h / 2 + 0.015);
     box(0, Mat.rubber, [x, py, pz], [w, h, 0.018], 0.006, 0.45);
     shell.add(tube([[x, py + h * 0.2, pz + 0.012], [x, py + 0.16, pz + 0.1], [x, py + 0.3, pz + 0.12]], 0.008, 6), 0, Mat.steel, one, one);
   };
@@ -414,9 +415,11 @@ function rear(shell: Builder, sh: Shape, eye: number[]): void {
 function hold(shell: Builder, sh: Shape, eye: number[]): void {
   const s = sh.s, sz = s.seat[2], y0 = s.clearance + 0.15, z0 = -2.6, z1 = sz - 0.55, X = s.width / 2 - 0.1;
   const flat = (rows: Knot[][]) => skin(shell, rows, 0, () => Mat.board, [0, 1.2, -0.8], () => [1, 3]);
-  flat(range(6, z0, z1).map((z) => range(4, -X, X).map((x): Knot => [x, y0, z, 0])));
-  for (const k of [1, -1]) flat(range(10, z0, z1 - 0.1).map((z) => range(5, y0, 1.75).map((y): Knot => [k * (sh.halfAt(y, z) - 0.075), y, z, 0])));
-  for (const [x, z, w, h, l] of [[0.6, -1.9, 0.44, 0.4, 0.55], [0.58, -1.25, 0.4, 0.55, 0.5], [-0.62, -1.7, 0.42, 0.34, 0.6], [-0.6, -0.95, 0.46, 0.46, 0.46], [0.62, -1.9, 0.36, 0.24, 0.4]] as const) {
+  // Room for the rear wheels.
+  const wheel = (z: number) => Math.abs(z - s.rearAxle) < sh.archR + 0.12, over = s.wheelRadius + sh.archR + 0.04;
+  flat(range(12, z0, z1).map((z) => range(4, -X, X).map((x): Knot => [wheel(z) ? Math.max(0.38 - s.width / 2, Math.min(s.width / 2 - 0.38, x)) : x, y0, z, 0])));
+  for (const k of [1, -1]) flat(range(12, z0, z1 - 0.1).map((z) => range(5, wheel(z) ? over : y0, 1.75).map((y): Knot => [k * (sh.halfAt(y, z) - 0.075), y, z, 0])));
+  for (const [x, z, w, h, l] of [[0.38, -1.9, 0.44, 0.4, 0.55], [0.4, -1.25, 0.4, 0.55, 0.5], [-0.4, -1.7, 0.42, 0.34, 0.6], [-0.6, -0.95, 0.46, 0.46, 0.46], [0.4, -1.9, 0.36, 0.24, 0.4]] as const) {
     const y = y0 + h / 2 + (w === 0.36 ? 0.4 : 0);
     // Flat sides, each with its own corners.
     for (const a of [0, 1, 2]) for (const e of [-1, 1]) {
