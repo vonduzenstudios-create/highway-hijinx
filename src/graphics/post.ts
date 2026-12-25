@@ -4,6 +4,12 @@ import {
 } from 'three';
 
 const VERT = 'varying vec2 vUv; void main() { vUv = uv; gl_Position = vec4(position.xy, 0., 1.); }';
+/**
+ * Reads the picture. A pixel that holds no real number, or one brighter than anything here can be (the sun is 900),
+ * comes back black with w 0. Left alone it would eat its neighbours and grow into a black square with a white rim.
+ */
+const CLEAN = /* glsl */ `
+  vec4 clean(sampler2D t, vec2 uv) { vec3 c = texture2D(t, uv).rgb; return all(lessThan(floatBitsToUint(c) & 0x7fffffffu, uvec3(floatBitsToUint(4000.)))) ? vec4(c, 1.) : vec4(0.); }`;
 const DEPTH = /* glsl */ `
   uniform sampler2D tDepth; uniform vec2 uNearFar; uniform vec2 uTan;
   float eye(vec2 uv) { float z = texture2D(tDepth, uv).r * 2. - 1.; return 2. * uNearFar.x * uNearFar.y / (uNearFar.y + uNearFar.x - z * (uNearFar.y - uNearFar.x)); }
@@ -62,8 +68,8 @@ export class Post {
         }
         gl_FragColor = vec4(s / w);
       }`, { ...shared, tAo: { value: null }, uDir: { value: new Vector2() } });
-    this.down = mat(/* glsl */ `varying vec2 vUv; uniform sampler2D tMap; uniform vec2 uPx; uniform float uFirst;
-      vec3 s(vec2 o) { vec3 c = texture2D(tMap, vUv + o * uPx).rgb; return uFirst > .5 ? c / (1. + max(c.r, max(c.g, c.b)) * .12) : c; }
+    this.down = mat(/* glsl */ `varying vec2 vUv; uniform sampler2D tMap; uniform vec2 uPx; uniform float uFirst; ${CLEAN}
+      vec3 s(vec2 o) { vec3 c = clean(tMap, vUv + o * uPx).rgb; return uFirst > .5 ? c / (1. + max(c.r, max(c.g, c.b)) * .12) : c; }
       void main() {
         vec3 c = s(vec2(0.)) * .125 + (s(vec2(-1., -1.)) + s(vec2(1., -1.)) + s(vec2(-1., 1.)) + s(vec2(1., 1.))) * .125
           + (s(vec2(-2., 0.)) + s(vec2(2., 0.)) + s(vec2(0., -2.)) + s(vec2(0., 2.))) * .0625 + (s(vec2(-2., -2.)) + s(vec2(2., -2.)) + s(vec2(-2., 2.)) + s(vec2(2., 2.))) * .03125;
@@ -75,10 +81,10 @@ export class Post {
         vec3 c = s(0., 0.) * 4. + (s(-1., 0.) + s(1., 0.) + s(0., -1.) + s(0., 1.)) * 2. + s(-1., -1.) + s(1., -1.) + s(-1., 1.) + s(1., 1.);
         gl_FragColor = vec4(mix(texture2D(tBase, vUv).rgb, c / 16., .55), 1.);
       }`, { tMap: { value: null }, tBase: { value: null }, uPx: { value: new Vector2() } });
-    this.out = mat(/* glsl */ `varying vec2 vUv; uniform sampler2D tMap, tAo, tGlow; uniform vec2 uPx, uFocus; uniform float uSeed, uAspect; ${DEPTH}
+    this.out = mat(/* glsl */ `varying vec2 vUv; uniform sampler2D tMap, tAo, tGlow; uniform vec2 uPx, uFocus; uniform float uSeed, uAspect; ${CLEAN} ${DEPTH}
       #include <tonemapping_pars_fragment>
       vec3 lit(vec2 uv) {
-        vec3 c = texture2D(tMap, uv).rgb;
+        vec3 c = clean(tMap, uv).rgb;
         float l = dot(c, vec3(.2, .7, .1));
         // Shade in corners belongs to skylight; surfaces in full sun keep most of their light.
         return c * mix(1., texture2D(tAo, uv).r, 1. - .55 * smoothstep(.25, 1.1, l));
@@ -104,9 +110,11 @@ export class Post {
           c /= w;
         } else {
           // A touch of the sharpening every camera does.
-          vec3 n = texture2D(tMap, vUv + vec2(uPx.x, 0.)).rgb + texture2D(tMap, vUv - vec2(uPx.x, 0.)).rgb + texture2D(tMap, vUv + vec2(0., uPx.y)).rgb + texture2D(tMap, vUv - vec2(0., uPx.y)).rgb;
-          vec3 raw = texture2D(tMap, vUv).rgb;
-          vec3 edge = raw / (1. + raw) - n * .25 / (1. + n * .25);
+          vec4 n = clean(tMap, vUv + vec2(uPx.x, 0.)) + clean(tMap, vUv - vec2(uPx.x, 0.)) + clean(tMap, vUv + vec2(0., uPx.y)) + clean(tMap, vUv - vec2(0., uPx.y)), raw = clean(tMap, vUv);
+          n.rgb /= max(n.w, 1.);
+          if (raw.w < .5) c = raw.rgb = n.rgb; // patched from the pixels around it
+          if (n.w < .5) n = raw;
+          vec3 edge = raw.rgb / (1. + raw.rgb) - n.rgb / (1. + n.rgb);
           c = max(c * (1. + clamp(edge * .9, -.12, .12)), 0.);
         }
         c = mix(c, texture2D(tGlow, vUv).rgb, .055);

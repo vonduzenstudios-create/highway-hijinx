@@ -114,7 +114,7 @@ const ROAD = /* glsl */ `
   s.c *= mix(1., .62 + .25 * hhH1(vec2(cell, 9.)), patchy);
   float seam = step(.74, pr) * inLane * (hhBand(pz * 47., .03) + hhBand((pz - pl) * 47., .03) + step(pz, pl) * hhBand(abs(lf) * ${f(LANE_WIDTH)} - 1.83, .022));
   // Wheel tracks are polished; oil drips down the middle.
-  float track = exp(-pow((abs(lf) - .235) / .085, 2.)) * inLane, oil = exp(-pow(lf / .07, 2.)) * inLane;
+  float rut = (abs(lf) - .235) / .085, drip = lf / .07, track = exp(-rut * rut) * inLane, oil = exp(-drip * drip) * inLane;
   float streak = hhF(vec2(p.x * 2.6, p.z * .05));
   s.c *= 1. - track * (.10 + .16 * streak) - oil * (.16 + .24 * hhF(vec2(p.x * 5., p.z * .11)));
   s.r -= track * .10 + oil * .06;
