@@ -1,9 +1,10 @@
 import {
   BoxGeometry, CanvasTexture, CapsuleGeometry, CatmullRomCurve3, Color, ConeGeometry, CylinderGeometry, DoubleSide, Group, LatheGeometry, Mesh, MeshPhysicalMaterial,
-  MeshStandardMaterial, RepeatWrapping, SphereGeometry, SRGBColorSpace, TorusGeometry, TubeGeometry, Vector2, Vector3, BufferGeometry, Float32BufferAttribute, type Material, type Object3D, type Texture,
+  MeshStandardMaterial, PlaneGeometry, RepeatWrapping, SphereGeometry, SRGBColorSpace, TorusGeometry, TubeGeometry, Vector2, Vector3, BufferGeometry, Float32BufferAttribute, type Material, type Object3D, type Texture,
 } from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { mulberry } from '../core/context';
+import { wickMaterial } from '../fx/flames';
 
 /** The look of everything you can throw. Shapes only; how they behave is in catalog.ts. */
 
@@ -384,4 +385,46 @@ export function bottle(): Object3D {
     mesh(new CylinderGeometry(0.0319, 0.0319, 0.075, 28, 1, true), std(lab ? 0xffffff : 0xe8dcb5, 0.7, 0, { map: lab, side: DoubleSide }), 0, -0.04),
     mesh(new CylinderGeometry(0.016, 0.017, 0.008, 21), std(0xc9a13a, 0.35, 0.8), 0, 0.14),
   ), -0.013);
+}
+
+const clearGlass = once(() => gloss(0xa9c2b4, 0.03, 1, { transparent: true, opacity: 0.3, side: DoubleSide, depthWrite: false }));
+/** What a petrol bomb falls apart into. */
+export const petrolGlass = once(() => gloss(0x9fb8a8, 0.05, 1, { transparent: true, opacity: 0.55, side: DoubleSide }));
+/** Where the rag burns, from the middle of the bottle. */
+export const WICK = new Vector3(0.034, 0.192, 0.006);
+
+/** A spirits bottle with petrol in it and a burning rag in its neck. */
+export function molotov(): Object3D {
+  const outline: [number, number][] = [[0, -0.146], [0.036, -0.15], [0.041, -0.142], [0.0415, 0.012], [0.039, 0.035], [0.027, 0.062], [0.0165, 0.08], [0.0145, 0.09], [0.0142, 0.138], [0.0175, 0.14], [0.0175, 0.15], [0.0135, 0.152]];
+  // The petrol stands two thirds up, a little inside the glass.
+  const level = 0.004, petrol: [number, number][] = [[0, -0.143], [0.034, -0.145], [0.0385, -0.138], [0.039, level], [0, level]];
+  const rag = tube([[0.001, 0.1, 0], [-0.001, 0.15, 0.001], [0.004, 0.172, 0.002], [0.02, 0.186, 0.005], [0.036, 0.18, 0.006], [0.046, 0.152, 0.008], [0.049, 0.118, 0.006]], 0.0125, 40), p = rag.attributes.position;
+  for (let i = 0; i < p.count; i++) {
+    // Squeezed in the neck, loose and full of folds outside it.
+    const x = p.getX(i), y = p.getY(i), z = p.getZ(i), free = Math.max(0, Math.min(1, (y - 0.146 + (x > 0.03 ? 0.05 : 0)) / 0.02)), k = 0.0045 * free;
+    p.setXYZ(i, x + k * Math.sin(y * 310 + z * 420), y + k * 0.6 * Math.sin(x * 390 + z * 350 + 1), z * (1 + 0.9 * free) + k * Math.sin(x * 330 + y * 270 + 2));
+  }
+  rag.computeVertexNormals();
+  const cloth = paint(128, 256, (g, r) => {
+    // Along the rag: soaked in the neck, burnt black in the middle where the flame sits, dirty at the end.
+    const f = g.createLinearGradient(0, 256, 0, 0);
+    f.addColorStop(0, '#b9a26c'); f.addColorStop(0.36, '#a8915f'); f.addColorStop(0.5, '#2b2119'); f.addColorStop(0.66, '#120d0a'); f.addColorStop(0.8, '#5d5140'); f.addColorStop(1, '#a79c84');
+    g.fillStyle = f; g.fillRect(0, 0, 128, 256);
+    for (let i = 0; i < 900; i++) { g.fillStyle = `rgba(${r() < 0.5 ? '20,14,8' : '235,220,190'},${r() * 0.16})`; g.fillRect(r() * 128, r() * 256, 1 + r() * 9, 1); }
+  });
+  if (cloth) cloth.center.set(0.5, 0.5), (cloth.rotation = -Math.PI / 2);
+  const lab = label(512, 256, '#d9cfae', (g) => {
+    g.fillStyle = '#23313f'; g.fillRect(0, 18, 512, 12); g.fillRect(0, 226, 512, 12); g.font = '700 64px Georgia, serif'; g.textAlign = 'center';
+    for (const x of [128, 384]) { g.fillText('Cutting', x, 104); g.font = '30px Georgia, serif'; g.fillText('dry gin', x, 150); g.fillText('70 cl', x, 196); g.font = '700 64px Georgia, serif'; }
+  });
+  const flame = new Mesh(new PlaneGeometry(1, 1), wickMaterial()), at = flame.geometry.attributes.position;
+  for (let i = 0; i < at.count; i++) at.setXYZ(i, WICK.x, WICK.y, WICK.z);
+  flame.name = 'flame'; flame.userData.flame = true;
+  return group(
+    mesh(lathe(petrol, 28), gloss(0xc07a1c, 0.05, 1, { transparent: true, opacity: 0.86 })),
+    shell(mesh(lathe(outline, 32), clearGlass()), 0.003),
+    mesh(new CylinderGeometry(0.0419, 0.0419, 0.07, 28, 1, true), std(lab ? 0xffffff : 0xd9cfae, 0.75, 0, { map: lab, side: DoubleSide }), 0, -0.07),
+    mesh(rag, std(cloth ? 0xffffff : 0x8d7b55, 0.95, 0, { map: cloth, side: DoubleSide })),
+    flame,
+  );
 }

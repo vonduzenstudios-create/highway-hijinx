@@ -159,6 +159,7 @@ export class Rider implements Mind {
     this.talks = this.heard = false; this.glance = null;
     if (this.absent) return;
     const near = mate ? (mate.out ? this.mate.copy(mate.position).setY(mate.position.y + 1.3) : headOf(v, mate.place, this.mate)) : null;
+    if (v.alight > 0.05 && this.injury < 1 && !this.dazed(ctx)) { this.scorch(ctx, near); return; }
     if (v.crashed) { this.after(ctx, near, dt); return; }
     const f = this.fright;
     if (f) {
@@ -181,6 +182,15 @@ export class Rider implements Mind {
     if (this.mood !== 'calm' && this.random() < dt * 0.5) this.mood = 'calm';
     this.idle(ctx, near);
   }
+
+  /** The car is burning: they stare at the flames, scream at the driver to stop, and get out as soon as it does. */
+  private scorch(ctx: GameContext, near: Vector3 | null): void {
+    const v = this.car, t = ctx.time;
+    this.fright = null; this.wake(); this.pastime = 'road'; this.mood = 'panic'; this.hands = this.cling;
+    this.gaze = near && Math.sin((t + this.wander) * 2.3) > 0.5 ? near : v.toWorld(0, v.spec.cowlY, v.spec.cowl + 0.5, this.seen);
+    if (t > this.screamAt) { if (this.screamAt) this.cry?.('scream', 0.9); this.screamAt = t + (this.screamAt ? 1.3 : 0.3) + this.random(); }
+  }
+  private screamAt = 0;
 
   /** Whatever there is to hold on to. */
   private get cling(): Hands { return this.place.index === 1 && this.traits.reaction % 0.1 < 0.06 ? 'handle' : 'dash'; }

@@ -3,7 +3,7 @@ import type { GameContext } from '../core/context';
 import type { GameEvents } from '../core/events';
 import type { Vehicle } from '../vehicles/vehicle';
 import { chase, lastSeen } from './chase';
-import type { Bang, Flight, Incident, Smash, Strike } from './incident';
+import type { Bang, Burn, Flight, Incident, Smash, Strike } from './incident';
 import { bestAngle, roadside, smooth, type View } from './shots';
 import type { Tape } from './tape';
 
@@ -169,6 +169,23 @@ function flung(f: Flight, tape: Tape, people: Eyes, sun: Vector3): Angle {
   };
 }
 
+/** With someone whose clothes are on fire: catching it, running, and down on the road until it is out. `brief` skips most of the running. */
+function ablaze(b: Burn, tape: Tape, people: Eyes, sun: Vector3, brief: boolean): Angle {
+  const end = b.out ?? b.path[b.path.length - 1].t, down = b.down ?? end, body = new Vector3(), boxes = (t: number) => tape.boxes(t);
+  const from = Math.max(tape.first(b.t - 0.7), brief ? down - 1.9 : b.t - 0.7), to = Math.min(tape.end, end + 0.9);
+  const move = chase(b.path, from, to, down, boxes, b.car, sun);
+  return {
+    name: 'Stop, drop and roll', rides: true, from, to,
+    // Slow as it catches and as they throw themselves down.
+    pace: (t) => 1.05 - 0.6 * smooth((t - b.t + 0.4) / 0.3) * (1 - smooth((t - b.t - 0.7) / 0.6)) - 0.55 * smooth((t - down + 1.2) / 0.3) * (1 - smooth((t - down - 0.3) / 0.6)),
+    look(t, dt, out) {
+      move(t, out);
+      if (people.body?.(b.car, body, b.seat) && dt > 0) { A.subVectors(body, out.look); if (A.lengthSq() < 1) out.look.addScaledVector(A, 0.35); }
+      out.fov = 46;
+    },
+  };
+}
+
 /** The angles worth showing, in order. */
 export function planReplay(i: Incident, tape: Tape, people: Eyes, sun: Vector3): Angle[] {
   const { strike: s, smashes } = i, out: Angle[] = [];
@@ -186,6 +203,9 @@ export function planReplay(i: Incident, tape: Tape, people: Eyes, sun: Vector3):
     out.push(impact(m, tape, k % 2 > 0, sun));
     if (due && m === after) { out.push(airbag(bang!, tape, people)); due = false; }
   });
+  // The one the bottle was thrown at comes right after the throw, others at the end.
+  const first = i.burns.find((b) => b.car === s.car);
+  for (const b of i.burns) if (b === first) out.splice(story, 0, ablaze(b, tape, people, sun, false)); else out.push(ablaze(b, tape, people, sun, i.burns.length > 1));
   // Whoever was thrown out is always shown, and right after the first incident: it is rare, and few people
   // sit through every collision. Any others come among the collisions, in the order things happened.
   i.flights.forEach((f, n) => {

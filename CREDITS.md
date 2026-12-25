@@ -20,6 +20,8 @@ Pictures in `src/assets` are photographs, resized and repacked by `scripts/bake-
 The Poly Haven and ambientCG files were taken from the npm package `com.mavrodiev.asset-library`, which lists them in its `Third Party Notices.md`.
 `src/world/treeGen.ts` follows the method and settings of EZ-Tree.
 
+The flames in `src/fx/fire.webp` are our own fluid simulation, `scripts/bake-fire.py`.
+
 ## People
 
 `src/drivers/people/assets`, `src/round/cop` and `src/round/moves.json` are built by `scripts/people` from:

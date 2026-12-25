@@ -85,10 +85,11 @@ function pieceFrom(parts: { polys: V[][]; mat: Material }[], volume: number): Pi
 }
 const hiTmp = new Vector3();
 
+/** All there is to cut. A flame (`userData.flame`) is nothing solid. */
 function meshes(root: Object3D): Mesh[] {
   root.updateMatrixWorld(true);
   const out: Mesh[] = [];
-  root.traverse((o) => { if ((o as Mesh).isMesh) out.push(o as Mesh); });
+  root.traverse((o) => { if ((o as Mesh).isMesh && !o.userData.flame) out.push(o as Mesh); });
   return out;
 }
 

@@ -94,7 +94,7 @@ export class Pose {
   readonly pos: Vector3[] = Array.from({ length: BONES }, () => new Vector3());
   readonly hips = new Vector3();
   readonly face = new Float32Array(FACE.length);
-  /** A struck face, see Flesh: pressed flat, height and phase of the waves in the skin, redness, then how far the soft parts lag behind the skull. */
+  /** A struck face, see Flesh: pressed flat, height and phase of the waves in the skin, redness, then how far the soft parts lag behind the skull, and last soot from a fire. */
   readonly flesh = new Float32Array(8);
   /** 0 open hand .. 1 fist, left and right. */
   readonly fist = [0.25, 0.25];

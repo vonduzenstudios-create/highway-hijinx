@@ -418,6 +418,32 @@ export function scrape(b: Bank, r: Rnd): Float32Array {
   return finish(seamless(x), 1.6, true);
 }
 
+/** Petrol catching: the air is sucked in, then a soft, deep push that rolls away. */
+export function whoomp(r: Rnd): Float32Array {
+  const x = secs(1.7);
+  hush(x, r, 0, 200, 1500, 0.09, 0.05, 0.5);
+  hush(x, r, 0.06, 28, 240, 0.07, 0.3, 3.4);
+  hush(x, r, 0.08, 90, 900, 0.05, 0.22, 1.1);
+  thump(x, 0.07, 78, 34, 0.2, 0.5);
+  for (let i = 0; i < 26; i++) hush(x, r, 0.2 + r() * 1.1, 900, 6000, 0.0006, between(r, 0.002, 0.008), between(r, 0.1, 0.5));
+  return finish(x, 1.5);
+}
+
+/** A fire burning: a fluttering rush of air under small snaps. */
+export function flames(r: Rnd): Float32Array {
+  const x = secs(4.25), y = secs(4.25);
+  hum(x, r, 45, 330); hum(y, r, 350, 2100);
+  let g = 0, q = 0;
+  for (let i = 0; i < x.length; i++) {
+    g += (r() * 2 - 1 - g) * 0.0011; q += (g - q) * 0.0022;
+    const flutter = Math.max(0.15, 1 + q * 75);
+    x[i] = x[i] * flutter * 2.2 + y[i] * 0.55 * flutter * flutter;
+  }
+  let m = 0; for (const v of x) m = Math.max(m, Math.abs(v));
+  for (let i = 0; i < 60; i++) hush(x, r, r() * 4.1, 1200, 8000, 0.0005, between(r, 0.001, 0.006), m * between(r, 0.15, 0.95));
+  return finish(seamless(x), 1.3, true);
+}
+
 /** Steam and leaking tyres. */
 export function hiss(r: Rnd): Float32Array {
   const x = secs(2.25); hum(x, r, 2600, 9000);

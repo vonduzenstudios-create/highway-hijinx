@@ -1,9 +1,9 @@
 import { Matrix4, Quaternion, Vector3 } from 'three';
-import type { Person } from '../person';
+import { DOWN, rolled, ROLLED, type Person } from '../person';
 import { doorOf } from '../places';
 import { bone, BONES, HEAD, Pose, UPPER, type Limb, type Motion, type Skeleton } from './rig';
 
-const X = new Vector3(1, 0, 0), Y = new Vector3(0, 1, 0);
+const X = new Vector3(1, 0, 0), Y = new Vector3(0, 1, 0), Z = new Vector3(0, 0, 1);
 const q = new Quaternion(), q2 = new Quaternion(), t = new Vector3(), h = new Vector3(), f = new Vector3(), th = new Vector3(), g = new Vector3();
 const M = new Matrix4(), ONE = new Vector3(1, 1, 1);
 const clamp = (x: number, a: number, b: number) => (x < a ? a : x > b ? b : x);
@@ -55,7 +55,7 @@ export class FootBody {
         for (const r of this.from.rot) r.premultiply(q);
         this.from.hips.applyMatrix4(p.car.matrix).sub(p.position).applyQuaternion(q2);
       }
-      this.fadeTime = p.state === 'fallen' ? (this.was ? 0.1 : 0.06) : p.state === 'rise' ? 0.9 : this.was === 'rise' ? 0.6 : 0.28;
+      this.fadeTime = p.state === 'douse' ? 0.3 : p.state === 'fallen' ? (this.was ? 0.1 : 0.06) : p.state === 'rise' ? 0.9 : this.was === 'rise' ? 0.6 : 0.28;
       if (this.was === 'exit') {
         // Climbing out was posed in the car's frame.
         const { side, out } = p.place; this.from.hips.x -= side * (p.car.spec.width / 2 + 0.62); this.from.hips.z -= out; spin(this.from, (-side * Math.PI) / 2);
@@ -81,7 +81,8 @@ export class FootBody {
       pose.sample(m, c, u * (k.frames - 1) * k.dt, sk);
       pose.hips.x -= h.x * (1 - u); pose.hips.z -= h.z * (1 - u);
       pose.solve(sk);
-    } else this.stand(p, sk, m, dt, pose);
+    } else if (p.state === 'douse') this.douse(p, sk, pose);
+    else this.stand(p, sk, m, dt, pose);
 
     if (this.fade < 1) {
       this.fade = Math.min(1, this.fade + dt / this.fadeTime);
@@ -179,10 +180,68 @@ export class FootBody {
       pose.reach(sk, 'armR', t, h.set(-0.7, -0.8, -0.1), a); pose.aim(sk, 'R', f, th, a);
       pose.fist[1] += (1 - pose.fist[1]) * a; pose.point[1] = fist ? 0 : a;
     }
+    if (p.act === 'blaze') this.flail(p, sk, pose);
     // A hurt person holds their side.
-    if (p.brain.injury > 0.35 && this.arms < 0.3 && p.act !== 'rant' && p.gait !== 'run' && p.gait !== 'sprint') {
+    if (p.act !== 'blaze' && p.brain.injury > 0.35 && this.arms < 0.3 && p.act !== 'rant' && p.gait !== 'run' && p.gait !== 'sprint') {
       t.copy(pose.pos[bone.spine]).add(h.set(-0.1, 0.12, 0.17).applyQuaternion(pose.rot[bone.spine]));
       pose.reach(sk, 'armL', t, h.set(0.9, -0.5, 0.1), 0.95); pose.aim(sk, 'L', f.set(-0.95, 0.05, 0.1), th.set(0, 1, 0.2), 0.95);
+    }
+    pose.finish(sk);
+  }
+
+  /** Running with clothes on fire: arms beat the air and the flames, the trunk twists after them. */
+  private flail(p: Person, sk: Skeleton, pose: Pose): void {
+    const s = this.clock * (1 + 0.15 * this.quirk), wild = Math.sin(s * 5.1 + this.quirk * 9);
+    pose.turn(UPPER, q.setFromAxisAngle(Y, 0.24 * Math.sin(s * 8.3)).multiply(q2.setFromAxisAngle(X, 0.1 * wild - 0.08)));
+    q.setFromAxisAngle(Y, 0.5 * Math.sin(s * 6.7 + 1)).multiply(q2.setFromAxisAngle(X, -0.22 + 0.2 * Math.sin(s * 9.1)));
+    for (const b of HEAD) pose.rot[b].premultiply(q);
+    pose.solve(sk);
+    for (const [i, k] of [[0, 1], [1, -1]] as const) {
+      const side = i ? 'R' : 'L', A = pose.pos[bone[`arm${side}`]], w = s * 12.5 + i * 2.1, beat = ease(0.25, 0.75, Math.sin(s * 1.9 + i * 2.6 + this.quirk * 5));
+      // Up and round over the head, now and then slapping at chest and thighs.
+      t.set(k * (0.24 + 0.16 * Math.sin(w * 0.73)), 0.3 + 0.17 * Math.sin(w), 0.16 + 0.24 * Math.cos(w)).add(A);
+      h.set(-k * 0.02, -0.34 + 0.13 * Math.sin(w * 1.1), 0.24 + 0.07 * Math.cos(w * 1.1)).add(A);
+      t.lerp(h, beat);
+      pose.reach(sk, i ? 'armR' : 'armL', t, h.set(k, -0.35, -0.3 + 0.5 * beat), 0.95);
+      pose.aim(sk, side, f.set(-k * (0.1 + 0.7 * beat), 0.9 - 1.1 * beat, 0.35), th.set(-k * 0.3, 0.2 + 0.7 * beat, -0.9 + 0.9 * beat), 0.9);
+      pose.fist[i] = 0.12 + 0.12 * Math.sin(w);
+    }
+  }
+
+  /** Stop, drop and roll: down over the knees and hands, flat, hands over the face, round and back again. */
+  private douse(p: Person, sk: Skeleton, pose: Pose): void {
+    const u = p.time, L = sk.leg, w = p.rollWay, all = pose.rot.map((_, i) => i), low = 0.125;
+    pose.rest(sk); pose.fist[0] = pose.fist[1] = 0.25; pose.point[0] = pose.point[1] = 0;
+    pose.eyeX = pose.eyeY = 0;
+    const flat = ease(0.5, DOWN - 0.05, u), kneel = ease(0.05, 0.5, u) * (1 - flat), turn = rolled(u) * Math.PI * 2 * w, before = rolled(u - 0.07) * Math.PI * 2 * w, going = clamp((turn - before) * 1.1, -0.55, 0.55);
+    // Bending forward until the chest is on the road.
+    q.setFromAxisAngle(X, 0.3 * ease(0, 0.4, u) + (Math.PI / 2 - 0.3) * flat); pose.turn(all, q);
+    pose.turn(UPPER, q.setFromAxisAngle(X, 0.35 * kneel - 0.1 * flat * (1 - ease(ROLLED - 0.4, ROLLED + 0.3, u)) * Math.cos(turn)));
+    // The shoulders lead, the hips are dragged after them.
+    const round = ease(DOWN, DOWN + 0.2, u);
+    pose.turn(all, q.setFromAxisAngle(Z, turn * round)); pose.turn(UPPER, q.setFromAxisAngle(Z, going * round));
+    pose.hips.set(0, L * (1 - 0.5 * ease(0.05, 0.5, u)) * (1 - flat) + (low + 0.07 * Math.abs(Math.sin(turn))) * flat, -0.1 * kneel);
+    pose.solve(sk);
+    // Arms and legs in the frame of the trunk, as if it stood up.
+    const body = pose.rot[0].clone(), chest = pose.rot[bone.chest].clone(), kick = Math.sin(u * 7.3) * round * (1 - ease(ROLLED - 0.8, ROLLED, u));
+    for (const [i, k] of [[0, 1], [1, -1]] as const) {
+      const side = i ? 'R' : 'L', hip = pose.pos[bone[`thigh${side}`]], A = pose.pos[bone[`arm${side}`]], head = pose.pos[bone.head];
+      // Kneeling the shins lie on the ground behind; flat, the legs are long, one drawn up a little to push.
+      t.set(k * 0.02, -L * (0.93 - 0.12 * Math.max(0, k * kick)), -0.03).applyQuaternion(body).add(hip);
+      // As the hips sink the knees slide back along the road, and the feet with them.
+      const knee = Math.sqrt(Math.max(0, (0.48 * L) ** 2 - Math.max(0, hip.y - 0.09) ** 2));
+      g.set(hip.x + k * 0.02, 0.09, hip.z - (0.45 * L + knee) * ease(0.1, 0.45, u) - 0.02);
+      t.lerp(g, 1 - flat); t.y = Math.max(0.09, t.y);
+      pose.reach(sk, i ? 'legR' : 'legL', t, h.set(k * 0.15, 0, 1).applyQuaternion(body).lerp(f.set(k * 0.15, -0.3, 1), 1 - flat));
+      const foot = bone[`foot${side}`]; pose.rot[foot].copy(pose.rot[bone[`shin${side}`]]).multiply(q.setFromAxisAngle(X, 0.55)); pose.rot[foot + 1].copy(pose.rot[foot]);
+      // Hands go to the ground to break the fall, then over the face.
+      const face = ease(DOWN - 0.1, DOWN + 0.3, u) * (1 - ease(ROLLED - 0.2, ROLLED + 0.5, u));
+      t.set(k * 0.055, -0.01, 0.15).applyQuaternion(pose.rot[bone.head]).add(head);
+      g.set(A.x + k * 0.1, 0.05, A.z + 0.22);
+      t.lerp(g, 1 - face); t.y = Math.max(0.045, t.y);
+      pose.reach(sk, i ? 'armR' : 'armL', t, h.set(k * 0.8, -0.8, 0.1).applyQuaternion(chest).lerp(f.set(k, 0.4, -0.5), 1 - face), ease(0.1, 0.45, u));
+      f.set(-k * 0.35, 0.93, 0.1).applyQuaternion(pose.rot[bone.head]).lerp(g.set(k * 0.1, -0.05, 1), 1 - face); th.set(-k * 0.2, 0.1, -0.9).applyQuaternion(pose.rot[bone.head]).lerp(g.set(-k, 0.1, 0.2), 1 - face);
+      pose.aim(sk, side, f, th, ease(0.1, 0.45, u));
     }
     pose.finish(sk);
   }

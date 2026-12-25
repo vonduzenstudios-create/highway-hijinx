@@ -14,14 +14,20 @@ export interface Bang { t: number; car: Vehicle; /** The driver lost their glass
 /** Someone thrown out of their car: the way the middle of the body went, from the glass until it lay still. */
 export interface Flight { t: number; car: Vehicle; /** 0 is the driver, 1 beside them, 2 and 3 behind. */ seat: number; path: { t: number; p: Vector3 }[]; landed: number | null; rest: number | null }
 
-/** What the replay is about: who was hit first, the worst of what followed, the airbags, and who was thrown out. */
-export interface Incident { strike: Strike; smashes: Smash[]; bangs: Bang[]; flights: Flight[] }
+/** Someone whose clothes caught fire: the way they ran from then on, when they were down on the road, and when it was out. */
+export interface Burn { t: number; car: Vehicle; /** As in `Flight`. */ seat: number; path: { t: number; p: Vector3 }[]; down: number | null; out: number | null }
+
+/** What the replay is about: who was hit first, the worst of what followed, the airbags, who was thrown out and who caught fire. */
+export interface Incident { strike: Strike; smashes: Smash[]; bangs: Bang[]; flights: Flight[]; burns: Burn[] }
 
 /** Most collisions in one replay, and how hard they must be to follow the first two (see `weight`), N s. */
 const SHOWN = 8;
 export const WORTH = 3500;
 /** Longest a body is followed, seconds. */
 const LONGEST = 8;
+/** Longest someone on fire is followed, seconds, and how many of them one replay shows. */
+export const BURNS_FOR = 15;
+const TORCHES = 2;
 
 /** Keeps notes while the player throws, and picks out what is worth seeing again. */
 export class Witness {
@@ -29,6 +35,9 @@ export class Witness {
   readonly smashes: Smash[] = [];
   readonly bangs: Bang[] = [];
   readonly flights: Flight[] = [];
+  readonly burns: Burn[] = [];
+  /** Cars set alight by a petrol bomb. */
+  private lit: { t: number; car: Vehicle; at: Vector3 }[] = [];
   private crashes: { t: number; car: Vehicle; at: Vector3 }[] = [];
   private throws = new Map<Item, number>();
 
@@ -46,6 +55,12 @@ export class Witness {
     events.on('airbagHitFace', ({ vehicle, glasses }) => { const b = this.bangs.find((q) => q.car === vehicle); if (b) b.glasses ||= glasses; });
     events.on('driverEjected', ({ vehicle, position, seat = 0 }) => { this.flights.push({ t: now(), car: vehicle, seat, path: [{ t: now(), p: position.clone() }], landed: null, rest: null }); });
     events.on('bodyLanded', ({ vehicle, seat = 0 }) => { const f = this.flights.find((q) => q.car === vehicle && q.seat === seat); if (f) f.landed ??= now(); });
+    events.on('petrolLit', ({ vehicle, point }) => { if (vehicle) this.lit.push({ t: now(), car: vehicle, at: point.clone() }); });
+    events.on('personBurns', ({ vehicle, seat = 0, stage, position }) => {
+      if (stage === 'alight') { this.burns.push({ t: now(), car: vehicle, seat, path: [{ t: now(), p: position.clone().setY(position.y + 1) }], down: null, out: null }); return; }
+      const b = this.burns.find((q) => q.car === vehicle && q.seat === seat && q.out === null);
+      if (b) if (stage === 'drop') b.down ??= now(); else b.out = now();
+    });
     events.on('vehicleHit', ({ vehicle, other, point, impulse, speed, surface }) => {
       if (impulse < 1200 || speed < 2.5 || surface === 'asphalt' || surface === 'grass') return;
       const same = this.smashes.find((s) => now() - s.t < 1.2 && ((s.car === vehicle && s.other === other) || (s.car === other && s.other === vehicle)));
@@ -57,6 +72,7 @@ export class Witness {
 
   /** Notes where everyone is who has been thrown out. Call once a frame, after the simulation. */
   watch(t: number, body: (v: Vehicle, out: Vector3, seat: number) => boolean): void {
+    this.follow(t, body);
     for (const f of this.flights) {
       // Watched a moment longer once at rest: a car may still shove them on, or roll over them.
       if (f.rest !== null && t > f.rest + 1.2) continue;
@@ -72,12 +88,23 @@ export class Witness {
     }
   }
 
+  /** The same for everyone on fire, until a little after they have put it out. */
+  private follow(t: number, body: (v: Vehicle, out: Vector3, seat: number) => boolean): void {
+    for (const b of this.burns) {
+      const last = b.path[b.path.length - 1], p = new Vector3();
+      if (t <= last.t || (b.out !== null && t > b.out + 1)) continue;
+      if (t - b.t > BURNS_FOR) b.out ??= last.t;
+      else if (body(b.car, p, b.seat)) b.path.push({ t, p });
+      else if (t - last.t > 0.5) b.out ??= last.t; // gone with their car
+    }
+  }
+
   /** Hands over the seconds around whatever proved worth keeping, a little after it happened. */
   worth(t: number, keep: (from: number, to: number) => void): void {
     for (; this.sure.strikes < this.strikes.length; this.sure.strikes++) {
       const s = this.strikes[this.sure.strikes];
       if (t < s.t + 3) break;
-      if (this.crashes.some((c) => c.t >= s.t - 0.05 && c.t < s.t + 3)) keep(s.t - 1.6, s.t + 3);
+      if ([...this.crashes, ...this.lit].some((c) => c.t >= s.t - 0.05 && c.t < s.t + 3)) keep(s.t - 1.6, s.t + 3);
     }
     for (; this.sure.smashes < this.smashes.length; this.sure.smashes++) {
       const s = this.smashes[this.sure.smashes];
@@ -87,10 +114,10 @@ export class Witness {
   }
   private sure = { strikes: 0, smashes: 0 };
 
-  /** True while a thrown body is still on its way, and for a moment after it stopped. */
-  waiting(t: number): boolean { return this.flights.some((f) => f.rest === null || t < f.rest + 1); }
+  /** True while a thrown body is still on its way or someone is on fire, and for a moment after. */
+  waiting(t: number): boolean { return this.flights.some((f) => f.rest === null || t < f.rest + 1) || this.burns.some((b) => b.out === null || t < b.out + 1); }
 
-  clear(): void { this.sure.strikes = this.sure.smashes = 0; this.strikes.length = this.smashes.length = this.bangs.length = this.flights.length = this.crashes.length = 0; this.throws.clear(); }
+  clear(): void { this.sure.strikes = this.sure.smashes = 0; this.strikes.length = this.smashes.length = this.bangs.length = this.flights.length = this.burns.length = this.lit.length = this.crashes.length = 0; this.throws.clear(); }
 
   /**
    * The throw that did the most, and up to `max` of the hardest smashes, in the order they happened. The throw lies
@@ -105,14 +132,17 @@ export class Witness {
       let score = Math.min(3, s.impulse / 150);
       for (const c of this.crashes) if (c.t >= s.t - 0.05 && c.t < s.t + 7) score += c.car === s.car ? 2 : 1;
       for (const m of smashes) if (m.t >= s.t && m.t < s.t + 7) score += (m.other ? 1.5 : 0.7) * Math.min(1.5, m.impulse / 8000) * (m.car === s.car || m.other === s.car ? 2 : 1);
+      // A car in flames is a sight, and its driver on fire even more so.
+      if (this.lit.some((c) => c.car === s.car && Math.abs(c.t - s.t) < 0.2)) score += 1.5 + (this.burns.some((b) => b.car === s.car && b.t > s.t) ? 3 : 0);
       // Through the windscreen makes the better picture.
       const l = s.car.toLocal(s.at, new Vector3());
       if (l.z > s.car.spec.roofRear) score += 1;
       if (score > top) { top = score; best = s; }
     }
     if (!best) {
-      // Nothing touched a car directly: it bounced, burst or was dodged. Start from the first crash.
-      const c = this.crashes.find((q) => q.t <= to && kept(q.t - 0.5, q.t + 0.3));
+      // Nothing touched a car directly: it bounced, burst or was dodged. Start from the first crash, or the first car that
+      // drove into burning petrol.
+      const c = [...this.crashes, ...this.lit].filter((q) => q.t <= to && kept(q.t - 0.5, q.t + 0.3)).sort((a, b) => a.t - b.t)[0];
       if (!c) return null;
       const item = [...this.throws].filter(([, t]) => t < c.t).pop();
       best = { t: c.t, item: item?.[0] ?? null, car: c.car, at: c.at, impulse: 0, thrown: item?.[1] ?? c.t - 1.5 };
@@ -123,7 +153,10 @@ export class Witness {
       if (worst.length >= max || (worst.length >= 2 && weight(s) < WORTH)) break;
       if (worst.every((o) => Math.abs(o.t - s.t) > 0.9 || o.at.distanceTo(s.at) > 14)) worst.push(s);
     }
-    return { strike, smashes: worst.sort((a, b) => a.t - b.t), bangs: this.bangs.filter((b) => inside(b.t) && b.t > strike.t - 0.2), flights: this.flights.filter((f) => f.path.length > 2 && kept(f.t - 0.1, f.t + 0.5)) };
+    // Those seen to put it out first, and the one the bottle was meant for before anyone else.
+    const fame = (b: Burn) => (b.down === null ? 0 : 2) + (b.car === strike.car ? 1 : 0);
+    const burns = this.burns.filter((b) => b.path.length > 20 && kept(b.t - 0.1, b.t + 1)).sort((a, b) => fame(b) - fame(a)).slice(0, TORCHES).sort((a, b) => a.t - b.t);
+    return { burns, strike, smashes: worst.sort((a, b) => a.t - b.t), bangs: this.bangs.filter((b) => inside(b.t) && b.t > strike.t - 0.2), flights: this.flights.filter((f) => f.path.length > 2 && kept(f.t - 0.1, f.t + 0.5)) };
   }
 }
 
