@@ -1,9 +1,11 @@
 import { Color, MeshPhysicalMaterial, MeshStandardMaterial, SphereGeometry, Vector3 } from 'three';
 import type { GameContext, System } from '../core/context';
 import type { Spill } from '../throwing/catalog';
+import { quality } from '../graphics/quality';
 import type { ItemSystem } from '../throwing/items';
 import { topline } from '../vehicles/shape';
 import { MAX_SPLATS, type Vehicle } from '../vehicles/vehicle';
+import type { Burning } from './burning';
 import { Chunks, crumb, Shards } from './debris';
 import { Marks } from './marks';
 import { Smoke, Sparks } from './smoke';
@@ -27,7 +29,7 @@ export class Effects implements System {
   /** Someone breaking wind: where, and for how long it has gone on out of how long. */
   private wind = { at: new Vector3(), t: 1, seconds: 0 };
 
-  constructor(private items?: ItemSystem) {}
+  constructor(private items?: ItemSystem, private fires?: Burning) {}
 
   init(ctx: GameContext): void {
     const r = ctx.random, on = ctx.events, rnd = (s: number) => (r() - 0.5) * 2 * s;
@@ -107,6 +109,13 @@ export class Effects implements System {
     on.on('tackle', ({ position: p }) => {
       // Dry grass and dust off the ground they are about to hit.
       for (let i = 0; i < 24; i++) this.bits.add(p.x + rnd(0.5), p.y - 0.8, p.z + rnd(0.5), rnd(2), 1 + r() * 2.5, rnd(2), 0.005 + r() * 0.012, 60, i % 3 ? 0x8a8248 : 0x4c3d28, r);
+    });
+    on.on('petrolLit', ({ point: p, radius, vehicle: v }) => {
+      const vx = v?.velocity.x ?? 0, vz = v?.velocity.z ?? 0;
+      // A ball of black smoke rolls up out of the flash, and burning drops fly.
+      for (let i = 0; i < 9; i++) this.smoke.add({ x: p.x + rnd(radius * 0.4), y: p.y + 0.8 + r() * 0.8, z: p.z + rnd(radius * 0.4), vx: vx * 0.4 + rnd(1.2), vy: 2.2 + r() * 2.4, vz: vz * 0.4 + rnd(1.2), size: 0.3 + r() * 0.25, grow: 1.1, life: 1.2 + r() * 1.6, color: 0x2a2622, alpha: 0.3, rise: 1.2, drag: 1.3 }, r);
+      for (let i = 0; i < 34; i++) this.sparks.add(p.x + rnd(0.2), p.y + 0.1, p.z + rnd(0.2), vx * 0.6 + rnd(4.5), 1 + r() * 4, vz * 0.6 + rnd(4.5), 0.3 + r() * 0.6);
+      if (!v) this.marks.dry.add(p.x, p.z, radius * 2.3, 0x0b0908);
     });
     on.on('fart', ({ position, seconds }) => { this.wind.at.copy(position); this.wind.t = 0; this.wind.seconds = seconds; });
   }
@@ -190,6 +199,17 @@ export class Effects implements System {
       // Like its sound: it swells again halfway and ends in sputters.
       const u = (w.t += 1 / 40) / w.seconds, hard = u > 0.75 ? (Math.sin(u * 90) > 0 ? 0.8 : 0) : 0.6 + 0.4 * Math.sin(u * 9 - 1);
       if (r() < 0.8 * hard) this.smoke.add({ x: w.at.x + rnd(0.08), y: w.at.y + rnd(0.04), z: w.at.z + rnd(0.08), vx: rnd(0.9), vy: 0.1 + r() * 0.5, vz: rnd(0.9), size: 0.07, grow: 0.42, life: 1 + r() * 1.3, color: 0x868a50, alpha: 0.2 * hard, rise: 0.25, drag: 2.2 }, r);
+    }
+    // Petrol burns with a lot of soot. Clothes that have just gone out only smoulder.
+    const plenty = quality.level === 'low' ? 0.5 : 1;
+    for (const f of this.fires?.shown ?? []) {
+      const u = f.car?.velocity, big = f.radius * f.heat;
+      if (r() < Math.min(0.75, 0.16 + 0.32 * big) * plenty) this.smoke.add({ x: f.at.x + rnd(f.radius * 0.5), y: f.at.y + 0.5 + 0.7 * big, z: f.at.z + rnd(f.radius * 0.5), vx: (u?.x ?? 0) * 0.5 + rnd(0.4), vy: 1.5 + r() * 1.3, vz: (u?.z ?? 0) * 0.5 + rnd(0.4), size: 0.16 + 0.17 * big, grow: 0.85, life: 2 + r() * 2.2, color: r() < 0.7 ? 0x221f1c : 0x3b3733, alpha: 0.08 + 0.2 * Math.min(1, big), rise: 0.9, drag: 0.7 }, r);
+      if (r() < 0.05 * f.heat) this.sparks.add(f.at.x + rnd(f.radius * 0.6), f.at.y + 0.3, f.at.z + rnd(f.radius * 0.6), (u?.x ?? 0) * 0.6 + rnd(1), 2 + r() * 2.5, (u?.z ?? 0) * 0.6 + rnd(1), 0.3 + r() * 0.4);
+    }
+    for (const t of this.fires?.torches() ?? []) if (t.fume > 0.02 && r() < 0.5 * t.fume * plenty) {
+      const k = Math.floor(r() * t.count) * 3;
+      this.smoke.add({ x: t.joints[k], y: t.joints[k + 1] + 0.14, z: t.joints[k + 2], vx: rnd(0.2), vy: 0.4 + r() * 0.5, vz: rnd(0.2), size: 0.05, grow: 0.34, life: 1 + r() * 1.4, color: 0x6f6b67, alpha: 0.12 * (0.4 + 0.6 * t.fume), rise: 0.6, drag: 1.4 }, r);
     }
     for (const v of ctx.vehicles) {
       const vx = v.velocity.x, vz = v.velocity.z;

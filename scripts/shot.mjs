@@ -48,6 +48,13 @@ const SCENES = {
   officer: 'const q = chase(); go(3.4); const o = game.pursuit.officers[0].car; follow(o, 1.0, 1.45, 2.3, 0.3, 1.05, 0)',
   // A car takes off from the skate ramp with its left wheels.
   ramp: 'go(1); const v = pick(); const r = game.items.spawn(ctx, game.catalog.find((d) => d.id === "ramp"), v.toWorld(0.85, 0.16, 9), ctx.camera.quaternion.clone().identity(), new V(), new V()); r.airborne = false; go(0.62); follow(v, 6.2, 0.9, 4.6)',
+  // Petrol bombs: in the hand, on the road, on a car; then its driver on fire, on the ground, and up again.
+  bottle: 'game.player.select(game.catalog.findIndex((d) => d.id === "molotov")); go(1.5)',
+  petrol: 'const i = game.items.spawn(ctx, game.catalog.find((d) => d.id === "molotov"), new V(-7, 1, -16), ctx.camera.quaternion.clone().identity(), new V(0, -9, -9), new V(3, 0, 0)); ctx.events.emit("itemThrown", { item: i }); go(1.6); still(new V(-13.6, 1.7, -9.5), new V(-7.4, 0.7, -17))',
+  alight: 'const v = bomb(); go(1.1); follow(v, 4.2, 2.0, 5.6)',
+  blaze: 'const p = torch(); go(1.1); watch(p, 2.6, 1.5, 3.4)',
+  roll: 'const p = torch(); until(() => p.state === "douse" && p.time > 1.8); watch(p, 2.2, 1.7, 2.9)',
+  sooty: 'const p = torch(); until(() => p.state === "foot" && p.fume > 0); go(1.2); watch(p, 1.0, 1.6, 2.3)',
   // A minute of throwing everything at the road: looks for blow-ups.
   soak: 'for (let i = 0; i < 60; i++) { game.player.select(i % game.catalog.length); game.player.yaw = Math.sin(i) * 0.35; game.player.pitch = -0.35 - (i % 5) * 0.08; ctx.camera.rotation.set(game.player.pitch, game.player.yaw, 0, "YXZ"); ctx.camera.updateMatrixWorld(); game.player.throw(ctx, 0.6 + (i % 4) * 0.13); go(1); }',
   wall: 'go(1); const v = pick(); go(0.2); v.place(-10, v.position.z, 0.9, 27); go(1.2); follow(v, 3.6, 2.2, 4.6)',
@@ -104,6 +111,15 @@ for (const name of want.length ? want : ['view']) {
       p.y = 1.3 + down * t + 4.9 * t * t; const item = game.items.spawn(ctx, def, p, ctx.camera.quaternion.clone().identity(), new V(0, -down, 0), new V(1, 2, 0));
       ctx.events.emit('itemThrown', { item }); go(t);
     };
+    const still = (at, look) => { cam = () => { ctx.camera.position.copy(at); ctx.camera.lookAt(look); ctx.camera.children.forEach((c) => (c.visible = false)); }; };
+    const bomb = (ahead = 0.9) => { go(1); const v = pick(); drop('molotov', v, ahead, 0.3, 6); return v; };
+    const torch = () => {
+      go(0.5); const v = pick(); v.pilot = 'player'; for (const w of [1, 2, 3]) game.traffic.closed.add(w);
+      for (const c of ctx.vehicles) if (c !== v && c.dir > 0) c.place(c.position.x, c.position.z + 400, 0, 25);
+      v.place(-9, -30, 0, 0); v.controls.throttle = 0; v.controls.brake = 1; go(0.2);
+      game.drivers.oust(ctx, v); const p = game.drivers.driverOf(v); go(0.3); p.ignite(ctx); return p;
+    };
+    const watch = (p, x, y, z) => { const c = p.position.clone(); still(new V(c.x + (c.x < -6 ? x : -x), y, c.z + z), new V(c.x, p.state === 'douse' ? 0.3 : 0.95, c.z)); };
     const patrol = () => { const o = pick(), v = new o.constructor(game.police, game.police.colors[0]); v.police = { lights: true, siren: 1 }; v.dir = 1; v.lane = 1; v.place(o.position.x - 3.7 * (o.lane === 2 ? -1 : 1), o.position.z, 0, 28); game.traffic.add(ctx, v); return v; };
     const chase = () => {
       go(1); const q = pick(); q.pilot = 'player'; q.place(q.position.x, -320, 0, 36); game.pursuit.start(ctx, q);

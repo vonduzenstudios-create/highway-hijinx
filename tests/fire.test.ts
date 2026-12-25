@@ -1,0 +1,111 @@
+import { Scene, Vector3 } from 'three';
+import { describe, expect, it } from 'vitest';
+import { mulberry, type GameContext } from '../src/core/context';
+import { EventBus } from '../src/core/events';
+import { DriverSystem } from '../src/drivers/drivers';
+import { DOWN, rolled, ROLLED, type Person } from '../src/drivers/person';
+import { Burning } from '../src/fx/burning';
+import { H, PhysicsWorld } from '../src/physics/world';
+import { BURNS_FOR, Witness } from '../src/round/incident';
+import { CATALOG } from '../src/throwing/catalog';
+import { Item } from '../src/throwing/item';
+import { SPECS } from '../src/vehicles/spec';
+import { DamageSystem } from '../src/vehicles/damage';
+import { Vehicle } from '../src/vehicles/vehicle';
+import { addStatics, laneX, RAIL_X } from '../src/world/road';
+
+const DT = 16 * H, BOTTLE = CATALOG.find((d) => d.id === 'molotov')!;
+
+/** A road with only the cars it is given, and things that burn. */
+function road(seed: number, ...at: [lane: number, z: number, speed: number][]) {
+  const cars = at.map(([lane, z, speed], i) => { const v = new Vehicle(SPECS[0], 0x888888); v.lane = lane; v.slot = i; v.place(laneX(lane, 1), z, 0, speed); return v; });
+  const ctx = {
+    scene: new Scene(), events: new EventBus(), physics: new PhysicsWorld(), vehicles: cars, items: [], time: 0, timeScale: 1, random: mulberry(seed),
+  } as unknown as GameContext;
+  addStatics(ctx.physics);
+  for (const v of cars) ctx.physics.add(v.body);
+  const drivers = new DriverSystem(), damage = new DamageSystem(), fire = new Burning();
+  drivers.init(ctx); void fire.init(ctx); drivers.fires = fire.hearths;
+  const step = () => {
+    drivers.preStep(ctx, DT); for (const v of cars) v.preStep(DT);
+    ctx.physics.step(16);
+    for (const v of cars) v.postStep(DT);
+    damage.postStep(ctx, DT); fire.postStep(ctx, DT); ctx.time += DT;
+  };
+  const run = (until: () => boolean, max: number) => { for (const end = ctx.time + max; ctx.time < end && !until();) step(); return until(); };
+  /** A bottle breaks here, on this car if given. */
+  const smash = (point: Vector3, car?: Vehicle) => {
+    const item = new Item(BOTTLE), velocity = new Vector3(0, -8, -6);
+    ctx.events.emit('itemThrown', { item });
+    if (car) ctx.events.emit('itemHitVehicle', { item, vehicle: car, point, normal: new Vector3(0, 1, 0), impulse: 12, speed: 12 } as never);
+    ctx.events.emit('itemBroke', { item, point, velocity } as never);
+  };
+  return { ctx, cars, drivers, fire, run, smash };
+}
+
+describe('a petrol bomb', () => {
+  it('burns on the road for a while and goes out, and can be put on tape', () => {
+    const { ctx, fire, run, smash } = road(3);
+    smash(new Vector3(-7, 0, -20));
+    run(() => false, 2);
+    expect(fire.hearths[0].heat).toBe(1);
+    const was = fire.snapshot(), age = was[0].age;
+    run(() => false, 1);
+    expect(was[0].age).toBe(age);
+    const now = fire.snapshot(); fire.restore(was);
+    expect(fire.patches[0].age).toBe(age);
+    fire.restore(now);
+    expect(run(() => !fire.hearths.length, 16)).toBe(true);
+    expect(ctx.time).toBeGreaterThan(12);
+  });
+
+  it('never burns through the median barrier', () => {
+    const { fire, smash } = road(4);
+    smash(new Vector3(-0.8, 0, -20));
+    const { spots } = fire.patches[0];
+    for (let i = 0; i < spots.length; i += 4) expect(spots[i]).toBeLessThan(-0.35);
+  });
+
+  it('makes a driver steer or brake for the flames, not through them', () => {
+    const { ctx, cars: [v], run, smash } = road(5, [1, -90, 28]);
+    smash(new Vector3(v.position.x, 0, -20));
+    run(() => v.position.z > -21 || v.speed < 1, 8);
+    expect(Math.abs(v.position.x - laneX(1, 1)) > 1.2 || v.speed < 20).toBe(true);
+    expect(ctx.time).toBeGreaterThan(1);
+  });
+
+  it('sets a car alight: the driver stops, gets out, and whoever catches fire drops, rolls and gets up again', () => {
+    let burnt = 0, came = 0;
+    for (let seed = 1; seed <= 6; seed++) {
+      const { ctx, cars: [v], drivers, run, smash } = road(seed, [1, -60, 27]), witness = new Witness(), stages: [string, number][] = [];
+      witness.listen(ctx.events, () => ctx.time);
+      ctx.events.on('personBurns', (e) => stages.push([e.stage, ctx.time]));
+      run(() => false, 0.5);
+      smash(v.toWorld(0.3, 1, 1.2), v);
+      const p: Person = drivers.driverOf(v)!;
+      const watch = () => { witness.watch(ctx.time, (c, out) => c === v && p.state !== 'seat' && (out.copy(p.position), true)); return false; };
+      expect(run(() => v.alight > 0.5, 1)).toBe(true);
+      expect(run(() => p.out || watch(), 12), `seed ${seed} gets out`).toBe(true); came++;
+      if (!run(() => p.burning || watch(), 2)) { expect(p.char).toBe(0); continue; }
+      burnt++;
+      const from = p.position.clone(); let far = 0;
+      expect(run(() => { far = Math.max(far, p.position.distanceTo(from)); return p.state === 'douse' || watch(); }, 11), `seed ${seed} drops`).toBe(true);
+      expect(far).toBeGreaterThan(2);
+      expect(run(() => (p.state === 'foot' && !p.burning) || watch(), 14), `seed ${seed} is up again`).toBe(true);
+      expect(stages.map((s) => s[0])).toEqual(['alight', 'drop', 'out']);
+      expect(stages[2][1] - stages[0][1]).toBeLessThan(BURNS_FOR);
+      expect(p.fire).toBe(0); expect(p.char).toBeGreaterThan(0.4); expect(p.conscious).toBe(true);
+      expect(Math.abs(p.position.x)).toBeLessThan(RAIL_X);
+      const what = witness.pick(0, ctx.time)!;
+      expect(what.strike.car).toBe(v); expect(what.burns).toHaveLength(1);
+      expect(what.burns[0].down).toBeCloseTo(stages[1][1], 5); expect(witness.waiting(ctx.time + 2)).toBe(false);
+    }
+    expect(came).toBe(6); expect(burnt).toBeGreaterThan(1);
+  });
+});
+
+it('rolls over and back without a jump, and ends where it began', () => {
+  let last = rolled(0);
+  for (let t = 0; t < ROLLED + 1; t += 0.02) { const r = rolled(t); expect(Math.abs(r - last)).toBeLessThan(0.05); last = r; }
+  expect(rolled(DOWN)).toBe(0); expect(rolled(ROLLED)).toBeCloseTo(0, 6);
+});

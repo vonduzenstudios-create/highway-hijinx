@@ -124,7 +124,7 @@ export function chase(path: Path, from: number, to: number, landed: number, boxe
   };
   const spot = new Vector3();
   return (t, out) => {
-    const w = blend(t, (k) => turns[k]) + 0.12 * (t - landed), y = blend(t, (k) => RINGS[Math.floor(track[k] / STEPS)][0]);
+    const w = blend(t, (k) => turns[k]) + 0.12 * Math.max(-1.5, Math.min(3, t - landed)), y = blend(t, (k) => RINGS[Math.floor(track[k] / STEPS)][0]);
     let r = blend(t, (k) => RINGS[Math.floor(track[k] / STEPS)][1]);
     along(path, t, 0.22, spot);
     along(path, t, 0.05, out.look);

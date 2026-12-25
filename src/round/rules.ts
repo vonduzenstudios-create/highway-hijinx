@@ -36,6 +36,9 @@ export class RoundRules {
   /** A hard hit between cars, or a car and a wall. */
   bang(t: number, speed: number): void { this.lastBang = t; this.tally.fastest = Math.max(this.tally.fastest, speed); }
 
+  /** Something is still going on that takes until `t`, such as a burning car coming to a stop. */
+  hold(t: number): void { this.lastBang = Math.max(this.lastBang, t); }
+
   verdict(t: number): Verdict {
     const idle = t - this.lastThrow, quiet = t - this.lastBang;
     if (this.tally.wrecked === 0) return this.left === 0 && idle > 5 ? 'missed' : null;

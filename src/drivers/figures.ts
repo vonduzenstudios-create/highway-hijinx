@@ -4,6 +4,7 @@ import {
 } from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import type { GameContext } from '../core/context';
+import type { Torch } from '../fx/burning';
 import type { Vehicle } from '../vehicles/vehicle';
 import { bagAt, bagFront, Bags, headBall, type BagShape } from './people/airbag';
 import { Crowd, MAX_PEOPLE, type Figure } from './people/crowd';
@@ -28,6 +29,8 @@ interface Shown {
   /** Game time the airbag fired, or -1. Its shape follows from that alone. */
   fired: number;
   phone: boolean;
+  /** Flames on their clothes, and smoke once those are out, 0..1. */
+  fire: number; fume: number;
   glasses: Pair;
 }
 /**
@@ -38,7 +41,7 @@ export interface PeopleFrame { t: number; cars: Vehicle[]; models: Uint8Array; t
 /** One person at one instant. */
 interface Row { t: number; rot: Int16Array; num: Float32Array }
 /** Where things are in `num`: two matrices, then the body, then what is round it. */
-const BODY = 32, FLESH = 7, NUM = BODY + 3 + FACE.length + FLESH + 3 + 4 + 7 + 5;
+const BODY = 32, FLESH = 8, NUM = BODY + 3 + FACE.length + FLESH + 3 + 6 + 7 + 5;
 /** Seconds after firing that are recorded finely, and the length of a step. */
 const FINE = 0.9, STEP = 0.0026;
 
@@ -128,7 +131,7 @@ export class DriverFigures {
     const glasses = pair();
     if (p.glasses) { glasses.state = 1; glasses.style = p.glasses; glasses.color = p.tint; fit(glasses, this.crowd.models[p.cast].glasses); }
     return {
-      shown: { car: p.car, figure, frame: p.car.matrix, seat: new Vector3(), steer: 0, fired: -1, phone: false, glasses },
+      shown: { car: p.car, figure, frame: p.car.matrix, seat: new Vector3(), steer: 0, fired: -1, phone: false, fire: 0, fume: 0, glasses },
       seat: new SeatedBody(), foot: new FootBody(p.quirk), face: new Face(1 + Math.floor(p.quirk * 1e6)), flesh: new Flesh(), flight: new Flight(),
       wish: { look: null, tone: 1, guard: 0, stiff: 0, duck: 0, spare: 'wheel', bag: null, fired: 0 }, look: new Vector3(), bent: -1, met: false, rows: [],
     };
@@ -177,6 +180,7 @@ export class DriverFigures {
       this.wear(ctx, p, a, dt);
     }
     figure.indoors = p.inCar ? 1 : p.ejectedAt >= 0 ? Math.max(0, 1 - (ctx.time - p.ejectedAt) / 0.06) : p.state === 'exit' ? 1 - Math.min(1, p.time / p.exitTime) : 0;
+    shown.fire = p.fire; shown.fume = p.fume; pose.flesh[7] = p.char;
     shown.phone = p.state === 'seat' ? wish.spare === 'lap' : a.foot.phone;
   }
 
@@ -275,7 +279,7 @@ export class DriverFigures {
     if (!this.ready) return;
     this.replayed.length = 0;
     a.cars.forEach((car, i) => {
-      const s = (this.pool[i] ??= { car, figure: blank(0), frame: new Matrix4(), seat: new Vector3(), steer: 0, fired: -1, phone: false, glasses: pair() });
+      const s = (this.pool[i] ??= { car, figure: blank(0), frame: new Matrix4(), seat: new Vector3(), steer: 0, fired: -1, phone: false, fire: 0, fume: 0, glasses: pair() });
       const j = b.cars[i] === car ? i : b.cars.indexOf(car), { figure } = s;
       s.car = car; figure.model = a.models[i]; figure.tint.fromArray(a.tints, i * 3);
       const from: Row = { t: a.t, rot: a.rot.subarray(i * BONES * 4), num: a.num.subarray(i * NUM) };
@@ -306,6 +310,19 @@ export class DriverFigures {
     return true;
   }
 
+  /** Everyone on fire or still smoking, with the places flames stand at. */
+  torches(replay: boolean): Torch[] {
+    const out: Torch[] = [];
+    for (const s of replay ? this.replayed : this.list) {
+      if (s.fire <= 0.01 && s.fume <= 0.01) continue;
+      const { pose, matrix } = s.figure, joints = new Float32Array(BURNS.length * 3);
+      // Halfway between two joints is on the cloth, not in the elbow.
+      BURNS.forEach(([a, b], i) => P.addVectors(pose.pos[a], pose.pos[b]).multiplyScalar(0.5).applyMatrix4(matrix).toArray(joints, i * 3));
+      out.push({ key: s.car, joints, count: BURNS.length, fire: s.fire, fume: s.fume });
+    }
+    return out;
+  }
+
   /** The chest of someone who is not in their seat. */
   body(car: Vehicle, replay: boolean, position: Vector3): boolean {
     const s = (replay ? this.replayed : this.list).find((x) => x.car === car);
@@ -322,7 +339,7 @@ function pack(s: Shown, rot: Int16Array, ro: number, num: Float32Array, no: numb
   pose.hips.toArray(num, no); num.set(pose.face, no + 3); no += 3 + FACE.length;
   for (let i = 0; i < FLESH; i++) num[no++] = pose.flesh[i];
   s.seat.toArray(num, no); no += 3;
-  num[no++] = s.steer; num[no++] = s.fired; num[no++] = s.phone ? 1 : 0; num[no++] = indoors;
+  num[no++] = s.steer; num[no++] = s.fired; num[no++] = s.phone ? 1 : 0; num[no++] = indoors; num[no++] = s.fire; num[no++] = s.fume;
   g.at.toArray(num, no); g.turn.toArray(num, no + 3); no += 7;
   num[no++] = g.state; num[no++] = g.style; num[no++] = g.color; num[no++] = g.wide; num[no] = g.long;
 }
@@ -359,7 +376,7 @@ function unpackBody(s: Shown, { rot: r, num: a }: Row, { rot: e, num: b }: Row, 
   for (let i = 0; i < FACE.length; i++) pose.face[i] = x();
   for (let i = 0; i < FLESH; i++) pose.flesh[i] = x();
   s.seat.set(x(), x(), x());
-  s.steer = x(); s.fired = Math.max(a[n], b[n]); n++; s.phone = a[n++] > 0.5; s.figure.indoors = x();
+  s.steer = x(); s.fired = Math.max(a[n], b[n]); n++; s.phone = a[n++] > 0.5; s.figure.indoors = x(); s.fire = x(); s.fume = x();
   // Worn and loose glasses are measured in different frames, so there is no way between them.
   const same = a[n + 7] === b[n + 7];
   g.at.fromArray(a, n); g.turn.fromArray(a, n + 3).normalize();
@@ -367,6 +384,11 @@ function unpackBody(s: Shown, { rot: r, num: a }: Row, { rot: e, num: b }: Row, 
   n += 7;
   g.state = a[n] as Pair['state']; g.style = a[n + 1]; g.color = a[n + 2]; g.wide = a[n + 3]; g.long = a[n + 4];
 }
+
+/** Pairs of joints: a flame stands between them. The trunk comes first. */
+const BURNS = ([['hips', 'spine'], ['spine', 'chest'], ['chest', 'neck'], ['chest', 'armR'], ['chest', 'armL'], ['armL', 'foreL'], ['armR', 'foreR'], ['foreL', 'handL'], ['foreR', 'handR'],
+  ['thighL', 'thighL'], ['thighR', 'thighR'], ['thighL', 'shinL'], ['thighR', 'shinR'], ['shinL', 'footL'], ['shinR', 'footR'], ['shinL', 'shinL'], ['shinR', 'shinR'], ['foreL', 'foreL'], ['foreR', 'foreR'], ['neck', 'head']] as const)
+  .map(([a, b]) => [bone[a], bone[b]] as const);
 
 const blank = (model: number): Figure => ({ model, pose: new Pose(), matrix: new Matrix4(), tint: new Color(), indoors: 0, headless: false });
 

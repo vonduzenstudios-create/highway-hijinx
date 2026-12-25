@@ -13,7 +13,7 @@ import type { Street } from './hijack';
 import { bustChance, isCaught, RoundRules } from './rules';
 import { Runner, type Trunk } from './runner';
 import { Vanish } from './vanish';
-import { Witness } from './incident';
+import { BURNS_FOR, Witness } from './incident';
 import { planReplay, Replay, type Eyes } from './replay';
 import { revealShot, smooth, SUN, type Shot, type View } from './shots';
 import { Tape, type Stage } from './tape';
@@ -110,7 +110,10 @@ export class RoundSystem implements System {
     e.on('driverEjected', () => this.tape.pin(ctx.time - 1.2, ctx.time + 11));
     e.on('itemThrown', () => { if (playing()) { r.thrown(ctx.time); this.hud!.throws(r.left); } });
     // Counted through the aftermath too: the pile-up may still be growing.
-    e.on('vehicleCrashed', ({ speed }) => { if (this.enabled) r.crashed(ctx.time, speed); });
+    e.on('vehicleCrashed', ({ vehicle, speed }) => { if (!this.enabled) return; if (this.ruined.has(vehicle)) r.bang(ctx.time, speed); else { this.ruined.add(vehicle); r.crashed(ctx.time, speed); } });
+    // A car in flames is a write-off too, and its driver needs time to stop and climb out.
+    e.on('petrolLit', ({ vehicle }) => { if (!vehicle || !this.enabled) return; if (!this.ruined.has(vehicle)) { this.ruined.add(vehicle); r.crashed(ctx.time, 0); } r.hold(ctx.time + 4); });
+    e.on('personBurns', ({ stage }) => { if (stage === 'alight') this.tape.pin(ctx.time - 1, ctx.time + BURNS_FOR); });
     e.on('vehicleHit', ({ impulse, speed }) => { if (impulse > 2500 && speed > 3) r.bang(ctx.time, speed); });
     e.on('glassBroke', () => { r.tally.windows++; });
     e.on('wheelDetached', () => { r.tally.wheels++; });
@@ -130,7 +133,7 @@ export class RoundSystem implements System {
     this.endReplay(ctx);
     this.host.restart();
     this.tape.clear(); this.witness.clear(); this.reveal = null;
-    this.rules.start();
+    this.rules.start(); this.ruined.clear();
     if (this.cinematic) this.number++;
     this.set(ctx, 'play');
     const p = this.host.player;
@@ -253,6 +256,8 @@ export class RoundSystem implements System {
     this.finish(ctx, caught);
   }
   private driven: Vehicle | null = null;
+  /** Cars counted as wrecked this round. */
+  private readonly ruined = new Set<Vehicle>();
 
   /** The end of the story, seen or skipped. A bust starts the count again. */
   private finish(ctx: GameContext, busted: boolean): void {

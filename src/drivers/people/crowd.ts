@@ -50,6 +50,7 @@ varying float vStuff;
 varying vec4 vTint;
 varying float vFaceY;
 varying float vFlush;
+varying vec4 vChar;
 mat4 hhBone(float b) {
   int x = int(b) * 3, y = int(aWho);
   vec4 r0 = texelFetch(uBones, ivec2(x, y), 0), r1 = texelFetch(uBones, ivec2(x + 1, y), 0), r2 = texelFetch(uBones, ivec2(x + 2, y), 0);
@@ -115,6 +116,7 @@ if (int(aInfo.x + .5) == 2) {
 }
 vec3 objectNormal = normalize(mat3(hhM) * (hhN + hhLean));
 vFlush = texelFetch(uBones, ivec2(${FLESH_AT}, int(aWho)), 0).w * exp(-pow(length((position * 2.2 - uEyes - vec3(0., -.035, .03)) * vec3(1., .8, 1.)) / .062, 4.));
+vChar = vec4(position * 2.2, texelFetch(uBones, ivec2(${FLESH_AT + 1}, int(aWho)), 0).w);
 vStuff = aInfo.x; vTint = texelFetch(uBones, ivec2(${TINT_AT}, int(aWho)), 0); vFaceY = position.y * 2.2;
 `;
 const fragmentHead = /* glsl */ `
@@ -122,6 +124,11 @@ varying float vStuff;
 varying vec4 vTint;
 varying float vFaceY;
 varying float vFlush;
+varying vec4 vChar; // place in the rest pose, soot
+float hhSpeck(vec3 p) { p = fract(p * .3183 + .1); p *= 17.; return fract(p.x * p.y * p.z * (p.x + p.y + p.z)); }
+float hhSmudge(vec3 x) { vec3 i = floor(x), f = fract(x); f = f * f * (3. - 2. * f);
+  return mix(mix(mix(hhSpeck(i), hhSpeck(i + vec3(1, 0, 0)), f.x), mix(hhSpeck(i + vec3(0, 1, 0)), hhSpeck(i + vec3(1, 1, 0)), f.x), f.y),
+    mix(mix(hhSpeck(i + vec3(0, 0, 1)), hhSpeck(i + vec3(1, 0, 1)), f.x), mix(hhSpeck(i + vec3(0, 1, 1)), hhSpeck(i + vec3(1, 1, 1)), f.x), f.y), f.z); }
 `;
 /** Skin, cloth, hair, eyes, leather and teeth share one sheet; the vertex says which it is. */
 const fragmentColour = /* glsl */ `
@@ -137,6 +144,12 @@ else {
   if (hhStuff == 3) { hhRough = .16; diffuseColor.rgb *= .8; }
   if (hhStuff == 4) hhRough = .55;
   if (hhStuff == 5) { hhRough = .45; diffuseColor.rgb *= vec3(.4, .37, .32); }
+}
+if (vChar.w > .01 && hhStuff != 3 && hhStuff != 5) {
+  // Soot in smudges: thick on cloth, singed hair, and a grimy face that has been wiped here and there. Nobody is hurt.
+  float s = hhSmudge(vChar.xyz * 9.) * .6 + hhSmudge(vChar.xyz * 31.) * .4, on = smoothstep(.95 - vChar.w * .75, 1.2 - vChar.w * .75, s + (hhStuff == 0 ? -.02 : .1));
+  diffuseColor.rgb = mix(diffuseColor.rgb, vec3(.013, .011, .01) + diffuseColor.rgb * .03, on * (hhStuff == 0 ? .78 : hhStuff == 2 ? .7 : .97));
+  hhRough = mix(hhRough, .95, on);
 }
 diffuseColor.a = 1.;
 `;
