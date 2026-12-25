@@ -238,7 +238,7 @@ function material(l: Look): MeshStandardMaterial {
       float px = length(fwidth(vRest)), blot = rn(vRest * 9.) * .6 + rn(vRest * 31.) * .4;
       float grain = mix(rn(vRest * vec3(900., 500., 900.)), .5, clamp(px * 700., 0., 1.));
       ${l.cloth === 2 ? `// Denim: worn pale on the thighs, knees and seat, dark along the seams.
-      float worn = exp(-pow((vRest.y - .68) / .13, 2.)) * smoothstep(-.02, .07, vRest.z) + .6 * exp(-pow((vRest.y - .5) / .05, 2.)) * smoothstep(0., .06, vRest.z);
+      float knee = (vRest.y - .68) / .13, shin = (vRest.y - .5) / .05, worn = exp(-knee * knee) * smoothstep(-.02, .07, vRest.z) + .6 * exp(-shin * shin) * smoothstep(0., .06, vRest.z);
       float twill = mix(.5 + .5 * sin((vRest.x + vRest.y * 1.2 + vRest.z) * 2600.), .5, clamp(px * 1500., 0., 1.));
       diffuseColor.rgb *= .78 + .3 * blot + .22 * (twill - .5) + .2 * (grain - .5);
       diffuseColor.rgb = mix(diffuseColor.rgb, vec3(.12, .17, .25), clamp(worn, 0., 1.) * (.1 + .3 * blot));`

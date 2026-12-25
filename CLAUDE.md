@@ -4,7 +4,7 @@ Three.js + TypeScript + Vite, WebGL 2. The goal is photoreal looks, realistic cr
 
 ## Commands
 - `npm run check` runs types, tests and the build. CI runs the same on every PR.
-- `npm run build && npm run shot shots close wall` saves pictures of named scenes (`SCENES` in `scripts/shot.mjs`), or pass your own code as the scene. It fails on shader errors, page errors or NaN positions. Look at the pictures after any visual change. `LEVEL=low` in front draws at that graphics level. It uses software rendering, so ignore its draw speed.
+- `npm run build && npm run shot shots close wall` saves pictures of named scenes (`SCENES` in `scripts/shot.mjs`), or pass your own code as the scene. It fails on shader errors, page errors or NaN positions. Look at the pictures after any visual change. `LEVEL=low` in front draws at that graphics level. It uses software rendering, so ignore its draw speed. `STRICT=1` in front finds maths that software rendering forgives and some graphics cards do not: run it after any shader change.
 - Every merge to `main` is checked and published to https://vonduzenstudios-create.github.io/highway-hijinx/ by `.github/workflows/pages.yml`. The site sits in a subfolder, so load files by relative path.
 - Page options: `?seed=7` replays the same traffic, `?pr=1` sets pixel ratio, `?manual` stops the clock so scripts step it, and turns rounds off unless you add `?rounds`. `?level=low` picks a graphics level; `?manual` and `?measure` use high unless told. `?drive` starts at the wheel of the getaway car, with the usual odds of police (`?busted&drive` makes them certain). `window.game` is the running game.
 
@@ -71,6 +71,7 @@ Work is split across parallel threads. Stay in your folders. If you need a chang
 - `chunks.ts` changes three's own shaders for every material: haze by direction, less skylight under the bridge, no infinite pixels.
 - Road, concrete, steel and ground have no texture coordinates. `worldMaterial()` decides each pixel from world position. Lane paint, cracks and stains are in the `ROAD` shader.
 - Trees within `quality.trees` metres (`quality.ts`) are models, the rest are pictures taken of those models at start. The pictures also throw the shadows of every tree. Grass is laid in patches around the camera, so what is behind it is skipped. Tree trunks are listed in `environment.trunks`.
+- Pixels that hold no real number show up as black squares with white rims, on some cards only. In shaders, never raise a number that may be negative with `pow()` (multiply instead), and never let the two edges of `smoothstep()` meet, as `fwidth()` can be 0. `hhBroken()` in `chunks.ts` and `clean()` in `post.ts` catch what slips through by looking at the bits, because drivers may drop a test like `x != x`.
 - Assets come from `scripts/bake-assets.py`; list new ones in `CREDITS.md`. Use CC0 or MIT only.
 - Draw order (`renderOrder`): cars, then road and bridge, then tree pictures nearest first, then sky, so hidden pixels are not shaded. Keep it when adding large things.
 - `hhN()` and `hhF()` read a small noise texture. A shader that uses `NOISE` needs `NOISE_MAP` as `hhNoiseMap`.
@@ -94,7 +95,7 @@ Work is split across parallel threads. Stay in your folders. If you need a chang
 - `GameAudio` layers short recordings (`src/fx/sounds`, sources in its `CREDITS.md`) with sound built in `synth.ts`. To give an event a sound, add a recipe in `audio.ts`.
 - Drivers cry out through the `voice` event, in made-up words (`src/fx/voices`, performed by `scripts/bake-voices.py`; never use words or recordings from other games). `voices.ts` plays them in game time without dropping the pitch in slow motion, and lands the scream of a `panic` on the impact. `GameAudio.cut()` silences everything when the picture jumps.
 - `throwSpeed()` and `leanOut()` in `player.ts` set how a throw feels: half a wind-up gives 84% of the speed, and the camera leans past the railing when the player looks down beside it.
-- `WindowThrower` (`window.ts`, `game.window`) throws the things in `loot.ts` out of the getaway car. Whoever drives calls `enter(ctx, car)`, `view(ctx, realDt)` each frame right after placing the camera at the driver's eyes, and `leave(ctx)`. A thing just thrown passes through its own car (`body.spares`) for 0.7 s.
+- `WindowThrower` (`window.ts`, `game.window`) throws the things in `loot.ts` out of the getaway car. Whoever drives calls `enter(ctx, car)`, each frame `view(ctx, realDt)` right after placing the camera at the driver's eyes and then `act(ctx, stance, runner, realDt)`, and `leave(ctx)`. `act` puts his right arm (`arm.ts`) into the stance from `sit()`: off the passenger seat, wound up, across his body and out. The thing flies when the arm says so, about 0.2 s after the click is let go. A thing just thrown passes through its own car (`body.spares`) for 0.7 s.
 - In a model that breaks into `parts`, `userData.whole` keeps a group together and `userData.kg` says what a part weighs.
 - Every car with `vehicle.police.siren` above 0 is heard wailing.
 - `tackle` lands `TACKLE_LANDS` (0.35 s) after the event, so animation must match. `fart` is synthesised on the spot to the length asked for.
@@ -144,11 +145,11 @@ Work is split across parallel threads. Stay in your folders. If you need a chang
 
 ## How the drive works
 - `Drive` is the act `round.drive`: it starts from a `Handover`, owns the camera in the driver's seat, and sets `outcome`. Without police he is away after 1700 m, 100 s or a wreck. With them (`drive.chase`, the `Pursuit`) their `state` decides. `drive.window` is told each frame after the camera is placed. A new round calls `reset()`, which puts the road back.
-- `Handling` turns keys into `controls`: above walking pace a held key sets the angle between car and road, not the wheel, and letting go straightens up. It has no DOM, and neither has `Drive` apart from its keys, so `tests/drive.test.ts` drives through real traffic.
+- `Handling` turns keys into `controls`: above walking pace a held key sets the angle between car and road, not the wheel, and letting go straightens up and then holds that line. Too little steering travel or damping at speed makes the car swing to and fro: `tests/drive.test.ts` measures it at 20, 35 and 50 m/s. It has no DOM, and neither has `Drive` apart from its keys, so `tests/drive.test.ts` drives through real traffic.
 - The road never ends. In physics it is straight and flat along z, without limit. Scenery repeats every `PERIOD` metres (`road.ts`) and is carried along with the camera while `environment.endless` is on. Anything placed or patterned along z must repeat too: use `wave(n)` for sines and `wrap(z)` for lookups.
 - Bends and hills are only drawn: every vertex moves by `hhBend(z)` (`bend.ts`), and the sky turns the other way. `chunks.ts` does it for three's materials. A `ShaderMaterial` of your own that draws in the world must include `BEND`, add `hhBend(world.z)` to the world position and have the uniform `hhRoad: ROAD_BEND`. `drive` gives the car a slight pull to the outside of each bend (`vehicle.swing()`).
 - `traffic.follow(ctx, car)` keeps cars coming around that car instead of around the bridge.
-- `vehicle.tune` multiplies engine power, `vehicle.grip` the grip of the tyres, `controls.handbrake` locks the rear wheels, negative throttle reverses. The player's car takes 1.6 times the damage before wheels and engine give up (`tough` in `damage.ts`).
+- `vehicle.tune` multiplies engine power, `vehicle.grip` the grip of the tyres, `controls.handbrake` locks the rear wheels, negative throttle reverses. The player's car takes 1.6 times the damage before wheels and engine give up (`tough` in `damage.ts`). Its bonnet never stays in the way: folds stay under `SEE_OVER`, and once sprung the wind tears it off over the roof.
 - `npm run shot shots drive drive-back` shows it. In your own scene code, `drive(pursued)`, `press('KeyW')` and `lift('KeyW')` do the driving.
 
 ## Known gaps

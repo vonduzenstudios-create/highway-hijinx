@@ -81,6 +81,17 @@ describe('throwing out of the window', () => {
     console.log('hits', hits, 'of', all);
     expect(hits / all).toBeGreaterThan(0.5);
   });
+  it('leaves the car once the arm has swung, not at the click', () => {
+    const { ctx, hand } = chase(0, 15), press = (on: boolean) => { (hand as unknown as { charging: boolean }).charging = on; };
+    const n = hand.left.reduce((a, b) => a + b);
+    press(true); hand.release();
+    let at = -1;
+    for (let t = 0; t < 1.5; t += 1 / 60) { hand.postStep(ctx, 1 / 60); if (at < 0 && ctx.items.length) at = t; }
+    expect(at).toBeGreaterThan(0.3);
+    expect(at).toBeLessThan(0.6);
+    expect(ctx.items.length).toBe(1);
+    expect(hand.left.reduce((a, b) => a + b)).toBe(n - 1);
+  });
   it('runs out, and then finds more under the seat', () => {
     const { ctx, hand } = chase(0, 15);
     hand.left.fill(0); hand.left[2] = 1; hand.selected = 2;

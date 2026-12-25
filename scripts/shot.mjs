@@ -2,6 +2,8 @@
  * Plays the built game headlessly and saves pictures. Needs `npm run build` first.
  *   node scripts/shot.mjs [out-dir] [scenario ...]
  * LEVEL=low draws at that graphics level, at the size it would have on a screen.
+ * STRICT=1 plays a graphics chip without mercy: where a shader does maths that GLSL leaves open (a power of a negative
+ * number, `smoothstep` between equal edges), it gets not-a-number, and the guards against that are off. Fails on any such pixel.
  * A scenario is a file name plus steps run inside the page; see SCENES.
  */
 import { createServer } from 'node:http';
@@ -56,6 +58,25 @@ const server = createServer(async (q, r) => {
 }).listen(0);
 await new Promise((r) => server.once('listening', r));
 await mkdir(out, { recursive: true });
+/** Runs in the page before the game. */
+const strict = () => {
+  const P = WebGL2RenderingContext.prototype, source = P.shaderSource, each = (n, f) => `return ${n}(${[...'xyzw'].slice(0, +n[3]).map(f).join(', ')});`;
+  let d = `
+    float hhOpen(bool b, float v) { return b ? uintBitsToFloat(0x7fc00000u) : v; }
+    float hhPow(float x, float y) { return hhOpen(x < 0. || x == 0. && y <= 0., pow(x, y)); }
+    float hhStep(float a, float b, float x) { return hhOpen(a == b, smoothstep(a, b, x)); }
+    float hhAtan(float y, float x) { return hhOpen(x == 0. && y == 0., atan(y, x)); }
+    float hhAtan(float y) { return atan(y); }\n`;
+  for (const n of ['vec2', 'vec3', 'vec4']) d += `
+    ${n} hhPow(${n} x, ${n} y) { ${each(n, (c) => `hhPow(x.${c}, y.${c})`)} }
+    ${n} hhStep(${n} a, ${n} b, ${n} x) { ${each(n, (c) => `hhStep(a.${c}, b.${c}, x.${c})`)} }
+    ${n} hhStep(float a, float b, ${n} x) { return hhStep(${n}(a), ${n}(b), x); }\n`;
+  d += '#define pow hhPow\n#define smoothstep hhStep\n#define atan hhAtan\n';
+  P.shaderSource = function (shader, text) {
+    const at = 'precision highp float;';
+    source.call(this, shader, text.replace(at, () => at + d).replaceAll('if (hhBroken(gl_FragColor))', 'if (false)').replaceAll('gl_FragColor.rgb = clamp(gl_FragColor.rgb, vec3(0.), vec3(90.));', ''));
+  };
+};
 const browser = await chromium.launch({
   executablePath: process.env.CHROME, channel: process.env.CHROME ? undefined : 'chrome',
   args: ['--use-angle=swiftshader', '--enable-unsafe-swiftshader', '--ignore-gpu-blocklist'],
@@ -65,6 +86,7 @@ for (const name of want.length ? want : ['view']) {
   const page = await browser.newPage({ viewport: { width: W, height: HGT } });
   page.on('console', (m) => { if (['error', 'warning'].includes(m.type()) && !/GPU stall|swiftshader/i.test(m.text())) { console.log(name, m.type(), m.text().slice(0, 1500)); if (m.type() === 'error' && !/favicon|404/.test(m.text())) failed = true; } });
   page.on('pageerror', (e) => { failed = true; console.log(name, 'pageerror', e.message); });
+  if (process.env.STRICT) await page.addInitScript(strict);
   await page.goto(`http://localhost:${server.address().port}/?manual&seed=${process.env.SEED ?? 7}${process.env.LEVEL ? `&level=${process.env.LEVEL}` : '&pr=1&shadow=2048'}`);
   await page.waitForFunction(() => window.game, null, { timeout: 120000 });
   const res = await page.evaluate(async (code) => {
@@ -97,12 +119,18 @@ for (const name of want.length ? want : ['view']) {
     game.effects.render(ctx, 0); cam?.(); ctx.camera.updateMatrixWorld();
     if (cam) game.drivers.render(ctx, 0); // people out of sight of the last camera were left out
     game.gfx.draw();
+    const url = document.getElementById('view').toDataURL('image/jpeg', 0.92);
+    // Pixels of the scene, before the finishing effects, that hold no real number.
+    const { main } = game.gfx.post, gl = ctx.renderer.getContext(), px = new Float32Array(main.width * main.height * 4);
+    gl.bindFramebuffer(gl.FRAMEBUFFER, ctx.renderer.properties.get(main).__webglFramebuffer);
+    gl.readPixels(0, 0, main.width, main.height, gl.RGBA, gl.FLOAT, px);
+    const broken = px.reduce((n, v) => n + !(Math.abs(v) < 4000), 0);
     const soft = ctx.vehicles.filter((v) => !v.driven).length;
-    return { url: document.getElementById('view').toDataURL('image/jpeg', 0.92), cars: ctx.vehicles.length, soft, crashed: ctx.vehicles.filter((v) => v.crashed).length, simMs: +(sim / frames).toFixed(2), calls: ctx.renderer.info.render.calls, tris: ctx.renderer.info.render.triangles, bad: ctx.vehicles.filter((v) => !Number.isFinite(v.position.x)).length };
+    return { url, broken, cars: ctx.vehicles.length, soft, crashed: ctx.vehicles.filter((v) => v.crashed).length, simMs: +(sim / frames).toFixed(2), calls: ctx.renderer.info.render.calls, tris: ctx.renderer.info.render.triangles, bad: ctx.vehicles.filter((v) => !Number.isFinite(v.position.x)).length };
   }, SCENES[name] ?? name);
   await writeFile(join(out, (SCENES[name] ? name : 'custom') + '.jpg'), Buffer.from(res.url.split(',')[1], 'base64'));
   delete res.url; console.log(name, JSON.stringify(res));
-  if (res.bad) failed = true;
+  if (res.bad || res.broken) failed = true;
   await page.close();
 }
 await browser.close(); server.close();
