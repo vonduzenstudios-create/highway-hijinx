@@ -29,6 +29,10 @@ export class Handling {
   private turn = 0;
   private foot = 0;
   private was = 0;
+  /** How long the step before this one was, seconds: the car has turned for that long since. */
+  private since = 0;
+  /** How fast the car turns, without the shaking of a bent body, rad/s. */
+  private turning = 0;
   /** Extra wheel against whatever pulls the car aside: a bent axle, a wall it rubs along. */
   private against = 0;
   /** Where on the road the car belongs while no key is held, metres to the left of the middle. */
@@ -36,13 +40,15 @@ export class Handling {
   /** Seconds since the last key was let go and the wheel came back to the middle. */
   private calm = 0;
 
-  reset(): void { this.turn = this.foot = this.was = this.against = this.calm = 0; }
+  reset(): void { this.turn = this.foot = this.was = this.since = this.turning = this.against = this.calm = 0; }
 
   step(car: Vehicle, w: Wish, dt: number): void {
     const c = car.controls, f = car.forward, v = car.velocity.dot(f), fast = Math.abs(v), base = car.spec.frontAxle - car.spec.rearAxle;
     // Angle between car and road, positive to the left, and how fast it changes.
-    const off = Math.atan2(f.x * car.dir, f.z * car.dir), turning = Math.abs(off - this.was) < 0.5 ? (off - this.was) / dt : 0;
-    this.was = off;
+    const off = Math.atan2(f.x * car.dir, f.z * car.dir), spin = this.since > 0 && Math.abs(off - this.was) < 0.5 ? (off - this.was) / this.since : 0;
+    this.turning += (spin - this.turning) * (car.driven ? 1 : 1 - Math.exp(-dt / 0.035));
+    const turning = this.turning;
+    this.was = off; this.since = dt;
     const want = (w.left ? 1 : 0) - (w.right ? 1 : 0), rate = (want ? 4 : 5) * dt;
     this.turn += clamp(want - this.turn, -rate, rate);
     const lock = Math.min(0.55, Math.atan((base * CORNER) / Math.max(9, fast * fast)));

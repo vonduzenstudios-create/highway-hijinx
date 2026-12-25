@@ -30,19 +30,19 @@ function wheel(seed: number, dir: 1 | -1 = 1, empty = false) {
   drive.start(ctx, from as unknown as Handover);
   const wish: Wish = { left: false, right: false, gas: false, brake: false, handbrake: false };
   (drive as unknown as { wish: () => Wish }).wish = () => wish;
-  const run = (sec: number, each?: () => void) => {
-    for (const end = ctx.time + sec; ctx.time < end - 1e-9; ctx.time += 16 * H) {
-      each?.();
-      for (const s of [drivers, drive, traffic]) s.preStep(ctx, 16 * H);
-      ctx.physics.step(16);
-      for (const s of [drive, traffic, damage]) s.postStep(ctx, 16 * H);
-    }
+  /** One frame of so many physics steps. */
+  const frame = (n: number) => {
+    for (const s of [drivers, drive, traffic]) s.preStep(ctx, n * H);
+    ctx.physics.step(n);
+    for (const s of [drive, traffic, damage]) s.postStep(ctx, n * H);
+    ctx.time += n * H;
   };
+  const run = (sec: number, each?: () => void) => { for (const end = ctx.time + sec; ctx.time < end - 1e-9;) { each?.(); frame(16); } };
   /** Metres to the left of the middle of a lane. */
   const beside = (lane: number) => (car.position.x - laneX(lane, dir)) * dir;
   /** Angle between car and road. */
   const yaw = () => Math.atan2(car.forward.x * dir, car.forward.z * dir);
-  return { ctx, car, drive, wish, run, beside, yaw, host, pursue: () => { from.pursued = true; } };
+  return { ctx, car, drive, wish, run, frame, beside, yaw, host, pursue: () => { from.pursued = true; } };
 }
 
 /** Someone who can drive: goes for the lane with the most room. */
@@ -115,6 +115,22 @@ describe('the wheel', () => {
     let least = 9, most = -9;
     w.run(4, () => { least = Math.min(least, w.yaw()); most = Math.max(most, w.yaw()); });
     expect(most - least).toBeLessThan(0.06);
+  });
+
+  it('keeps the hands still on a straight road, however uneven the frames, also in a bent car', () => {
+    for (const hurt of [false, true]) {
+      const w = wheel(1, 1, true), { car, wish } = w;
+      w.run(0.2);
+      car.place(-3.4, car.position.z, hurt ? 0.14 : 0, 33); wish.gas = true;
+      // Away from the wall it was bent on, and up to speed.
+      w.run(2); wish.right = hurt; w.run(0.6); wish.right = false; w.run(7);
+      expect(car.crashed).toBe(hurt);
+      const seen: number[] = [], steer: number[] = [];
+      for (let i = 0; i < 90; i++) { w.frame([16, 16, 32, 16, 20][i % 5]); seen.push(car.helm); steer.push(car.controls.steer); }
+      const shake = (a: number[]) => Math.max(...a.slice(2).map((x, i) => Math.abs(x - 2 * a[i + 1] + a[i])));
+      expect(shake(steer)).toBeLessThan(0.002);
+      expect(shake(seen)).toBeLessThan(0.0003);
+    }
   });
 
   it('leaves a wall it was driven into, and backs up', () => {

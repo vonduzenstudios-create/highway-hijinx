@@ -229,9 +229,10 @@ export class Drive implements DriveAct, System {
     lean.lerp(Q.set(clamp(-A.x * 0.0045, -0.07, 0.07), clamp(-A.y * 0.003, -0.05, 0.05), clamp(-A.z * 0.005, -0.06, 0.14)), 1 - Math.exp(-dt * 7));
     // Looking over the right shoulder, one also leans in between the seats, to see past them.
     const over = smooth((-look.yaw - 1.2) / 1.3), side = -0.36 * over;
-    const buzz = 0.0011 * Math.min(1, v.speed / 45) ** 2;
+    // Slow enough for any frame rate: anything faster turns into shaking hands and dashboard.
+    const float = 0.0012 * Math.min(1, v.speed / 45);
     P.set(x + EYES.x + side, y + EYES.y + 0.04 * over, z + EYES.z - 0.3 * over).add(lean);
-    P.y += buzz * (Math.sin(t * 61) + Math.sin(t * 97 + 1)); P.x += buzz * 0.6 * Math.sin(t * 71 + 2);
+    P.y += float * (Math.sin(t * 7) + 0.5 * Math.sin(t * 11.3 + 1)); P.x += float * 0.6 * Math.sin(t * 5.1 + 2);
     v.deform(P.x, P.y, P.z, view.pos);
     // Eyes stay on where the road goes while the car points across it to change lanes.
     const off = Math.atan2(v.forward.x * v.dir, v.forward.z * v.dir), steady = off * 0.45 * smooth((v.speed - 8) / 10) * (1 - smooth((Math.abs(off) - 0.35) / 0.4)) * (1 - smooth(Math.abs(look.yaw) / 1.2));
