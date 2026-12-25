@@ -308,7 +308,7 @@ export class Home implements Act {
     if (at(c + 0.55)) ctx.events.emit('voice', { kind: 'laugh', position: B.set(SCREEN.x, FLOOR + 1.3, -0.6).clone(), pitch: 125, seconds: 1.4, seed: 3 });
     // Over his right shoulder, creeping in until he orders, then back out to give him room.
     const k = smooth(t / (c + 0.2)), back = smooth((t - c - 0.15) / 0.9);
-    this.look(v, B.set(-0.3 - 0.02 * k + 0.12 * back, FLOOR + 1.56 - 0.06 * k + 0.05 * back, 0.42 - 0.42 * k + 0.55 * back), C.set(SCREEN.x + 0.12, FLOOR + 1.13 + 0.04 * back, SCREEN.z), 44 - 6 * k + 6 * back);
+    this.look(v, B.set(-0.18 - 0.1 * k + 0.1 * back, FLOOR + 1.56 - 0.08 * k + 0.08 * back, 0.42 - 0.66 * k + 0.8 * back), C.set(SCREEN.x + 0.14 - 0.08 * k + 0.06 * back, FLOOR + 1.13 + 0.04 * back, SCREEN.z), 44 - 9 * k + 9 * back);
     v.focus = B.distanceTo(C);
   }
 
