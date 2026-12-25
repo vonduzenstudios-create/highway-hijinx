@@ -41,11 +41,10 @@ export class Menu {
     this.note.setAttribute('aria-live', 'polite');
     this.rates = this.choice('Frame rate', 'fps', RATES, () => this.settings.fps, (fps) => this.change({ fps }));
     const levels = this.choice('Graphics', 'level', LEVELS, () => this.settings.level, (level) => this.change({ level, fps: rateFor(level) }));
-    // Joins the sign once every weather can be seen.
-    void this.choice('Weather', 'weather', WEATHER, () => this.settings.weather, (w) => this.change({ weather: w }));
+    const weather = this.choice('Weather', 'weather', WEATHER, () => this.settings.weather, (w) => this.change({ weather: w }));
     const help = el('dl');
     for (const [k, v] of HELP) help.append(el('dt', '', k), el('dd', '', v));
-    const sign = el('main', 'mn-sign', this.title, this.go, levels, this.note, this.rates, this.tick('meter', 'Show frame rate while playing'), this.tick('free', 'Free play: throw anything, no shopping'), help);
+    const sign = el('main', 'mn-sign', this.title, this.go, weather, levels, this.note, this.rates, this.tick('meter', 'Show frame rate while playing'), this.tick('free', 'Free play: throw anything, no shopping'), help);
     this.root.append(sign);
     document.body.append(this.root);
     document.body.classList.add('paused');

@@ -26,7 +26,7 @@ Work is split across parallel threads. Stay in your folders. If you need a chang
 | Shared | `src/core`, `src/game.ts`, `src/world/road.ts` | `GameContext`, `System`, `GameEvents` |
 
 ## How modules talk
-- Each part is a `System` (`src/core/context.ts`) with optional `init`, `preStep`, `postStep`, `render`. `game.ts` lists them in run order: environment, drivers, traffic, damage, items, player, round, effects, audio.
+- Each part is a `System` (`src/core/context.ts`) with optional `init`, `preStep`, `postStep`, `render`. `game.ts` lists them in run order: environment, drivers, traffic, damage, items, player, round, effects, weather, audio.
 - Modules tell each other things only through `ctx.events` (`src/core/events.ts`). Add an event there rather than reaching into another module. Event vectors are reused: clone to keep.
 - Drivers only write `vehicle.controls` (throttle, brake, steer, hazards, horn, door, doors). Tyres and damage decide what the car does.
 - `DriverBrain.mood` and `gaze` are what the figure should show; `vehicle.accel` is what throws bodies around.
@@ -49,6 +49,17 @@ Work is split across parallel threads. Stay in your folders. If you need a chang
 - Checked: no crashes before a throw in any weather (8 simulated minutes or more each of hail, light snow and blizzard, 4 of the others). Too little room between cars makes jams in a blizzard that end in crashes: check calm traffic over several seeds after touching `pace()`, `murk()` or headways.
 - In thick snow `Traffic` packs the same cars onto a shorter road (`murk()`), because nobody sees the rest. The police lose him sooner (`CLEAR` in `pursuit.ts`).
 - Wind carries thrown things (`blow()` in `items.ts`): a watermelon lands about 0.9 m further downwind in a blizzard. Everything slides further. Fires burn shorter in rain and snow, people who run may slip, and now and then hail cracks a windscreen (`HAILED`).
+
+## How the weather looks and sounds
+- `WeatherSystem` (`src/weather/system.ts`, `game.sky`) runs after everybody who moves cars and camera. `WEATHER=blizzard npm run shot shots view` shows a weather. Look at a weather from the bridge, beside a car and at the wheel (`drive`), at `LEVEL=low` too.
+- `hhAir` (`air.ts`) is one short list of numbers that every shader in the game can read: haze, daylight, lamps, wet, white, what falls, time. Write `${inAir('wet')}` in GLSL. A light that is a fixed number in a shader must be multiplied by `day`, or it glows at night. Changing the weather compiles nothing.
+- `lookOf()` (`looks.ts`) holds the light of each weather: sky picture, sun or moon, haze, exposure. Without sun there are no shadow maps; `under` darkens the road below cars instead. `Graphics.daylight()` lends the light of a clear day to photographs of items.
+- Street lamps and car lamps are worked out per pixel without shadow maps (`lampGlsl.ts`). `Lamps` cuts the road into slices of 6 m and lists in one small texture, `hhLights`, which few lamps matter in each. All materials of three get them through `chunks.ts`; in a shader of your own, `hhLitAir()` lights something small. `hhShareOfStreet` and `hhShareOfBeams` keep them out of cabins.
+- `ground()` (`groundGlsl.ts`) turns road, deck, concrete, steel and turf wet or white inside `worldMaterial()`. How much a wet road mirrors goes into the alpha of the picture, and `Post` mirrors what stands on it from what is on the screen. Not on Low.
+- `Falling` and `Spray` have nothing to remember: where each drop is follows from the clock and the camera. `Falling` leaves out what is under the bridge and in the car one sits in.
+- `wetGlsl.ts` puts drops and snow on cars, and drops, snow and wipers on glass. The parked wipers of the model vanish while it falls. `fleet.within` is the car whose windscreen the camera looks through.
+- Loops of rain, wind, hail and crickets are made in `noise.ts` when first needed, and `loudness()` (`sound.ts`) mixes them for the road, a cabin and under the bridge. Nobody has listened to them yet.
+- Cost against a clear day in software rendering, seen from the bridge: on Low every weather lies within 7%. On High night costs 8% more, and all the others less than half, because without sun no shadow maps are drawn. The view from the driver's seat was not measured.
 
 ## How crashes work
 - Untouched cars are `driven`: a cheap tyre model moves them. First contact hands the body to the solver (`soft`), with the same tyre model, so an injured car can still brake and steer.
@@ -99,7 +110,7 @@ Work is split across parallel threads. Stay in your folders. If you need a chang
 - Road, concrete, steel and ground have no texture coordinates. `worldMaterial()` decides each pixel from world position. Lane paint, cracks and stains are in the `ROAD` shader.
 - Trees within `quality.trees` metres (`quality.ts`) are models, the rest are pictures taken of those models at start. The pictures also throw the shadows of every tree. Grass is laid in patches around the camera, so what is behind it is skipped. Tree trunks are listed in `environment.trunks`.
 - Pixels that hold no real number show up as black squares with white rims, on some cards only. In shaders, never raise a number that may be negative with `pow()` (multiply instead), and never let the two edges of `smoothstep()` meet, as `fwidth()` can be 0. `hhBroken()` in `chunks.ts` and `clean()` in `post.ts` catch what slips through by looking at the bits, because drivers may drop a test like `x != x`.
-- Assets come from `scripts/bake-assets.py`; list new ones in `CREDITS.md`. Use CC0 or MIT only.
+- Assets come from `scripts/bake-assets.py` (`bake-assets.py work-dir snow` makes just one); list new ones in `CREDITS.md`. Use CC0 or MIT only.
 - Draw order (`renderOrder`): cars, then road and bridge, then tree pictures nearest first, then sky, so hidden pixels are not shaded. Keep it when adding large things.
 - `Mirrors` draws the road behind into each mirror of `mirrors.car` that can be seen: the car being driven, or the one whose driver's eyes the replay borrows (`Game.seat()`). Pictures are as sharp as they are large on screen, share the main picture's shadows and show in the next frame. Low draws one mirror a frame, and every second frame on a chip that is too busy (`quality.mirrors`). It cost about 6 to 11% on Low in software rendering. What cannot be made out in a mirror is left out through `mirrored(on)`, and `userData.least` on a camera keeps cars from using their finest mesh.
 - `hhN()` and `hhF()` read a small noise texture. A shader that uses `NOISE` needs `NOISE_MAP` as `hhNoiseMap`.
