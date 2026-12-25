@@ -34,6 +34,9 @@ const SCENES = {
   // The policeman: on top of him, then sitting on his head.
   tackle: 'hit(); game.round.fate = true; until(() => (game.round.arrest.bust?.t ?? -1) >= 0.3)',
   busted: 'hit(); game.round.fate = true; until(() => (game.round.arrest.bust?.t ?? -1) >= 5)',
+  // What he says to the camera first, and the other ending: off into the woods.
+  line: 'drive(true); until(() => (game.round.arrest.bust?.t ?? -1) >= 4.62)',
+  woods: 'drive(); press("KeyW"); go(4); game.drive.gone = 1800; until(() => game.round.phase === "vanish"); go(3.6)',
   // A patrol car, from the front and from behind.
   police: 'go(1); const v = patrol(); go(0.5); follow(v, 3.0, 1.5, 4.6)',
   policeBack: 'go(1); const v = patrol(); go(0.72); follow(v, -3.4, 1.9, -4.8)',

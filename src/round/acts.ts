@@ -40,6 +40,6 @@ export interface Handover {
 /** The player drives. Given to the round as `round.drive`; until then a stand-in ends the round. */
 export interface DriveAct extends Act {
   start(ctx: GameContext, from: Handover): void;
-  /** Set by the time it is `done`. After 'caught' his car must stand still, and the arrest is played there. */
+  /** Set by the time it is `done`. After 'caught' his car must stand still, and the arrest is played there. After 'away' it may be anywhere, in any state: `Vanish` moves it. */
   readonly outcome: 'away' | 'caught' | null;
 }

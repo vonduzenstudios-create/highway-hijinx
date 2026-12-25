@@ -29,4 +29,4 @@ CC BY 3.0: https://creativecommons.org/licenses/by/3.0/ . CC0 1.0: https://creat
 
 `src/fx/voices` is made by `scripts/bake-voices.py` from words we wrote ourselves. Nothing in it is taken from another
 game. The calm speech underneath comes from SVOX Pico (Apache 2.0; m2, f1, f2) and CMU Flite's `rms` voice (BSD-style
-licence, Carnegie Mellon University; m1), reshaped with the WORLD vocoder (modified BSD).
+licence, Carnegie Mellon University; m1, also the policeman's line in plain English), reshaped with the WORLD vocoder (modified BSD).

@@ -3,12 +3,13 @@
 
     apt-get install libttspico-utils flite ffmpeg     (multiverse on Ubuntu)
     pip install numpy scipy soundfile pyworld "setuptools<80"
-    python3 scripts/bake-voices.py [work-dir]
+    python3 scripts/bake-voices.py [work-dir] [take ...]     (names such as m1-line1 to make only those)
 
 Two free speech engines read made-up words calmly. The WORLD vocoder then takes the voice apart, and this script
 performs it: pitch climbs and wobbles, words rush, the last vowel is held and torn into a scream, the timbre gets
 the bright, hard edge of someone at full volume. The words are ours; none come from another game.
-`voices.json` lists every take with the voice's pitch and when its scream breaks out (for a laugh, its length).
+`voices.json` lists every take with the voice's pitch and when its scream breaks out (for a laugh or a line, its length).
+A `line` is the exception: the policeman says it in plain English, calmly, and `mouth` says how his lips move.
 """
 import json, os, subprocess, sys
 import numpy as np
@@ -32,7 +33,8 @@ WHO = {
 SAY = {
     'm1': [('panic', 'Oy, voddle fip? Nuh nuh nuh, zibbada graah!'), ('panic', 'Wubba doe? Moogah splink, moogah splink, vraah!'),
            ('panic', 'Nuh! Grebbo nuh, dah!'), ('scream', 'Bwaah!'), ('scream', 'Oh, frabbadah!'),
-           ('shout', 'Zorga plim! Tubba vindo shpeck!'), ('shout', 'Yubba grizzo, von dibble!'), ('gasp', 'Hoopa!'), ('groan', 'Ohh, my blurgo.')],
+           ('shout', 'Zorga plim! Tubba vindo shpeck!'), ('shout', 'Yubba grizzo, von dibble!'), ('gasp', 'Hoopa!'), ('groan', 'Ohh, my blurgo.'),
+           ('line', "Crime doesn't pay.")],
     'm2': [('panic', 'Ei, wasso plimm? Na na na, driggo fluda, waah!'), ('panic', 'Hubba da! Schnibbo da! Mamma lugga, raah!'),
            ('panic', 'Oi oi oi, blutta raah!'), ('scream', 'Jaah!'), ('scream', 'Nei, gorraah!'),
            ('shout', 'Du grimbo! Wo is mei flabba?'), ('shout', 'Takka blumm, du zwibbo!'), ('gasp', 'Hoppa!'), ('groan', 'Uuh, dabba duh.')],
@@ -43,6 +45,25 @@ SAY = {
            ('panic', 'Ay ay ay, trocka, naah!'), ('scream', 'Aaah!'), ('scream', 'Oh, vindalaah!'),
            ('shout', 'Tu grulla de fompo! Bah!'), ('shout', 'Ocho blingas, tarrado!'), ('gasp', 'Uuy!'), ('groan', 'Ay, mi pobla noggi.')],
 }
+
+
+# What the mouth does for each sound: open, round, lips pressed together, corners pulled wide.
+LIPS = {
+    'k': (0.2, 0, 0, 0.1), 'r': (0.2, 0.6, 0, 0), 'ay': (0.95, 0, 0, 0.25), 'm': (0, 0, 1, 0), 'd': (0.2, 0, 0, 0.2), 'ah': (0.6, 0, 0, 0.1),
+    'z': (0.12, 0, 0, 0.5), 'n': (0.2, 0, 0, 0.3), 't': (0.15, 0, 0, 0.35), 'p': (0, 0, 1, 0), 'ey': (0.6, 0, 0, 0.8), 'pau': (0, 0, 0.1, 0),
+}
+
+
+def lips(voice, text, wav, track):
+    """[seconds, open, round, press, stretch] at the middle of every sound of the finished line."""
+    said = subprocess.run(['flite', '-voice', voice, '-psdur', '-t', text, '-o', wav], check=True, capture_output=True, text=True).stdout
+    x, r = sf.read(wav)
+    cut = max(0, np.flatnonzero(np.abs(x) > 0.01 * np.abs(x).max())[0] - 300) / r
+    out, was = [], 0.0
+    for phone, end in (q.split(':') for q in said.split()):
+        at = float(np.interp((was + float(end)) / 2 - cut, track, np.arange(len(track)) * HOP)); was = float(end)
+        if phone != 'pau': out.append([round(at, 3), *LIPS[phone]])
+    return [[0, *LIPS['pau']], *out, [round(len(track) * HOP, 3), *LIPS['pau']]]
 
 
 def speak(engine, voice, text, path):
@@ -74,7 +95,8 @@ def held_vowel(f0, sp, r):
     return int(last[np.argmax(body[last] + 0.8 * bright[last])])
 
 
-def perform(x, r, kind, size, base, rng):
+def perform(x, r, kind, size, base, rng, track=None):
+    """`track` is filled with where in the calm recording each frame came from, seconds."""
     f0, t = pw.harvest(x, r, f0_floor=60, f0_ceil=420, frame_period=HOP * 1000)
     f0 = pw.stonemask(x, f0, t, r)
     sp, ap = pw.cheaptrick(x, f0, t, r), pw.d4c(x, f0, t, r)
@@ -87,8 +109,8 @@ def perform(x, r, kind, size, base, rng):
         if run < 12: src.append(i)
     src = np.array(src, float)
 
-    pace = {'panic': 1.12, 'scream': 1.0, 'shout': 1.12, 'gasp': 1.25, 'groan': 0.85}[kind]
-    hold = {'panic': 0.95, 'scream': 1.05, 'shout': 0.0, 'gasp': 0.0, 'groan': 0.25}[kind] * (0.85 + 0.35 * rng.random())
+    pace = {'panic': 1.12, 'scream': 1.0, 'shout': 1.12, 'gasp': 1.25, 'groan': 0.85, 'line': 0.72}[kind]
+    hold = {'panic': 0.95, 'scream': 1.05, 'shout': 0.0, 'gasp': 0.0, 'groan': 0.25, 'line': 0.0}[kind] * (0.85 + 0.35 * rng.random())
     if hold:
         c = held_vowel(f0, sp, r)
         lead = src[src < c]
@@ -110,6 +132,7 @@ def perform(x, r, kind, size, base, rng):
         m = int(len(src) / pace)
         frames = src[np.linspace(0, len(src) - 1, m).astype(int)]
         onset = stop = len(frames)
+    if track is not None: track[:] = list(frames * HOP)
     N, T = len(frames), np.arange(len(frames)) * HOP
     total, t0, t1 = N * HOP, onset * HOP, stop * HOP
 
@@ -120,12 +143,13 @@ def perform(x, r, kind, size, base, rng):
     # Speech melody: what the engine did, but wider.
     lf = np.where(f0 > 0, np.log(np.maximum(f0, 1) / mid), np.nan)
     ok = np.flatnonzero(~np.isnan(lf)); lf = np.interp(np.arange(n), ok, lf[ok])
-    melody = gaussian_filter1d(np.clip(lf[i0], -0.45, 0.45), 3) * {'panic': 1.25, 'shout': 1.5, 'scream': 1.0, 'gasp': 1.3, 'groan': 0.9}[kind]
+    melody = gaussian_filter1d(np.clip(lf[i0], -0.45, 0.45), 3) * {'panic': 1.25, 'shout': 1.5, 'scream': 1.0, 'gasp': 1.3, 'groan': 0.9, 'line': 1.35}[kind]
     top = 3.3 if base < 160 else 3.0
     if kind == 'panic': lift = 1.5 + 0.65 * smooth(T, 0, t0)
     elif kind == 'shout': lift = 1.75 + 0.15 * np.sin(T * 5)
     elif kind == 'gasp': lift = 1.5 + 0.7 * T / total
     elif kind == 'groan': lift = 1.05 - 0.25 * T / total
+    elif kind == 'line': lift = 1.06 - 0.22 * T / total  # it settles: that is that
     else: lift = np.full(N, 1.9)
     if kind in ('panic', 'scream'):
         s = smooth(T, t0 - 0.05, t0 + 0.13)
@@ -141,7 +165,7 @@ def perform(x, r, kind, size, base, rng):
 
     # A bigger or smaller head, a wide open mouth, and the hard edge of a raised voice.
     bins = sp.shape[1]; hz = np.linspace(0, r / 2, bins)
-    effort = {'panic': 0.65, 'scream': 0.9, 'shout': 0.85, 'gasp': 0.35, 'groan': 0.0}[kind]
+    effort = {'panic': 0.65, 'scream': 0.9, 'shout': 0.85, 'gasp': 0.35, 'groan': 0.0, 'line': 0.3}[kind]
     S, A = np.empty((N, bins)), np.empty((N, bins))
     lsp = np.log(sp + 1e-16)
     for k in range(N):
@@ -229,10 +253,12 @@ def laugh(x, r, size, base, count, high, low, narrow, rng):
 
 
 def main():
-    takes = {}
+    index, only = os.path.join(OUT, 'voices.json'), sys.argv[2:]
+    takes = json.load(open(index)) if only else {}
     engine, voice, size, base = WHO['m2']
     x, r = speak(engine, voice, 'Ha! Haah!', os.path.join(WORK, 'ha.wav'))
     for i, (name, shape) in enumerate(LAUGHS.items()):
+        if only and 'm2-' + name not in only: continue
         y, length = laugh(x, r, size, base, *shape, np.random.default_rng(40 + i))
         takes['m2-' + name] = {'pitch': base, 'peak': round(length, 3)}
         save('m2-' + name, y)
@@ -241,13 +267,16 @@ def main():
         for j, (kind, text) in enumerate(SAY[w]):
             count[kind] = count.get(kind, 0) + 1
             name = f'{w}-{kind}{count[kind]}'
+            if only and name not in only: continue
             x, r = speak(engine, voice, text, os.path.join(WORK, name + '.wav'))
-            y, peak, f = perform(x, r, kind, size, base, np.random.default_rng(j * 7 + len(w) + ord(w[0]) + int(w[1])))
+            track = []
+            y, peak, f = perform(x, r, kind, size, base, np.random.default_rng(j * 7 + len(w) + ord(w[0]) + int(w[1])), track)
             save(name, y)
             takes[name] = {'pitch': base, 'peak': round(peak, 3)}
+            if kind == 'line': takes[name].update(peak=round(len(y) / RATE, 3), mouth=lips(voice, text, os.path.join(WORK, 'lips.wav'), track))
             v = f[f > 0]
             print(f"{name:12} {len(y) / RATE:.2f}s scream at {peak:.2f}s  pitch {np.percentile(v, 5):.0f} / {np.median(v):.0f} / {v.max():.0f}")
-    json.dump(takes, open(os.path.join(OUT, 'voices.json'), 'w'), indent=1)
+    with open(index, 'w') as f: f.write('{\n' + ',\n'.join(f' {json.dumps(k)}: {json.dumps(v)}' for k, v in takes.items()) + '\n}\n')
 
 
 if __name__ == '__main__': main()
