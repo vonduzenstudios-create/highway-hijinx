@@ -1,5 +1,6 @@
 import type { GameContext, System } from '../core/context';
 import { LANES, laneX, ROAD_END, ROAD_START } from '../world/road';
+import { pace as slower } from '../drivers/conditions';
 import { FleetRenderer } from './fleet';
 import { couple, HAULS, HEAVY_SHARE, tailOf, wholeRig, type Units } from './rig';
 import { SPECS } from './spec';
@@ -31,9 +32,12 @@ export class Traffic implements System {
     this.fill(ctx);
   }
 
+  /** How fast everyone goes in this weather, against a clear day. */
+  private haste(ctx: GameContext): number { return ctx.weather ? slower(ctx.weather) : 1; }
+
   private fill(ctx: GameContext): void {
     for (const dir of [1, -1] as const) for (let lane = 0; lane < LANES; lane++)
-      this.line(ctx, lane, dir, ROAD_START + ctx.random() * 40, ROAD_END);
+      this.line(ctx, lane, dir, this.stretch(ctx)[0] + ctx.random() * 40, this.stretch(ctx)[1]);
   }
 
   /** Cars one behind the other from one place to another, looking toward +z. */
@@ -57,13 +61,19 @@ export class Traffic implements System {
     return ctx.random() < HEAVY_SHARE[lane] ? this.draw(ctx, HAULS).units : [this.draw(ctx, SPECS)];
   }
 
+  /**
+   * Where nobody can see far, the same cars stand closer together on a shorter stretch: people slow down in a blizzard,
+   * but no fewer of them come. 1 on a clear day.
+   */
+  private murk(ctx: GameContext): number { return ctx.weather ? Math.min(1, ctx.weather.sight / 120) : 1; }
+
   private gap(ctx: GameContext): number {
-    return Math.max(16, this.spacing * (0.35 + 1.3 * ctx.random()));
+    return Math.max(16, this.spacing * this.murk(ctx) * (0.35 + 1.3 * ctx.random()));
   }
 
   private spawn(ctx: GameContext, units: Units, lane: number, dir: 1 | -1, z: number): Vehicle | null {
     if (ctx.vehicles.length + units.length > MAX_CARS || this.fleet.room < units.length) return null;
-    return this.haul(ctx, units, laneX(lane, dir), z, dir, Math.min(pace(lane) + ctx.random() * 2, units[0].cruise ?? 99, units.length > 1 ? 28 : 99), lane);
+    return this.haul(ctx, units, laneX(lane, dir), z, dir, Math.min(pace(lane) + ctx.random() * 2, units[0].cruise ?? 99, units.length > 1 ? 28 : 99) * this.haste(ctx), lane);
   }
 
   /** Puts a vehicle on the road with everything it pulls. Returns the one in front. */
@@ -83,6 +93,7 @@ export class Traffic implements System {
   /** Puts a car on the road that did not come with the traffic. False if there is no room for one more. */
   add(ctx: GameContext, v: Vehicle): boolean {
     if (this.fleet.full) return false;
+    v.weather = ctx.weather ?? v.weather;
     ctx.vehicles.push(v);
     ctx.physics.add(v.body);
     this.fleet.add(v);
@@ -120,10 +131,10 @@ export class Traffic implements System {
   }
 
   /** The stretch of road that has cars on it: around the bridge, or around the car that is being followed. */
-  private stretch(): [from: number, to: number] {
-    const c = this.lead;
-    if (!c) return [ROAD_START, ROAD_END];
-    return c.dir > 0 ? [c.position.z - BEHIND, c.position.z + AHEAD] : [c.position.z - AHEAD, c.position.z + BEHIND];
+  private stretch(ctx: GameContext): [from: number, to: number] {
+    const c = this.lead, k = this.murk(ctx), ahead = AHEAD * k;
+    if (!c) return [ROAD_START * k, ROAD_END * k];
+    return c.dir > 0 ? [c.position.z - BEHIND, c.position.z + ahead] : [c.position.z - ahead, c.position.z + BEHIND];
   }
 
   /** From now on there is traffic wherever this car goes, until `restart`. Also fills the road in front of it. */
@@ -131,7 +142,7 @@ export class Traffic implements System {
     this.lead = car; this.spacing = spacing;
     this.nextGap.clear();
     this.tidy(ctx);
-    const [from, to] = this.stretch(), end = car.dir > 0 ? to : from;
+    const [from, to] = this.stretch(ctx), end = car.dir > 0 ? to : from;
     for (const dir of [1, -1] as const) for (let lane = 0; lane < LANES; lane++) {
       let last = car.position.z * car.dir + 50;
       for (const v of ctx.vehicles) if (v.dir === dir && Math.abs(v.position.x - laneX(lane, dir)) < 2.6) last = Math.max(last, v.position.z * car.dir);
@@ -142,7 +153,7 @@ export class Traffic implements System {
 
   /** Takes away whoever has left the stretch. */
   private tidy(ctx: GameContext): void {
-    const [from, to] = this.stretch();
+    const [from, to] = this.stretch(ctx);
     for (const v of [...ctx.vehicles]) {
       const p = v.position;
       if (v === this.lead || v.pilot === 'police' || v.tug || v.slot < 0) continue;
@@ -154,11 +165,11 @@ export class Traffic implements System {
 
   preStep(ctx: GameContext, dt: number): void {
     this.tidy(ctx);
-    const ends = this.stretch(), along = this.lead?.velocity.z ?? 0;
+    const ends = this.stretch(ctx), along = this.lead?.velocity.z ?? 0, haste = this.haste(ctx);
     // Cars come in wherever they are carried into the stretch, which itself may be moving faster than they are.
     for (const dir of [1, -1] as const) for (let lane = 0; lane < LANES; lane++) for (const inward of [1, -1] as const) {
       if (this.closed.has((lane + 1) * dir)) continue;
-      if ((dir * pace(lane) - along) * inward < 1.5) continue;
+      if ((dir * pace(lane) * haste - along) * inward < 1.5) continue;
       const start = ends[inward > 0 ? 0 : 1], key = lane + (dir > 0 ? 0 : 10) + (inward > 0 ? 0 : 100);
       let clear = Infinity, speed = 0;
       for (const v of ctx.vehicles) {

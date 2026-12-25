@@ -1,6 +1,8 @@
 import { Scene } from 'three';
+import { weatherOf } from '../src/core/weather';
 import { mulberry, type GameContext } from '../src/core/context';
 import { EventBus } from '../src/core/events';
+import { pace } from '../src/drivers/conditions';
 import { DriverSystem } from '../src/drivers/drivers';
 import { H, PhysicsWorld } from '../src/physics/world';
 import { Officer } from '../src/police/officer';
@@ -14,11 +16,11 @@ import { addStatics, LANES, laneX } from '../src/world/road';
 export interface Player { speed: number; weaves: boolean; stopsAt?: number }
 
 /** A chase on an endless road without a screen, with someone at the wheel who is no better than a person. */
-export function chase(seed: number, how: Player, cars = 26) {
+export function chase(seed: number, how: Player, cars = 26, weather = weatherOf('clear')) {
   const ctx = {
-    scene: new Scene(), events: new EventBus(), physics: new PhysicsWorld(), vehicles: [], items: [], time: 0, timeScale: 1, random: mulberry(seed),
+    scene: new Scene(), events: new EventBus(), physics: new PhysicsWorld(), vehicles: [], items: [], time: 0, timeScale: 1, weather, random: mulberry(seed),
   } as unknown as GameContext;
-  addStatics(ctx.physics);
+  addStatics(ctx.physics, weather);
   for (const s of ctx.physics.statics) if (s.max[2] > 600) { s.min[2] = -20000; s.max[2] = 20000; }
   // No bridge in the way of a long drive.
   ctx.physics.statics.splice(0, ctx.physics.statics.length, ...ctx.physics.statics.filter((s) => s.max[2] > 600));
@@ -26,7 +28,7 @@ export function chase(seed: number, how: Player, cars = 26) {
   drivers.init(ctx);
   let slot = 0;
   const garage = {
-    add(c: GameContext, v: Vehicle) { v.slot = slot++; c.vehicles.push(v); c.physics.add(v.body); return true; },
+    add(c: GameContext, v: Vehicle) { v.slot = slot++; v.weather = weather; c.vehicles.push(v); c.physics.add(v.body); return true; },
     remove(c: GameContext, v: Vehicle) { v.slot = -1; c.vehicles.splice(c.vehicles.indexOf(v), 1); c.physics.remove(v.body); },
   };
   const me = new Vehicle(SPECS[0], 0);
@@ -37,7 +39,7 @@ export function chase(seed: number, how: Player, cars = 26) {
     const lane = Math.floor(ctx.random() * LANES), x = laneX(lane, 1);
     if (ctx.vehicles.some((v) => Math.abs(v.position.x - x) < 2.5 && Math.abs(v.position.z - z) < 16)) return;
     const v = new Vehicle(SPECS[Math.floor(ctx.random() * 3)], 0);
-    v.lane = lane; v.dir = 1; v.place(x, z, 0, 31 - lane * 2 + ctx.random() * 2);
+    v.lane = lane; v.dir = 1; v.place(x, z, 0, (31 - lane * 2 + ctx.random() * 2) * pace(weather));
     garage.add(ctx, v);
   };
   for (let z = -120; z < 300; z += 420 / cars) spawn(z);

@@ -58,6 +58,9 @@ export class Ragdoll {
     });
   }
 
+  /** Friction of the road. */
+  rub = 0.7;
+
   get hips(): Vector3 { return this.p[0]; }
   /** How fast the body goes as a whole. */
   velocity(out: Vector3): Vector3 {
@@ -103,7 +106,7 @@ export class Ragdoll {
         const p = this.p[i], o = this.o[i], floor = groundHeight(p.x, p.z) + RADIUS[i];
         if (p.y < floor) {
           const drop = o.y - p.y; p.y = floor; o.y = floor - Math.max(0, drop) * 0.12;
-          this.drag(i, 0.7, Math.max(drop, 0) + 9.81 * H * H * 3, 0, 0);
+          this.drag(i, this.rub, Math.max(drop, 0) + 9.81 * H * H * 3, 0, 0);
           if (this.landed < 0) this.landed = Math.max(0, drop / H);
         }
         for (const bl of blocks) if (bl.inside(p, RADIUS[i], push)) {

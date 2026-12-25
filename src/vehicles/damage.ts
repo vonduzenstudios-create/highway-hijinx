@@ -14,6 +14,8 @@ const P = new Vector3(), N = new Vector3(), L = new Vector3(), D = new Vector3()
 interface WreckFrame { panels: PanelFrame; fires: FireFrame }
 /** Highest fold in the player's own bonnet that still lets them see the road, metres. */
 const SEE_OVER = 0.05;
+/** Windscreens cracked by hail, for each car and second at 25 m/s. */
+const HAILED = 0.0012;
 
 /**
  * Turns raw contacts into car damage: dents, glass, lost wheels, dead engines. Also the one
@@ -56,7 +58,7 @@ export class DamageSystem implements System {
         ctx.events.emit('itemHitWorld', { item: a, surface: c.surface, point: P, normal: N, impulse: c.impulse, speed: c.speed });
       }
     }
-    for (const v of ctx.vehicles) this.holdTogether(ctx, v, dt);
+    for (const v of ctx.vehicles) { this.holdTogether(ctx, v, dt); if (v.weather.hail > 0.5) this.hailed(ctx, v, dt); }
     this.panels.postStep(ctx, dt);
     this.fires.postStep(ctx, dt);
     for (const v of ctx.vehicles) {
@@ -78,6 +80,15 @@ export class DamageSystem implements System {
         if (crush > 0.3 && ctx.random() < 0.3) this.fires.ignite(v, 1.5 + ctx.random() * 5);
       }
     }
+  }
+
+  /** Now and then a stone the size of a golf ball finds a windscreen. The faster the car, the harder. */
+  private hailed(ctx: GameContext, v: Vehicle, dt: number): void {
+    if (v.spec.crewless || (v.crackedGlass | v.brokenGlass) & 1 || ctx.random() > dt * HAILED * (v.speed / 25) * (v.pilot === 'player' ? 6 : 1)) return;
+    const s = v.spec, k = 0.25 + 0.5 * ctx.random();
+    v.glassHit.set((ctx.random() - 0.5) * s.width * 0.6, s.cowlY + (s.height - s.cowlY) * k, s.cowl + (s.roofFront - s.cowl) * k);
+    v.glassHole = 0; v.crackedGlass |= 1;
+    ctx.events.emit('glassCracked', { vehicle: v, pane: 'windshield', point: v.toWorld(v.glassHit.x, v.glassHit.y, v.glassHit.z) });
   }
 
   private itemStrike(ctx: GameContext, item: Item, v: Vehicle, c: Contact): void {
