@@ -29,7 +29,7 @@ export class Environment implements System {
   readonly trunks = this.woods.trunks;
 
   async init(ctx: GameContext): Promise<void> {
-    this.solid = addStatics(ctx.physics);
+    this.solid = addStatics(ctx.physics, ctx.weather);
     this.group.userData.scenery = true; // appears in car reflections
     ctx.scene.add(this.group);
     const [m] = await Promise.all([loadMaterials(), this.woods.init(ctx)]);

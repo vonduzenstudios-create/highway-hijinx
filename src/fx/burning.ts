@@ -29,6 +29,8 @@ const MOST = 14, CAP = 420;
 /** Below this speed a car standing in burning petrol catches it. m/s */
 const LINGER = 3;
 const P = new Vector3(), Q = new Vector3(), V = new Vector3();
+/** How long petrol burns against a dry day. Water does not put it out, but cools it, and snow does so more. */
+const damp = ({ weather: w }: GameContext) => (w ? 1 - 0.25 * w.rain - 0.35 * w.snow - 0.1 * w.cover : 1);
 const grow = (p: Patch) => Math.min(1, p.age / 0.3) * Math.min(1, Math.max(0, p.life - p.age) / 3.5);
 /** A number 0..1 that belongs to two others. */
 const hash = (a: number, b: number) => { const x = Math.sin(a * 127.1 + b * 311.7) * 43758.5453; return x - Math.floor(x); };
@@ -82,7 +84,7 @@ export class Burning implements System {
       spots.set([x, groundHeight(x, z), z, r()], i * 4);
     }
     c.y = groundHeight(c.x, c.z);
-    this.patches.push({ car: null, at: c, radius: radius * (1 + long) * 0.5, spots, age: 0, life: (quiet ? 5 : 13) + r() * 4, tall: quiet ? 0.75 : 1.5 + 0.7 * litres, lick: false });
+    this.patches.push({ car: null, at: c, radius: radius * (1 + long) * 0.5, spots, age: 0, life: ((quiet ? 5 : 13) + r() * 4) * damp(ctx), tall: (quiet ? 0.75 : 1.5 + 0.7 * litres) * Math.sqrt(damp(ctx)), lick: false });
     if (!quiet) ctx.events.emit('petrolLit', { point: c, radius, vehicle: null });
   }
 
@@ -109,7 +111,7 @@ export class Burning implements System {
       if (over > 0 || lick) { if (!lick) y = Math.max(s.clearance + 0.1, y - over * 0.9 - 0.05); x = (Math.sign(x) || 1) * halfWidthAt(s, z, y); }
       spots.set([x, y, z, r()], i * 4);
     }
-    this.patches.push({ car, at: c, radius, spots, age: 0, life, tall, lick });
+    this.patches.push({ car, at: c, radius, spots, age: 0, life: life * damp(ctx), tall, lick });
   }
 
   clear(): void { this.patches = []; this.drips.length = this.hearths.length = this.shown.length = 0; }
@@ -168,7 +170,7 @@ export class Burning implements System {
       const n = Math.max(3, Math.round((p.spots.length / 4) * part)), k = grow(p), v = p.car;
       // It goes up in one great ball, then settles down to burn.
       const flash = 1 + 1.1 * Math.exp(-p.age / 0.22) * (p.lick ? 0 : 1), slow = v ? 1 / (1 + v.speed * 0.02) : 1;
-      const lx = v ? -v.velocity.x * 0.045 : 0.12, lz = v ? -v.velocity.z * 0.045 : 0.05;
+      const lx = (v ? -v.velocity.x * 0.045 : 0.12) + ctx.weather.wind.x * 0.045, lz = (v ? -v.velocity.z * 0.045 : 0.05) + ctx.weather.wind.z * 0.045;
       for (let i = 0; i < n; i++) {
         const s = p.spots, o = i * 4, own = s[o + 3];
         if (v) v.deform(s[o], s[o + 1], s[o + 2], P); else P.set(s[o], s[o + 1], s[o + 2]);

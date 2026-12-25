@@ -1,5 +1,6 @@
 import { Vector3 } from 'three';
 import type { GameContext } from '../core/context';
+import { pace, visible } from './conditions';
 import { pulledBy, tailOf, wholeRig } from '../vehicles/rig';
 import type { ItemDef } from '../throwing/catalog';
 import { covered, wipe } from '../vehicles/screen';
@@ -119,6 +120,8 @@ export class DriverBrain {
   private lastHit = -9;
   /** Cries out. The person in the seat gives it a voice. */
   cry: ((kind: 'gasp' | 'scream' | 'groan' | 'panic', seconds: number) => void) | null = null;
+  /** How much hold they believe the road has, against a dry one: right on an ordinary day, too much once things go wrong. */
+  private trust = 1;
   /** Seconds of driving carefully left after something scary. */
   private wary = 0;
   private wobble: number;
@@ -304,6 +307,7 @@ export class DriverBrain {
     const v = this.car, c = v.controls, t = ctx.time;
     this.feel(ctx, dt);
     if (v.pilot !== 'traffic') return;
+    const slip = 1 - v.footing, g = (this.trust = 1 - slip * (this.unrest ? 0.5 * this.traits.attention : 1));
     if (this.thrown) { c.throttle = 0; c.brake = 0; c.horn = false; return; }
     if (this.absent) { c.throttle = 0; c.brake = 0.9; c.horn = false; c.hazards = true; return; }
     if (this.ablaze(ctx, dt)) return;
@@ -315,9 +319,9 @@ export class DriverBrain {
       if (t >= f.act) { this.instinct(ctx, f, dt); return; }
     }
     // Nobody looks at their phone while right behind someone, or not for long.
-    if (t > this.nextLapse && (this.unrest || (here.gap > v.speed * 1.2 && here.speed > v.speed - 2))) {
+    if (t > this.nextLapse && (this.unrest || (this.pedal > -0.5 && here.gap > v.speed * 1.2 && here.speed > v.speed - 2))) {
       this.lapseUntil = t + 0.7 + (this.unrest ? 2.8 : 0.9) * ctx.random() * (1.3 - this.traits.attention);
-      this.nextLapse = this.lapseUntil + 4 + ctx.random() * 16;
+      this.nextLapse = this.lapseUntil + (4 + ctx.random() * 16) / g; // bad roads keep people's minds on them
     }
     // Eyes off the road: feet and hands keep doing what they were doing.
     this.eyesOff = t < this.lapseUntil;
@@ -326,28 +330,28 @@ export class DriverBrain {
     const path = this.probe(ctx, this.targetX, here), gap = path.gap;
     // On an ordinary day traffic ahead is easy to read. A stopped car is not: it looks like any other
     // until it starts to grow, so far off people take it for moving traffic.
-    const looms = (8 + 27 * this.traits.attention) * (this.wary > 0 ? 1.2 : 1), far = this.unrest ? clamp((gap - looms) / 30, 0, 1) : 0;
+    const looms = (8 + 27 * this.traits.attention) * (this.wary > 0 ? 1.2 : 1) * (v.weather.night ? 0.75 : 1), far = this.unrest ? clamp((gap - looms) / 30, 0, 1) : 0;
     const leadSpeed = path.speed + Math.max(0, v.speed * 0.8 - path.speed) * far;
     const sight = 35 + 120 * this.traits.attention, seen = gap < sight;
     // People judge closing speed late and smoothly, which is what makes pile-ups.
     this.perceivedClosing += ((seen ? v.speed - leadSpeed : 0) - this.perceivedClosing) * Math.min(1, dt / (this.traits.reaction * 0.75));
     const closing = this.perceivedClosing;
     this.wary = Math.max(0, this.wary - dt);
-    const top = Math.min(this.traits.topSpeed, this.cautiousSpeed(ctx), this.heed(ctx));
-    const wanted = (this.stuck > 3 ? 1.1 : 2.5) + Math.max(0, v.speed * (this.traits.headway + (this.unrest ? 0 : 0.25)) + (v.speed * closing) / (2 * Math.sqrt(2.2 * 3)));
+    const top = Math.min(this.traits.topSpeed * this.haste, this.cautiousSpeed(ctx), this.heed(ctx));
+    const wanted = (this.stuck > 3 ? 1.1 : 2.5) + Math.max(0, v.speed * (this.traits.headway + (this.unrest ? 0 : 0.25 + slip)) + (v.speed * closing) / (2 * Math.sqrt(2.2 * 3 * g)));
     let a = 2 * (1 - Math.pow(v.speed / top, 4) - (seen ? Math.pow(wanted / Math.max(0.5, gap), 2) : 0));
-    if (v.speed > top) a = Math.max(a, -2.6);
+    if (v.speed > top) a = Math.max(a, -2.6 * g);
     const needed = seen && closing > 0.5 ? (closing * closing) / (2 * Math.max(0.5, gap - 1.5)) : 0;
-    if (seen && needed > 2.6) a = Math.min(a, -needed * 1.1);
+    if (seen && needed > 2.6 * g) a = Math.min(a, -needed * 1.1);
 
-    if (needed > 4.5) this.notice(ctx);
+    if (needed > 4.5 * g) this.notice(ctx);
     if (this.seenTrouble >= 0 && t >= this.actAt) {
       if (this.plan === 'none') this.react(ctx, needed);
       if (this.plan === 'brake') {
         // The timid lock the wheels. Most people brake hard but well short of what the car can do.
         a = Math.min(a, this.traits.nerve < 0.35 ? -10 : -clamp(needed * 1.15, 4.5, 6 + 2.4 * this.traits.attention));
       } else a = Math.min(a, needed > 1.5 ? -4.5 : 0);
-      if (needed < 1.5 && (gap > 14 || v.speed < 1) && t - this.actAt > 0.7) {
+      if (((needed < 1.5 && (gap > 14 || v.speed < 1)) || (!this.unrest && closing < 0)) && t - this.actAt > 0.7) {
         this.seenTrouble = -1; this.actAt = Infinity; this.plan = 'none'; this.mood = 'alert'; this.wary = Math.max(this.wary, 3);
       }
     } else {
@@ -443,8 +447,11 @@ export class DriverBrain {
   get lame(): boolean { return this.car.wheels.some((w) => w.flat > 0); }
 
   /** How fast they are willing to cross the road, m/s. */
-  private get sideways(): number { return (this.big ? 0.7 : 1) * this.pace; }
+  private get sideways(): number { return (this.big ? 0.7 : 1) * this.pace * this.trust; }
   private get pace(): number { return this.mood === 'calm' ? UNHURRIED : this.plan === 'none' ? HURRIED : 9; }
+
+  /** How much of their usual speed they keep in this weather. The bold think that slowing down is for others. */
+  private get haste(): number { const p = pace(this.car.weather); return p + 0.35 * (1 - p) * this.traits.nerve; }
 
   private drift(t: number): number { return Math.sin(t * 0.5 + this.wobble) * 0.14; }
 
@@ -453,6 +460,8 @@ export class DriverBrain {
     const v = this.car, c = v.controls;
     this.pedal += clamp(a - this.pedal, -45 * dt, 25 * dt);
     a = this.pedal;
+    // With a cool head nobody brakes harder than the road allows, or spins the wheels.
+    if (v.slick) { if (this.mood !== 'panic') a = Math.max(a, -0.85 * v.holds); a = Math.min(a, 0.7 * v.holds); }
     c.throttle = a > 0 ? Math.min(1, a / v.spec.power) : 0;
     c.brake = a < -0.25 ? Math.min(1, -a / 10) : 0;
   }
@@ -558,10 +567,13 @@ export class DriverBrain {
   private probe(ctx: GameContext, x: number, out: Path): Path {
     const v = this.car, px = v.position.x, pz = v.position.z, dir = v.dir, half = v.spec.length / 2, hw = v.spec.width / 2, tail = this.tail;
     const reach = Math.max(7, v.speed * Math.max(1.5, Math.abs(x - px) / this.sideways)), margin = v.speed < 12 ? 0.12 : 0.22;
+    // What has lamps is seen from further off, at night and in snow. A wreck with its lights smashed is just a dark thing.
+    const lit = visible(v.weather, true), dark = visible(v.weather, false);
+    let eyes = dark;
     out.gap = 160; out.speed = v.speed; out.clear = true; out.heft = 1;
     const see = (ox: number, oz: number, vx: number, vz: number, along: number, across: number, bad = 1) => {
       const ahead = (oz - pz) * dir, near = ahead - along - half, far = ahead + along + tail;
-      if (near > out.gap || ahead < -45 - tail) return;
+      if (near > out.gap || near > eyes || ahead < -45 - tail) return;
       const other = vz * dir, wide = hw + across + margin;
       const eta = Math.min(2, Math.max(0, near) / Math.max(4, v.speed));
       const at = ox + vx * eta * 0.5;
@@ -569,7 +581,7 @@ export class DriverBrain {
         // Alongside or behind: only matters for moving over.
         if (Math.abs(ox - px) < wide && ahead > 0) { out.gap = 0; out.speed = other; return; }
         if (Math.abs(x - px) < 0.8 || Math.abs(at - x) > wide || (ox - px) * (x - px) < 0) return;
-        if (far > -1.5 - Math.max(0, other - v.speed) * 2.2) out.clear = false;
+        if (far > -1.5 - (Math.max(0, other - v.speed) * 2.2) / this.trust) out.clear = false;
         return;
       }
       const x0 = px + (x - px) * Math.min(1, near / reach), x1 = px + (x - px) * Math.min(1, (near + along * 2) / reach);
@@ -579,10 +591,13 @@ export class DriverBrain {
     for (const o of ctx.vehicles) {
       if (o === v || (o.tug && pulledBy(o, v))) continue;
       const fx = Math.abs(o.forward.x), fz = Math.abs(o.forward.z), L = o.spec.length / 2, W = o.spec.width / 2;
+      eyes = (o.brokenLamps & 12) === 12 || o.up.y < 0.4 || (o.crashed && !o.engineAlive) ? dark : lit;
       see(o.position.x, o.position.z, o.velocity.x, o.velocity.z, fz * L + fx * W, fx * L + fz * W);
     }
+    eyes = dark;
     for (const p of this.onFoot) see(p.position.x, p.position.z, p.velocity.x, p.velocity.z, 0.35, 0.45);
-    for (const f of this.fires) if (!f.car && f.heat > 0.3 && f.radius > 0.7) see(f.at.x, f.at.z, 0, 0, f.radius * 0.85, f.radius * 0.8);
+    for (const f of this.fires) if (!f.car && f.heat > 0.3 && f.radius > 0.7) { eyes = lit; see(f.at.x, f.at.z, 0, 0, f.radius * 0.85, f.radius * 0.8); }
+    eyes = dark;
     // Junk on the road is worth steering around if it is big enough to see.
     for (const i of ctx.items) if (!i.airborne && i.def.size > 0.16 && i.position.y < 1.2 && !(Math.abs(i.position.z - pz) > (i.def.seenFrom ?? Infinity)))
       see(i.position.x, i.position.z, i.velocity.x, i.velocity.z, i.def.size, i.def.size, heft(i.def));
@@ -595,7 +610,7 @@ export class DriverBrain {
    * they hit the side.
    */
   private steerTo(x: number, lookSeconds: number, dt: number): void {
-    const v = this.car, look = Math.max(6, v.speed * lookSeconds), lag = v.speed * LAG;
+    const v = this.car, look = Math.max(6, v.speed * lookSeconds), lag = (v.speed * LAG) / Math.sqrt(v.footing);
     const turn = this.turning * lag, fx = v.forward.x + v.forward.z * turn, fz = v.forward.z - v.forward.x * turn;
     const most = this.sideways * lookSeconds, across = clamp(x - v.position.x - v.velocity.x * lag, -most, most), dz = look * v.dir;
     const l = Math.hypot(across, dz), base = v.spec.frontAxle - v.spec.rearAxle;
@@ -626,9 +641,9 @@ export class DriverBrain {
       } else this.chooseLine(ctx, gap, speed);
     }
     const parked = this.line === 3 && Math.abs(v.position.x) > RAIL_X - SHOULDER + 0.35 && Math.abs(v.forward.z) > 0.96;
-    const top = this.after === 'drive on' ? 19 : parked ? 0 : 8;
+    const top = this.after === 'drive on' ? 19 * this.haste : parked ? 0 : 8;
     const closing = Math.max(0, v.speed - speed), needed = (closing * closing) / (2 * Math.max(0.5, gap - 2));
-    this.drive(gap < 2.5 || parked ? -5 : needed > 2 ? -needed * 1.2 : clamp((top - v.speed) * 0.7, -5, 1.6), dt);
+    this.drive(gap < 2.5 || parked ? -5 : needed > 2 * v.footing ? -needed * 1.2 : clamp((top - v.speed) * 0.7, -5, 1.6), dt);
     c.hazards = this.after !== 'drive on';
     this.steerTo(this.targetX, 1, dt);
   }

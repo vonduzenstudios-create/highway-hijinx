@@ -1,4 +1,6 @@
 import { Color, Matrix4, Vector3 } from 'three';
+import { weatherOf, type Weather } from '../core/weather';
+import { DRY, footing, type Footing } from '../physics/footing';
 import type { SoftBody } from '../physics/softbody';
 import { H } from '../physics/world';
 import { buildVehicleBody, latticeFor, nodeIndex, NX, type Lattice } from './lattice';
@@ -51,6 +53,8 @@ export interface Wheel {
   heft: number;
   /** Two tyres side by side. */
   twin: boolean;
+  /** What the road is like under it. */
+  readonly road: Footing;
 }
 
 /** Panes that can crack and shatter. Values are bits in Vehicle.brokenGlass / crackedGlass. */
@@ -86,7 +90,10 @@ const UNSPRUNG = 34;
 const FULL = 17;
 /** What one wheel of a car carries, N. Bigger wheels are built for their share. */
 const CAR_LOAD = 4000;
-const SAG = 0.075, DAMPER = 4200, GRIP = 0.95, SLIDE_GRIP = 0.72, GRAVITY = 9.81;
+const SAG = 0.075, DAMPER = 4200, GRIP = 0.95, GRAVITY = 9.81;
+/** On a road with less hold than this, against the dry, wheels lock far from full braking and engines spin them. */
+const SLICK = 0.9;
+const FAIR = weatherOf('clear');
 
 /** How far a car sinks onto a flat tyre, metres, and what dragging it along costs, as a share of its load. */
 const SINK = 0.07, DRAG_FLAT = 0.11;
@@ -158,6 +165,10 @@ export class Vehicle {
   tune = 1;
   /** How well its tyres hold, against everyday ones. */
   grip = 1;
+  /** The weather it drives in. The same object for every car in the game. */
+  weather: Readonly<Weather> = FAIR;
+  /** How well the road holds its tyres right now, against a dry one. */
+  footing = 1;
   /** What pulls this trailer, and the trailer or load that hangs on this one. Written by `rig.ts`. */
   tug: Vehicle | null = null;
   tows: Vehicle | null = null;
@@ -219,7 +230,7 @@ export class Vehicle {
       const x = side * track, y = spec.wheelRadius, load = (spec.mass * GRAVITY * (a.steered ? front : (1 - front) / behind)) / 2;
       return {
         x, y, z, steered: !!a.steered, attached: true, spin: Math.random() * 6, spinRate: 0, comp: 0, slip: 0, rise: 0, riseV: 0, hold: 1, flat: 0,
-        load, heft: spec.axles ? Math.max(1, load / CAR_LOAD) : 1, twin: !!a.twin,
+        load, heft: spec.axles ? Math.max(1, load / CAR_LOAD) : 1, twin: !!a.twin, road: { ...DRY },
         pos: new Vector3(), nodes, weights, offset: [x - c[0], y - c[1], z - c[2]] as [number, number, number],
       };
     });
@@ -284,6 +295,11 @@ export class Vehicle {
     for (const w of this.wheels) w.spinRate = 0;
     this.readFrame();
   }
+
+  /** The hardest its tyres could speed it up, slow it down or turn it right now, m/s². */
+  get holds(): number { return GRAVITY * GRIP * this.grip * this.footing; }
+  /** The road is wet, icy or white under it. */
+  get slick(): boolean { return this.footing < SLICK; }
 
   get driven(): boolean { return this.body.mode === 'driven'; }
 
@@ -386,6 +402,7 @@ export class Vehicle {
 
   /** Runs before the physics step. Moves the car while nothing has touched it. */
   preStep(dt: number): void {
+    this.tread();
     const by = this.tug;
     // Once one of them has been hit, all that hang together are left to the solver.
     if (this.driven && ((by && !by.driven) || (this.tows && !this.tows.driven))) this.body.mode = 'soft';
@@ -396,6 +413,14 @@ export class Vehicle {
     }
     if (this.driven) { if (by) this.trail(dt); else this.drive(dt); }
     else if (this.body.mode === 'asleep' && this.engineAlive && Math.abs(this.controls.throttle) > 0.1) this.body.wake();
+  }
+
+  /** Looks at what the road is like under each wheel. */
+  private tread(): void {
+    const e = this.matrix.elements;
+    let sum = 0;
+    for (const w of this.wheels) sum += footing(this.weather, w.x * e[0] + w.z * e[8] + e[12], this.speed, w.road).hold;
+    this.footing = this.wheels.length ? sum / this.wheels.length : 1;
   }
 
   /** Runs after the physics step. */
@@ -460,7 +485,7 @@ export class Vehicle {
    * has to stop; it caps forces so a parked car stays parked.
    */
   private tyre(w: Wheel, vx: number, vz: number, fx: number, fz: number, load: number, toStop: number, h: number): void {
-    const share = this.share, c = this.controls, grip = this.grip * w.hold * (1 - 0.4 * w.flat), hold = GRIP * grip;
+    const share = this.share, c = this.controls, { road } = w, hold = GRIP * this.grip * road.hold * w.hold * (1 - 0.4 * w.flat);
     const vl = vx * fx + vz * fz, vt = vx * fz - vz * fx; // forward, leftward
     const v = Math.hypot(vl, vt);
     const cap = toStop / h;
@@ -468,19 +493,21 @@ export class Vehicle {
     let brake = (locked ? 1 : c.brake) * load * 1.15;
     if (!this.engineAlive) brake = Math.max(brake, load * 0.04);
     const drive = this.engineAlive ? c.throttle * this.spec.power * this.tune * this.push * share * (this.tune > 1 ? Math.min(1, FULL / Math.max(1, v)) : 1) : 0;
-    let along = drive - Math.sign(vl) * Math.min(brake + load * (0.012 + DRAG_FLAT * w.flat), Math.abs(vl) * cap * 0.5);
+    let along = drive - Math.sign(vl) * Math.min(brake + load * (0.012 + road.drag + DRAG_FLAT * w.flat), Math.abs(vl) * cap * 0.5);
     const slipAngle = Math.atan2(vt, Math.abs(vl) + 0.4);
-    let across = -Math.sign(vt) * Math.min(load * hold * Math.min(1, Math.abs(slipAngle) * 9), Math.abs(vt) * cap * 0.5);
+    let across = -Math.sign(vt) * Math.min(load * hold * Math.min(1, (Math.abs(slipAngle) * 9 * road.bite) / road.hold), Math.abs(vt) * cap * 0.5);
     const limit = load * hold, f = Math.hypot(along, across);
     w.slip = 0;
+    // Newer cars keep their wheels turning on a slippery road. In older ones they lock as soon as the brake asks for more than there is.
+    const lock = locked || (road.hold > SLICK ? c.brake > 0.85 : !this.airbags && brake > limit * 1.05);
     if (f > limit && v > 0.5) {
-      if ((c.brake > 0.85 || locked) && brake > limit) {
+      if (lock && brake > limit) {
         // Locked wheel: friction points straight back along the slide.
-        const s = -Math.min(load * SLIDE_GRIP * grip, v * cap * 0.5) / v;
+        const s = -Math.min(load * hold * road.slide, v * cap * 0.5) / v;
         along = vl * s; across = vt * s; w.slip = v;
       } else { along *= limit / f; across *= limit / f; w.slip = Math.abs(vt); }
     } else if (Math.abs(slipAngle) > 0.14 && v > 2) w.slip = Math.abs(vt);
-    w.spinRate = (c.brake > 0.85 || locked) && w.slip > 0.5 ? 0 : vl / this.spec.wheelRadius;
+    w.spinRate = lock && w.slip > 0.5 ? 0 : vl / this.spec.wheelRadius;
     tyreOut[0] = along * fx + across * fz;
     tyreOut[1] = along * fz - across * fx;
   }

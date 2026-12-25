@@ -164,8 +164,8 @@ export class Officer {
     const wide = (v.spec.width + q.spec.width) / 2;
     if (this.move === 'stop') return this.park(ctx);
     // Caution grows with bad experiences and a bad view.
-    const keep = 5 + 5 * this.bias + 16 * this.nerves + 14 * this.blind, pace = top * (1 - 0.06 * this.fed) * (1 - 0.25 * this.hurt) * (1 - 0.35 * this.blind);
-    const follow = Math.min(pace, s.speed + (gap > keep ? Math.min(15, (gap - keep) * 0.4, Math.sqrt(5 * (gap - keep))) : Math.max(-9, (gap - keep) * 0.8)));
+    const keep = (5 + 5 * this.bias) / Math.sqrt(v.footing) + 16 * this.nerves + 14 * this.blind, pace = top * (1 - 0.06 * this.fed) * (1 - 0.25 * this.hurt) * (1 - 0.35 * this.blind);
+    const follow = Math.min(pace, s.speed + (gap > keep ? Math.min(15, (gap - keep) * 0.4, Math.sqrt(5 * v.footing * (gap - keep))) : Math.max(-9, (gap - keep) * 0.8)));
     // Overtook it by accident: let it come past again.
     if (gap < -reach - 3 && this.move !== 'block') return { x: s.x + this.side * (wide + 1), speed: Math.max(0, s.speed - 7), hands: 1, hard: true };
     switch (this.move) {
@@ -233,7 +233,7 @@ export class Officer {
         cost += (weight * 45) / (0.3 + first);
         // Room to stop behind it, and a little more, since its brake lights are seen late.
         const spare = front - 2.5 - 0.13 * speed;
-        if (weight >= 1) limit = Math.min(limit, own + (spare > 0 ? Math.sqrt(2 * 4.5 * spare) : spare * 0.9));
+        if (weight >= 1) limit = Math.min(limit, own + (spare > 0 ? Math.sqrt(2 * 4.5 * v.footing * spare) : spare * 0.9));
       };
       for (const o of ctx.vehicles) {
         if (o === v || o.position.x * side < 0) continue;
@@ -265,7 +265,7 @@ export class Officer {
     const backing = v.velocity.dot(v.forward) < -0.5, look = Math.max(7, v.speed * 0.65 * hands), dx = X + (this.blind > 0.4 ? Math.sin(this.now * 2.3 + this.bias * 9) * this.blind * 1.6 : 0) - v.position.x, dz = (backing ? -look : look) * this.way;
     const l = Math.hypot(dx, dz), left = (dx * v.forward.z - dz * v.forward.x) / l, base = v.spec.frontAxle - v.spec.rearAxle;
     // No more than the tyres can hold: past that the nose only slides.
-    const most = Math.min(0.55, Math.atan((base * 7.5) / Math.max(20, v.speed * v.speed)) + 0.02);
+    const most = Math.min(0.55, Math.atan((base * 7.5 * v.footing) / Math.max(20, v.speed * v.speed)) + 0.02);
     // Slide the other way as the tail comes round.
     const slip = v.speed > 6 && !backing ? Math.asin(clamp((v.velocity.x * v.forward.z - v.velocity.z * v.forward.x) / v.speed, -0.9, 0.9)) : 0;
     const want = clamp(Math.atan((2 * base * left) / look), -most, most) + clamp(slip * 0.9, -0.4, 0.4), rate = 1.5 * dt;
@@ -275,7 +275,8 @@ export class Officer {
   private pedals(speed: number, hard: boolean, dt: number): void {
     const v = this.car, c = v.controls, now = v.velocity.z * this.way, a = (speed - now) * (hard ? 2.6 : 1.5);
     this.stillFor = v.speed < 1 ? this.stillFor + dt : 0;
-    this.push += clamp(clamp(a, -9, 6) - this.push, -45 * dt, 28 * dt);
+    const most = v.slick ? 0.8 * v.holds : 9;
+    this.push += clamp(clamp(a, -most, Math.min(6, most)) - this.push, -45 * dt, 28 * dt);
     if (speed < -0.1 && now < 0.6) { c.throttle = clamp(this.push / 5, -0.6, 0.6); c.brake = 0; return; }
     c.throttle = this.push > 0.1 ? Math.min(1, this.push / 5) : 0;
     c.brake = this.push < -0.4 ? Math.min(0.84, -this.push / 10) : speed < 0.2 ? 0.8 : 0;

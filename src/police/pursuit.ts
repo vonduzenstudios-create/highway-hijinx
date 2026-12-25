@@ -11,7 +11,7 @@ export interface Garage { add(ctx: GameContext, v: Vehicle): boolean; remove(ctx
 /** When each further car joins, in seconds of chase, and how many are sent in all. */
 const JOIN = [0, 16, 36], FLEET = 5;
 /** Metres past which they have lost sight of the car, and for how many seconds until they give up. */
-const SIGHT = 135, PATIENCE = 6;
+const CLEAR = 135, PATIENCE = 6;
 /** Seconds in which nobody gives up yet: a car stuck behind traffic is replaced by another. */
 const GRACE = 25;
 /** Standing within this many metres of a policeman for this long is an arrest. */
@@ -105,7 +105,7 @@ export class Pursuit {
     v.pilot = 'police'; v.dir = this.way; v.plate = Math.floor(ctx.random() * 32); v.dirt = ctx.random() * 0.25;
     const z = q.position.z - this.way * back, lead = ctx.vehicles.filter((o) => Math.abs(o.position.x - best) < 2.6 && (o.position.z - z) * this.way > 0 && (o.position.z - z) * this.way < 70);
     // In a hurry, but not into whoever drives there.
-    v.place(best, z, this.way > 0 ? 0 : Math.PI, Math.min(TOP, Math.max(30, q.speed + 8), ...lead.map((o) => o.speed + 5)));
+    v.place(best, z, this.way > 0 ? 0 : Math.PI, Math.min(TOP, Math.max(30 * Math.sqrt(q.footing), q.speed + 8), ...lead.map((o) => o.speed + 5)));
     if (!this.garage.add(ctx, v)) return false;
     this.officers.push(new Officer(v, q, this.way, ctx));
     this.sent++;
@@ -129,7 +129,7 @@ export class Pursuit {
     able.forEach((o, i) => { o.rank = i; });
     if (chasing) this.dispatch(ctx, dt, able, stopped);
     if (this.state === 'chase') this.direct(ctx, q, able, stopped);
-    const top = Math.max(SLOWEST, TOP - TIRE * this.clock), rush = RUSH * Math.max(0, 1 - this.clock / SPENT);
+    const top = Math.max(SLOWEST, TOP - TIRE * this.clock) * (0.4 + 0.6 * Math.min(1, q.footing / 0.9)), rush = RUSH * Math.max(0, 1 - this.clock / SPENT);
     for (const o of this.officers) {
       o.face ??= this.faces?.get(o.car) ?? null;
       if (this.state === 'escaped') { o.car.police!.siren = 0; o.move = 'close'; }
@@ -142,6 +142,8 @@ export class Pursuit {
 
   /** Reinforcements, giving up and arrests. */
   private dispatch(ctx: GameContext, dt: number, able: Officer[], stopped: boolean): void {
+    // Thick snow hides him sooner.
+    const SIGHT = Math.min(CLEAR, this.quarry!.weather.sight * 1.1);
     const seen = able.some((o) => o.gap < SIGHT), near = able.some((o) => Math.abs(o.gap) < REACH && o.car.speed < CRAWL + 2);
     const slow = this.quarry!.speed < CRAWL;
     const wanted = JOIN.reduce((n, t) => n + +(this.clock >= t), 0);
