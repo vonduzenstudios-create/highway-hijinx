@@ -149,8 +149,8 @@ export class DriverFigures {
     if (p.glasses) { glasses.state = 1; glasses.style = p.glasses; glasses.color = p.tint; fit(glasses, this.crowd.models[p.cast].glasses); }
     return {
       shown: { car: p.car, place: p.place.index, figure, frame: p.car.matrix, seat: new Vector3(), steer: 0, fired: -1, phone: false, fire: 0, fume: 0, glasses },
-      seat: new SeatedBody(), foot: new FootBody(p.quirk), face: new Face(1 + Math.floor(p.quirk * 1e6)), flesh: new Flesh(), flight: new Flight(),
-      wish: { look: null, tone: 1, guard: 0, stiff: 0, duck: 0, spare: 'wheel', bag: null, fired: 0, ...(p.place.index ? { mount: GLOVEBOX, ride: { hands: 'lap', side: p.place.side, front: p.place.front, grip: gripIn(p.car, p.place), stamp: 0, doze: false } } : {}) }, look: new Vector3(), bent: -1, met: false, rows: [],
+      seat: new SeatedBody(p.quirk), foot: new FootBody(p.quirk), face: new Face(1 + Math.floor(p.quirk * 1e6)), flesh: new Flesh(), flight: new Flight(),
+      wish: { look: null, tone: 1, guard: p.flinch.arms, stiff: 0, duck: 0, spare: 'wheel', bag: null, fired: 0, ...(p.place.index ? { mount: GLOVEBOX, ride: { hands: 'lap', side: p.place.side, front: p.place.front, grip: gripIn(p.car, p.place), stamp: 0, doze: false } } : {}) }, look: new Vector3(), bent: -1, met: false, rows: [],
     };
   }
 
@@ -162,17 +162,16 @@ export class DriverFigures {
     shown.steer = v.helm;
     if (p.state === 'seat') {
       const rider = b instanceof Rider ? b : null, ride = wish.ride, horn = !rider && v.controls.horn, doze = rider?.asleep ?? false;
-      const dazed = b.dazed(ctx), out = !p.conscious, dread = b.dread(ctx), scream = ctx.time < p.screamUntil;
+      const dazed = b.dazed(ctx), out = !p.conscious, dread = dazed ? 0 : b.dread(ctx), { flinch } = p, scream = ctx.time < p.screamUntil;
       wish.tone = out ? 0 : dazed ? 0.45 : doze ? 0.4 : 1;
-      // Arms come up only in the last instant, and only if they are not fighting the wheel.
-      wish.guard = !dazed && (dread > 0.8 || b.mood === 'brace') && b.steering !== 'swerve' ? 1 : 0;
-      wish.stiff = b.steering !== 'none' ? 1 : 0;
-      wish.duck = dazed ? 0 : dread;
+      // What they do about it is a matter of their own (flinch.ts); wish.guard is its arms.
+      wish.stiff = Math.max(b.steering !== 'none' ? 0.6 + 0.4 * p.quirk : 0, flinch.stiff);
+      wish.duck = Math.max(flinch.duck, 0.25 * dread * (1 - b.traits.nerve));
       wish.spare = b.distracted ? 'lap' : v.crashed && !dazed && b.injury > 0.12 ? 'head' : horn && b.steering === 'none' ? 'horn' : 'wheel';
-      if (rider && ride) { ride.hands = dazed ? 'lap' : rider.hands; ride.stamp = dazed ? 0 : rider.stamp; ride.doze = doze; if (ride.hands === 'handle' || ride.hands === 'dash') wish.stiff = 0.6; }
+      if (rider && ride) { ride.hands = dazed || flinch.reflex === 'freeze' ? 'lap' : rider.hands; ride.stamp = dazed ? 0 : rider.stamp; ride.doze = doze; if (rider.holding) wish.stiff = Math.max(wish.stiff, 0.6); }
       const g = p.gaze ?? b.gaze ?? p.aside;
       wish.look = g && !dazed ? v.toLocal(g, a.look) : null;
-      face.look = out ? 'out' : dazed ? 'dazed' : dread > 0.85 || (b.mood === 'brace' && !scream) ? 'brace' : scream || b.steering !== 'none' ? 'fear' : v.crashed ? (b.injury > 0.3 ? 'pain' : 'worried')
+      face.look = out ? 'out' : dazed ? 'dazed' : flinch.wince && !(scream && flinch.reflex === null) ? 'brace' : scream || b.steering !== 'none' ? 'fear' : v.crashed ? (b.injury > 0.3 ? 'pain' : 'worried')
         : b.mood === 'alert' ? 'alert' : b.mood === 'panic' ? 'fear' : horn ? 'angry' : doze ? 'out' : b.waiting > 6 ? (p.quirk > 0.5 ? 'worried' : 'angry') : 'calm';
       face.voice = out ? 0 : scream ? 1 : horn && b.waiting > 2 ? 0.8 : (rider ? rider.talks : p.talking) && !dazed ? 0.32 : 0;
       figure.matrix.copy(v.matrix);

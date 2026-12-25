@@ -28,7 +28,7 @@ describe('an airbag', () => {
   it.each([60, 150, 300])('catches the face and throws it back when the car stops at %i m/s²', async (stop) => {
     const sk = await skeleton(), car = new Vehicle(SPECS[0], 0), body = new SeatedBody(), pose = new Pose(), seat = new Vector3(...car.spec.seat), bag = fresh();
     car.place(0, 0, 0, 0);
-    const wish: SeatedWish = { look: null, tone: 1, guard: 0, stiff: 0, duck: 0, spare: 'wheel', bag: null, fired: 0 };
+    const wish: SeatedWish = { look: null, tone: 1, guard: [0, 0], stiff: 0, duck: 0, spare: 'wheel', bag: null, fired: 0 };
     let press = 0, deepest = -1, back = 1, first = -1;
     for (let t = -0.02; t < 0.4; t += 0.0025) {
       car.accel.set(0, 0, t < 0.07 ? -stop : 0);

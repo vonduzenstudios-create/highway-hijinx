@@ -78,6 +78,7 @@ export class DriverSystem implements System {
       if (dv <= 0.12) return;
       this.brains.get(v)?.onHit(ctx, dv, at);
       this.minds.get(v)?.forEach((r) => r.onHit(ctx, dv));
+      for (const p of [this.people.get(v), ...(this.riders.get(v) ?? [])]) if (p?.state === 'seat') p.flinch.hit(ctx.time, dv, { nerve: p.brain.traits.nerve, driving: !p.place.index });
     };
     ctx.events.on('driverReacted', (e) => { if (e.kind === 'brake' || e.kind === 'swerve') this.minds.get(e.vehicle)?.forEach((r) => r.thrownAbout(ctx, this.brains.get(e.vehicle)?.gaze ?? null)); });
     ctx.events.on('vehicleHit', (e) => hit(e.vehicle, e.impulse, e.point));
@@ -151,7 +152,10 @@ export class DriverSystem implements System {
     const random = mulberry(driver.quirk * 2 ** 32), seats = company(v.spec, random);
     if (!seats.length || this.people.size + this.passengers + seats.length > MAX_PEOPLE - 6) return;
     const minds = seats.map((p) => new Rider(b, p, random));
+    for (const m of minds) m.mates = minds.filter((o) => o !== m);
     this.minds.set(v, minds); this.riders.set(v, minds.map((m) => new Person(m, this.pick(random), random, m.place, driver)));
+    const all = [driver, ...this.riders.get(v)!].map((p) => p.flinch);
+    for (const f of all) f.mates = all.filter((o) => o !== f);
   }
   private get passengers(): number { let n = 0; for (const r of this.riders.values()) n += r.length; return n; }
 
