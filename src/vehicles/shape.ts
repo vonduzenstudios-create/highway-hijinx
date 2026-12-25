@@ -128,6 +128,7 @@ export const partId = (p: PartName) => PARTS.indexOf(p);
 export const Mat = {
   paint: 0, rubber: 1, plastic: 2, cabin: 3, seat: 4, lampHouse: 5, tail: 6, grille: 7, chrome: 8, steel: 9, plate: 10,
   inner: 11, cover: 12, drl: 13, projector: 14, amber: 15, mirror: 16, alloy: 17, hidden: 18, glass: 19, lens: 20, reflector: 21, dials: 22, screen: 23, beacon: 24,
+  soft: 25, hide: 26, trim: 27, gloss: 28, carpet: 29, lining: 30, print: 31, slats: 32, board: 33,
 } as const;
 
 /** Panes, as bits, matching Glass in vehicle.ts. */

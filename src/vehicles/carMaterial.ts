@@ -7,6 +7,7 @@ import { latticeFor, NX, NY } from './lattice';
 import { Mat, PARTS } from './shape';
 import type { VehicleSpec } from './spec';
 import { letter, liveryGlsl, SHEET_ROWS } from './policeCar';
+import { dashSheet, DIAL, SHEET, type Rect } from './sheet';
 import { MAX_DENTS, MAX_SPLATS, type Splat } from './vehicle';
 
 /**
@@ -114,7 +115,7 @@ void hhDeform(in vec3 p, in vec3 n, out vec3 P, out vec3 N) {
     float squash = clamp(.985 - min(min(s.x, s.y), s.z), 0., .8), hard = aInfo.y > 8.5 && aInfo.y < 9.5 || aInfo.y > 16.5 && aInfo.y < 17.5 ? .15 : 1.;
     vec3 T = normalize(abs(n.z) < .8 ? cross(n, vec3(0., 0., 1.)) : cross(n, vec3(1., 0., 0.))), U = cross(n, T);
     // Trim and padding inside follow the frame but do not crease, or the pieces would poke through one another.
-    bool padded = part == 0 && (aInfo.y > 2.5 && aInfo.y < 4.5 || aInfo.y > 21.5);
+    bool padded = part == 0 && (aInfo.y > 2.5 && aInfo.y < 4.5 || aInfo.y > 21.5) || aInfo.y > 24.5;
     float amp = padded ? 0. : squash * .19 * hard, h0 = 0.;
     vec3 q = p, nr = n;
     if (squash > 0.) {
@@ -249,6 +250,7 @@ flat in ivec2 vRow;
 #define hhRun texelFetch(uNodes, ivec2(${STATE + 6}, vRow.x), 0).xy
 #endif
 uniform sampler2D uPlates;
+uniform sampler2D uSheet; // what is written on the dashboard
 uniform vec4 uSize;    // half length, half width, wheel radius, clearance
 uniform vec3 uCab;     // height of the window sill, back and front end of the cabin
 uniform float uLivery; // 1 on police cars
@@ -268,7 +270,7 @@ float hhLine(float d, float w) { float e = min(fwidth(d), .03) * .75; return 1. 
 /** 1 while a pattern of this many cells per metre is wider than a pixel, falling to 0 as it gets too fine to draw. */
 float hhSeen(float perMetre) { return 1. - smoothstep(.25, .8, length(fwidth(vRest)) * perMetre); }
 float hhHex(vec2 p) { p.x *= 1.1547; p.y += mod(floor(p.x), 2.) * .5; p = abs(mod(p, 1.) - .5); return abs(max(p.x * 1.5 + p.y, p.y * 2.) - 1.); }
-float hhRough, hhMetal, hhCoat, hhFlake = 0.;
+float hhRough, hhMetal, hhCoat, hhFlake = 0., hhRoom = 1.; // hhRoom: share of the sky that reaches a place inside
 vec3 hhGlow = vec3(0.), hhBump = vec3(0.);
 /** Paint, juice, flour. Returns colour and cover; wet ones run down the side. */
 vec4 hhSplatter(vec3 p, vec3 n, out float wet) {
@@ -289,10 +291,30 @@ vec4 hhSplatter(vec3 p, vec3 n, out float wet) {
   return c;
 }
 ${liveryGlsl}
+/** Two directions along a surface, for patterns on the soft parts inside. */
+vec2 hhFlat(vec3 p, vec3 n) { n = abs(n); return n.y > max(n.x, n.z) ? p.xz : n.x > n.z ? p.zy : p.xy; }
+/** Threads along a seam: x metres along it, y metres to it. Returns thread, and the dip it lies in. */
+vec2 hhStitch(vec2 e) {
+  float seen = hhSeen(170.), d = abs(e.y), dip = 1. - smoothstep(.0, .0045, d);
+  float thread = (1. - smoothstep(.0008, .0014, abs(d - .0032))) * smoothstep(.0, .12, abs(fract(e.x * 150.) - .5) - .12);
+  return vec2(thread * seen, dip * hhSeen(60.));
+}
+/** The inside of a car comes in four schemes, by its number plate. */
+int hhScheme() { return uLivery > .5 ? 0 : int(mod(vState.w + .5, 4.)); }
+vec3 hhLeather() { int s = hhScheme(); return s == 0 ? vec3(.04, .041, .044) : s == 1 ? vec3(.145, .068, .034) : s == 2 ? vec3(.24, .235, .225) : vec3(.27, .2, .135); }
+float hhGrain(vec2 q) {
+  #ifdef HH_SIMPLE
+    return .5;
+  #else
+    float s = hhSeen(420.); return s < .01 ? .5 : mix(.5, smoothstep(.0, .35, hhCrack(q * 420.)), s);
+  #endif
+}
 float hhLampBit() { return (vRest.x > 0. ? 1. : 2.) * (vRest.z > 0. ? 1. : 4.); }
 `;
 
 const m = (k: keyof typeof Mat) => `${Mat[k]}`;
+/** Where a picture that fills `uv` lies in the sheet. */
+const at = ([x0, y0, x1, y1]: Rect) => `vec2(${x0.toFixed(5)}, ${y0.toFixed(5)}) + uv * vec2(${(x1 - x0).toFixed(5)}, ${(y1 - y0).toFixed(5)})`;
 /** Decides, per pixel, what the shell is made of. */
 const fragmentShell = /* glsl */ `
 {
@@ -306,7 +328,39 @@ const fragmentShell = /* glsl */ `
     case ${m('rubber')}: col = vec3(.012); hhRough = .42; break;
     case ${m('plastic')}: col = vec3(.022) * (.9 + .2 * mix(.5, hhH(floor(p.zy * 700.)), hhSeen(700.))); hhRough = .72; break;
     case ${m('cabin')}: col = vec3(.035, .034, .034); hhRough = .82; break;
-    case ${m('seat')}: { col = vec3(.045, .043, .042); float st = hhLine(fract(ax * 9.) - .5, .02); col *= 1. - .5 * st * hhSeen(30.); hhRough = .7; break; }
+    case ${m('soft')}: {
+      // Moulded skin, dark so that it does not shine in the windscreen.
+      float g = hhGrain(hhFlat(p, vRestN)); vec2 t = hhStitch(vEdge);
+      col = (hhScheme() == 2 ? vec3(.05, .051, .054) : vec3(.027, .026, .026)) * (.8 + .4 * g) * (1. - .45 * t.y); col = mix(col, hhScheme() == 0 ? vec3(.16) : hhLeather() * 1.5, t.x); hhRough = .74; break;
+    }
+    case ${m('hide')}: {
+      float g = hhGrain(hhFlat(p, vRestN) * .8); vec2 t = hhStitch(vEdge);
+      col = hhLeather() * (.82 + .36 * g) * (1. - .5 * t.y); col = mix(col, hhLeather() * 1.7 + .02, t.x); hhRough = .56; break;
+    }
+    case ${m('seat')}: {
+      // A soft middle with stitched folds between two bolsters. vEdge.y is negative in the middle.
+      float g = hhGrain(hhFlat(p, vRestN) * .8), mid = step(vEdge.y, 0.), fold = abs(fract(vEdge.x / .074) - .5) * .074; vec2 t = hhStitch(vEdge);
+      col = hhLeather() * (.84 + .32 * g); hhRough = .58;
+      float dip = (1. - smoothstep(0., .012, fold)) * mid, dots = 1. - smoothstep(.16, .3, length(fract(hhFlat(p, vRestN) * 120.) - .5));
+      col *= 1. - .5 * mid * dots * hhSeen(120.); col *= (1. - .45 * dip * hhSeen(30.)) * (1. - .5 * t.y); col = mix(col, hhLeather() * 1.7 + .02, t.x);
+      break;
+    }
+    case ${m('trim')}: {
+      if (hhScheme() == 1 || hhScheme() == 3) {
+        float w = hhNoise(vec3(p.x * 5., p.y * 90., p.z * 14.)) * .65 + hhNoise(vec3(p.x * 16., p.y * 330., p.z * 50.)) * .35 * hhSeen(200.) + .17 * (1. - hhSeen(200.));
+        col = mix(vec3(.045, .018, .008), vec3(.19, .085, .035), smoothstep(.25, .75, w)); hhRough = .3; hhCoat = 1.;
+      } else { float w = mix(.5, hhNoise(vec3(p.x * 9., p.y * 1100., p.z * 1100.)), hhSeen(700.)); col = vec3(.33, .34, .355) * (.85 + .3 * w); hhMetal = .9; hhRough = .36 + .1 * w; }
+      break;
+    }
+    case ${m('gloss')}: col = vec3(.005); hhRough = .12; hhCoat = 1.; break;
+    case ${m('carpet')}: col = (hhScheme() == 3 ? vec3(.1, .078, .055) : vec3(.04, .04, .043)) * (.6 + .8 * mix(.5, hhNoise(p * 420.), hhSeen(420.))); hhRough = .95; break;
+    case ${m('lining')}: col = vec3(.3, .29, .275) * (.93 + .14 * mix(.5, hhNoise(p * 600.), hhSeen(600.))); hhRough = .92; break;
+    case ${m('print')}: { vec3 c = texture2D(uSheet, vec2(vEdge.y, vEdge.x)).rgb; col = c * .35 + .004; hhGlow = c * c * hhRun.y * .5; hhRough = .32; break; }
+    case ${m('slats')}: { vec2 q = hhFlat(p, vRestN); float h = mix(.4, smoothstep(.2, .34, length(fract(q * 260.) - .5)), hhSeen(260.)); col = vec3(.03) * (.25 + .9 * h); hhRough = .75; break; }
+    case ${m('board')}: {
+      bool card = vEdge.y > 3.5; float w = hhNoise(p * (card ? vec3(6., 160., 6.) : vec3(26., 9., 1.6)));
+      col = card ? vec3(.3, .19, .1) * (.85 + .25 * w) : mix(vec3(.24, .15, .08), vec3(.36, .25, .15), w); if (card && abs(vEdge.x) < .026) col = vec3(.38, .29, .18); hhRough = .85; break;
+    }
     case ${m('lampHouse')}: {
       col = vec3(.05); hhMetal = .3; hhRough = .28;
       float e = -vEdge.y;
@@ -342,27 +396,22 @@ const fragmentShell = /* glsl */ `
     case ${m('cover')}: col = vec3(.018) * (.8 + .4 * hhNoise(p * vec3(2., 1., 9.))); hhRough = .78; skin = true; break;
     case ${m('mirror')}: col = vec3(.9); hhMetal = 1.; hhRough = .02; break;
     case ${m('dials')}: {
-      // Speed on the left, revs on the right, a dead car shows nothing but the needles at rest.
+      // Speed on the left, revs on the right. In a dead car the lights are out and the needles at rest.
       col = vec3(.006); hhRough = .25; hhCoat = 1.;
       vec2 run = hhRun;
-      vec2 uv = vec2(1. - vEdge.y, vEdge.x), q; bool rev = uv.x > .5; q = vec2((uv.x - (rev ? .75 : .25)) * 3., uv.y - .48);
-      float rr = length(q), an = atan(q.x, q.y) / 2.2, px = max(fwidth(uv.x) * 3., fwidth(uv.y));
-      float at = rev ? run.y * (.12 + .5 * fract(run.x / 13.)) : clamp(run.x / 62., 0., 1.); at = at * 2. - 1.;
-      float ticks = (1. - smoothstep(.012, .012 + px, abs(fract((an * .5 + .5) * 10. + .5) - .5) * rr * .44)) * step(.34, rr) * step(rr, .41) * step(abs(an), 1.02);
-      float ring = (1. - smoothstep(.004, .004 + px, abs(rr - .43))) * step(abs(an), 1.02);
-      vec2 nd = vec2(sin(at * 2.2), cos(at * 2.2)); float along = dot(q, nd), off = abs(q.x * nd.y - q.y * nd.x);
-      float needle = (1. - smoothstep(.009, .009 + px, off)) * step(-.05, along) * step(along, .37), hub = 1. - smoothstep(.05, .05 + px, rr);
-      hhGlow = (vec3(.75, .85, 1.) * (ticks + ring * .6) * .55 + vec3(1., .12, .03) * needle * 1.1) * mix(.05, 1., run.y); col = mix(col, vec3(.02), hub); hhGlow *= 1. - hub; break;
+      vec2 uv = vec2(1. - vEdge.y, vEdge.x), q; bool rev = uv.x > .5; q = vec2((uv.x - (rev ? .75 : .25)) * ${(1024 / 384).toFixed(4)}, uv.y - .5);
+      float rr = length(q), px = max(fwidth(uv.x) * 2.7, fwidth(uv.y));
+      float at = rev ? run.y * (.12 + .5 * fract(run.x / 13.)) : clamp(run.x / ${(DIAL.mph / 2.23694).toFixed(3)}, 0., 1.); at = at * 2. - 1.;
+      vec2 nd = vec2(sin(at * ${DIAL.swing}), cos(at * ${DIAL.swing})); float along = dot(q, nd), off = abs(q.x * nd.y - q.y * nd.x);
+      float needle = (1. - smoothstep(.007, .007 + px, off + max(along, 0.) * .012)) * step(-.05, along) * step(along, .37), hub = 1. - smoothstep(.045, .045 + px, rr);
+      vec3 pic = texture2D(uSheet, ${at(SHEET.dials)}).rgb;
+      col = mix(pic * .3, vec3(.02), hub); hhGlow = mix(pic * pic * .9, vec3(1.3, .16, .04), needle) * run.y * (1. - hub); if (run.y < .5 && needle > .5) col = vec3(.3, .03, .01); break;
     }
     case ${m('screen')}: {
       col = vec3(.004); hhRough = .12; hhCoat = 1.;
       #ifndef HH_LOOSE
-        float on = hhRun.y; vec2 uv = vec2(1. - vEdge.y, vEdge.x);
-        // A map: a wide road with the car on it, side streets, a bar along the bottom.
-        float road = 1. - smoothstep(.02, .035, abs(uv.x - .5 - .06 * sin(uv.y * 5.))), side = 1. - smoothstep(.008, .016, abs(uv.y - .62 + uv.x * .2));
-        vec3 pic = mix(vec3(.03, .045, .06), vec3(.09, .11, .13), side); pic = mix(pic, vec3(.1, .3, .75), road); pic = mix(pic, vec3(.9), 1. - smoothstep(.03, .04, length((uv - vec2(.5, .4)) * vec2(1.6, 1.))));
-        pic = mix(pic, vec3(.015), step(uv.y, .16)); float in_ = step(.03, min(min(uv.x, 1. - uv.x), min(uv.y, 1. - uv.y)));
-        hhGlow = pic * in_ * on * .8 * step(.0, 1. - vHurt.y * 8.);
+        vec2 uv = vec2(1. - vEdge.y, vEdge.x); vec3 pic = texture2D(uSheet, ${at(SHEET.screen)}).rgb;
+        hhGlow = pic * hhRun.y * .85 * step(.0, 1. - vHurt.y * 8.);
       #endif
       break;
     }
@@ -376,8 +425,15 @@ const fragmentShell = /* glsl */ `
     case ${m('hidden')}: col = vec3(.012); hhRough = .95; break;
   }
   // Both sheets of a pillar look alike from the seat, so it does not matter which of them wins.
+  bool inside = kind == ${m('cabin')} || kind == ${m('seat')} || kind == ${m('dials')} || kind == ${m('screen')} || kind > ${m('beacon')};
   bool lining = (vKind.x < .5 || p.y > uCab.x + .1) && p.z > uCab.y && p.z < uCab.z && p.y > uCab.x - .12 && (kind == ${m('inner')} || back && kind == ${m('paint')});
-  if (lining) { col = mix(vec3(.02), vec3(.3, .29, .275), smoothstep(uCab.x + .1, uCab.x + .14, p.y)); hhBump = vec3(0.); hhRough = .88; hhMetal = 0.; hhCoat = 0.; hhGlow = vec3(0.); hhFlake = 0.; }
+  if (lining) { col = mix(vec3(.02), vec3(.3, .29, .275), smoothstep(uCab.x + .1, uCab.x + .14, p.y)); inside = true; hhBump = vec3(0.); hhRough = .88; hhMetal = 0.; hhCoat = 0.; hhGlow = vec3(0.); hhFlake = 0.; }
+  if (inside) {
+    // Light comes in through the windows: little of it gets down to the floor, more onto what lies under the glass.
+    float h = smoothstep(uSize.w + .1, uCab.x + .12, p.y); vec3 n = normalize(vRestN) * (back ? -1. : 1.);
+    hhRoom = mix(.2, .72, h) * (.8 + .2 * n.y) + .22 * smoothstep(uCab.z - .75, uCab.z - .3, p.z) * h * max(0., n.y);
+  }
+  if (lining) {}
   else if (back) { col = kind == ${m('paint')} || kind == ${m('inner')} ? vPaint * .25 + .01 : col * .5; hhRough = .88; hhMetal = 0.; hhCoat = 0.; hhGlow = vec3(0.); hhFlake = 0.; }
   else if (skin || kind == ${m('plastic')} || kind == ${m('rubber')}) {
     // Panel gaps. The real gap is a few millimetres; from afar it fades instead of crawling.
@@ -406,13 +462,13 @@ const fragmentShell = /* glsl */ `
       } else hhRough = mix(hhRough, .9, hurt * .6);
     }
   }
-  if (hhSplats > 0 && !back && kind != ${m('lampHouse')} && kind != ${m('projector')} && kind != ${m('cabin')} && kind != ${m('seat')}) {
+  if (hhSplats > 0 && !back && kind != ${m('lampHouse')} && kind != ${m('projector')} && !inside) {
     float wet; vec4 sp = hhSplatter(p, normalize(vRestN), wet);
     col = mix(col, sp.rgb, sp.a); hhRough = mix(hhRough, mix(.9, .16, wet), sp.a); hhMetal *= 1. - sp.a; hhCoat = mix(hhCoat, wet, sp.a); hhFlake *= 1. - sp.a; hhGlow *= 1. - sp.a * .85;
   }
   // Road film along the sills, and soot where it has burnt.
   float film = vHurt.w * smoothstep(uSize.w + .55, uSize.w, p.y + .12 * hhNoise(p * 5.));
-  if (kind != ${m('lampHouse')} && kind != ${m('projector')}) { col = mix(col, vec3(.11, .1, .088), film * .55); hhRough = mix(hhRough, .92, film * .7); hhCoat *= 1. - film * .75; }
+  if (kind != ${m('lampHouse')} && kind != ${m('projector')} && !inside) { col = mix(col, vec3(.11, .1, .088), film * .55); hhRough = mix(hhRough, .92, film * .7); hhCoat *= 1. - film * .75; }
   if (vHurt.z > .001) {
     float s = clamp(vHurt.z * 2.2 - (1. - smoothstep(-.3, 1.2, p.z / uSize.x + .35 * hhNoise(p * 4.))) * 1.2, 0., 1.);
     col = mix(col, mix(vec3(.012), vec3(.13, .1, .08), hhNoise(p * 12.) * smoothstep(.6, 1., s)), s); hhRough = mix(hhRough, .96, s); hhMetal *= 1. - s; hhCoat *= 1. - s; hhGlow *= 1. - s;
@@ -486,6 +542,14 @@ function patchFragment(sh: WebGLProgramParametersWithUniforms, body: string): vo
         if (dot(b, b) > 1e-7 && c > -.99) { vec3 w = b + cross(v, b) + cross(v, cross(v, b)) / (1. + c); normal = normalize(normal - w); }
         if (hhFlake > 0.) { vec3 k = floor(vRest * 900.); float near = smoothstep(.0016, .0004, length(fwidth(vRest))); normal = normalize(normal + (vec3(hhHash(k), hhHash(k + 7.), hhHash(k + 13.)) - .5) * .05 * near * hhFlake); }
       }`)
+    .replace('#include <aomap_fragment>', `#include <aomap_fragment>
+      if (hhRoom < 1.) {
+        // Sunlight that has bounced about in the cabin is warm.
+        reflectedLight.indirectDiffuse = reflectedLight.indirectDiffuse * hhRoom + diffuseColor.rgb * vec3(.62, .58, .52) * hhRoom; reflectedLight.indirectSpecular *= hhRoom * .8;
+        #ifdef USE_CLEARCOAT
+          clearcoatSpecularIndirect *= hhRoom * .8;
+        #endif
+      }`)
     .replace('#include <opaque_fragment>', '// A glint on something thinner than a pixel turns into a row of white dots. Far away, no glint outshines white paint.\nif (!hhBroken(vec4(outgoingLight, 1.))) outgoingLight = min(outgoingLight, hhGlow + mix(90., 1.6, smoothstep(6., 22., vViewPosition.z)));\n#include <opaque_fragment>')
     .replace('#include <lights_physical_fragment>', '#include <lights_physical_fragment>\n#ifdef USE_CLEARCOAT\n material.clearcoat *= hhCoat;\n#endif');
 }
@@ -506,7 +570,7 @@ const glassLook = (inside: boolean) => new MeshPhysicalMaterial({ side: inside ?
 let plates: CanvasTexture | null = null;
 
 const sizes = (s: VehicleSpec): Record<string, IUniform> => ({
-  uSize: { value: new Vector4(s.length / 2, s.width / 2, s.wheelRadius, s.clearance) }, uPlates: { value: (plates ??= plateTexture()) },
+  uSize: { value: new Vector4(s.length / 2, s.width / 2, s.wheelRadius, s.clearance) }, uPlates: { value: (plates ??= plateTexture()) }, uSheet: { value: dashSheet() },
   uCab: { value: new Vector3(s.beltY, s.sideGlassEnd - 0.15, s.cowl + 0.25) }, uLivery: { value: s.look === 'police' ? 1 : 0 },
 });
 

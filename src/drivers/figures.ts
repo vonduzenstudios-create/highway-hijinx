@@ -1,5 +1,5 @@
 import {
-  BoxGeometry, type BufferGeometry, Color, CylinderGeometry, DynamicDrawUsage, Group, InstancedMesh, Matrix4, MeshStandardMaterial, Quaternion, SphereGeometry,
+  BoxGeometry, BufferAttribute, type BufferGeometry, Color, CylinderGeometry, DynamicDrawUsage, ExtrudeGeometry, Group, InstancedMesh, Matrix4, MeshStandardMaterial, Quaternion, Shape,
   TorusGeometry, Vector3, type PerspectiveCamera,
 } from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
@@ -51,11 +51,37 @@ interface Actor {
 
 const plastic = (color: number, roughness: number) => new MeshStandardMaterial({ color, roughness });
 
+/** The steering wheel: padded rim with thumb rests, three spokes with switches, and the cover over the airbag. */
 function wheelGeometry(): BufferGeometry {
-  const r = WHEEL.radius, spoke = (a: number) => new BoxGeometry(r * 0.72, 0.034, 0.014).translate(r * 0.58, 0, 0.006).rotateZ(a);
-  const hub = new SphereGeometry(0.068, 14, 8).scale(1, 0.92, 0.42).translate(0, 0, 0.008);
-  const column = new CylinderGeometry(0.036, 0.045, 0.2, 14).rotateX(Math.PI / 2).translate(0, 0, 0.11);
-  return mergeGeometries([new TorusGeometry(r, 0.0155, 8, 32), spoke(-0.12), spoke(Math.PI + 0.12), spoke(-Math.PI / 2), hub, column])!;
+  const r = WHEEL.radius, parts: BufferGeometry[] = [];
+  const put = (g: BufferGeometry, grey: number) => {
+    const n = g.index ? g.toNonIndexed() : g, c = new Float32Array(n.attributes.position.count * 3).fill(grey);
+    n.setAttribute('color', new BufferAttribute(c, 3)); n.deleteAttribute('uv'); parts.push(n);
+  };
+  /** A plate with round corners and a soft edge, facing the driver. */
+  const pad = (w: number, h: number, round: number, deep: number, soft: number) => {
+    const s = new Shape(), x = w / 2 - soft, y = h / 2 - soft, q = Math.min(round, x, y);
+    s.moveTo(-x + q, -y).lineTo(x - q, -y).quadraticCurveTo(x, -y, x, -y + q).lineTo(x, y - q).quadraticCurveTo(x, y, x - q, y).lineTo(-x + q, y).quadraticCurveTo(-x, y, -x, y - q).lineTo(-x, -y + q).quadraticCurveTo(-x, -y, -x + q, -y);
+    return new ExtrudeGeometry(s, { depth: deep, bevelSize: soft, bevelThickness: soft, bevelSegments: 2, curveSegments: 5 }).translate(0, 0, -deep);
+  };
+  const rim = new TorusGeometry(r, 0.0165, 10, 48), at = rim.attributes.position;
+  // Thicker where the thumbs lie, at ten to two.
+  for (let i = 0; i < at.count; i++) {
+    const x = at.getX(i), y = at.getY(i), a = Math.atan2(y, Math.abs(x)), k = 1 + 0.22 * Math.exp(-(((a - 0.45) / 0.16) ** 2)), l = Math.hypot(x, y);
+    at.setXYZ(i, (x / l) * (r + (l - r) * k), (y / l) * (r + (l - r) * k), at.getZ(i) * k);
+  }
+  rim.computeVertexNormals(); put(rim, 0.03);
+  for (const k of [1, -1]) {
+    put(pad(0.115, 0.038, 0.012, 0.01, 0.004).translate(k * 0.115, -0.004, 0.014), 0.025);
+    put(pad(0.05, 0.026, 0.008, 0.004, 0.002).translate(k * 0.099, -0.004, 0.002), 0.008);
+    for (const [x, y] of [[-0.012, 0.005], [0.012, 0.005], [0, -0.007]]) put(new BoxGeometry(0.012, 0.0035, 0.002).translate(k * 0.099 + x, y - 0.004, -0.0045), 0.42);
+  }
+  put(pad(0.036, 0.1, 0.012, 0.01, 0.004).translate(0, -0.12, 0.014), 0.3);
+  put(pad(0.158, 0.124, 0.045, 0.022, 0.012).translate(0, -0.008, 0.012), 0.035);
+  put(new CylinderGeometry(0.0205, 0.0205, 0.003, 24).rotateX(Math.PI / 2).translate(0, 0, -0.0215), 0.55);
+  put(new CylinderGeometry(0.0165, 0.0165, 0.003, 24).rotateX(Math.PI / 2).translate(0, 0, -0.0225), 0.012);
+  put(new CylinderGeometry(0.036, 0.045, 0.2, 14).rotateX(Math.PI / 2).translate(0, 0, 0.11), 0.02);
+  return mergeGeometries(parts)!;
 }
 
 /** Draws everyone: in the seat with a wheel and airbag in front of them, or out on the road. */
@@ -74,7 +100,7 @@ export class DriverFigures {
     const mesh = (g: BufferGeometry, m: MeshStandardMaterial) => {
       const o = new InstancedMesh(g, m, MAX_PEOPLE); o.count = 0; o.frustumCulled = false; o.instanceMatrix.setUsage(DynamicDrawUsage); this.group.add(o); return o;
     };
-    this.wheels = mesh(wheelGeometry(), plastic(0x0c0c0e, 0.55));
+    this.wheels = mesh(wheelGeometry(), new MeshStandardMaterial({ vertexColors: true, roughness: 0.52 }));
     this.phones = mesh(new BoxGeometry(0.072, 0.15, 0.009), plastic(0x08080a, 0.25));
     this.bags = new Bags(this.group, 40); this.glasses = new Opticians(this.group, MAX_PEOPLE);
     this.group.add(this.crowd.group);

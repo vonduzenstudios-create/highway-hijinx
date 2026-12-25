@@ -40,6 +40,8 @@ export const quality = {
   deep: Infinity,
   /** How much sooner cars switch to their plainer shapes. 2 is at half the distance. Above 1, only one is drawn in full detail at once. */
   cars: 1,
+  /** Every how many frames a mirror is drawn anew. */
+  mirrors: 1,
 };
 
 /**

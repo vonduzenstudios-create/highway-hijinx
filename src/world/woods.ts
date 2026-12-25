@@ -73,6 +73,8 @@ export class Woods {
   /** On a drive every tree stands wherever its copy nearest to the camera would be. */
   endless = false;
   private grass = { uCam: { value: new Vector3() } };
+  /** 1 draws the pictures of near trees too, for a view that leaves out the models. */
+  private flat: IUniform<number> = { value: 0 };
 
   async init(ctx: GameContext): Promise<void> {
     const [bark, oak, ash, pine] = await Promise.all([loadSurface('bark'), loadTexture('leaf_oak.webp'), loadTexture('leaf_ash.webp'), loadTexture('leaf_pine.webp')]);
@@ -98,6 +100,15 @@ export class Woods {
     this.grass.uCam.value.copy(camera);
     // At speed the choice may lag a few trees behind, or it would be made anew every frame.
     if (camera.distanceToSquared(this.seen) > (this.endless ? 144 : 16) || this.wants !== this.wish) this.arrange(camera);
+  }
+
+  private away: Object3D[] = [];
+  /** Lightens the woods for a small picture: no grass, and every tree flat. */
+  mirrored(on: boolean): void {
+    this.flat.value = on ? 1 : 0;
+    if (on) { this.away = [...this.wood, ...this.leaves, this.meadow.group, this.lawn.group].filter((o) => o.visible); for (const o of this.away) o.visible = false; return; }
+    for (const o of this.away) o.visible = true;
+    this.away = [];
   }
 
   private get wish(): string { return `${quality.trees} ${quality.shade} ${quality.deep} ${this.endless}`; }
@@ -213,9 +224,9 @@ export class Woods {
     const sheetUv = `vSheet = vec2((float(hhK) + (fract(aLook.w) > .25 ? 1. - uv.x : uv.x) * .996 + .002) / ${n}., uv.y);`;
     const m = new MeshStandardMaterial({ map: sheets[0].texture, roughness: 0.8, alphaTest: 0.5, alphaToCoverage: true, side: DoubleSide });
     m.onBeforeCompile = (sh) => {
-      Object.assign(sh.uniforms, uniforms);
-      sh.vertexShader = sh.vertexShader.replace('#include <common>', `#include <common>\n${attrs} varying vec3 vTint; varying float vFlip;`)
-        .replace('#include <beginnormal_vertex>', `${place('cameraPosition - aAt.xyz', 'aOn')} vec3 objectNormal = hhD; vRt = hhRt; vTint = aLook.rgb; vFlip = fract(aLook.w) > .25 ? -1. : 1.; ${sheetUv}`)
+      Object.assign(sh.uniforms, uniforms, { uFlat: this.flat });
+      sh.vertexShader = sh.vertexShader.replace('#include <common>', `#include <common>\n${attrs} uniform float uFlat; varying vec3 vTint; varying float vFlip;`)
+        .replace('#include <beginnormal_vertex>', `${place('cameraPosition - aAt.xyz', 'max(aOn, uFlat)')} vec3 objectNormal = hhD; vRt = hhRt; vTint = aLook.rgb; vFlip = fract(aLook.w) > .25 ? -1. : 1.; ${sheetUv}`)
         .replace('#include <begin_vertex>', '');
       sh.fragmentShader = sh.fragmentShader.replace('#include <common>', '#include <common>\n uniform sampler2D uSheet; varying vec2 vSheet; varying vec3 vRt; varying vec3 vTint; varying float vFlip;')
         .replace('#include <map_fragment>', `vec4 hhC = texture2D(map, vSheet), hhS = texture2D(uSheet, vSheet); vec3 hhT = hhC.rgb / max(hhC.a, .05); hhT *= hhT;

@@ -43,6 +43,8 @@ export class Graphics {
   readonly card: string;
   /** Shortest time in milliseconds between two frames, when someone holds them back. Waiting is not slowness. */
   period = 0;
+  /** Small extra pictures, like those in a car's mirrors: put in place before the main one, taken after it. */
+  mirrors: { place(camera: PerspectiveCamera): void; render(r: WebGLRenderer, camera: PerspectiveCamera, height: number): void } | null = null;
 
   constructor(canvas: HTMLCanvasElement, private opts: GraphicsOptions = {}) {
     patchChunks();
@@ -129,6 +131,7 @@ export class Graphics {
     const q = LEVELS[l];
     quality.level = l;
     for (const k of ['trees', 'grass', 'shade', 'deep', 'cars'] as const) quality[k] = q[k];
+    quality.mirrors = 1;
     simplify(q.simple); setSlant(q.slant); this.post.simple = q.simple;
     this.rescale(1);
     this.shadowSize = this.opts.shadowSize ?? q.shadows;
@@ -146,16 +149,16 @@ export class Graphics {
 
   /**
    * What to give up on slower graphics cards, least missed first, and the frame time in milliseconds that calls for it.
-   * Above 30 frames a second only the first few are used. The low level has already given up all but sharpness.
+   * Above 30 frames a second only the first few are used. The low level has already given up all but sharpness and fresh mirrors.
    */
   private sacrifices(): [number, () => void][] {
-    if (quality.level === 'low') return [0.9, 0.8, 0.7, 0.6].map((share) => [22, () => this.rescale(share)]);
+    if (quality.level === 'low') return [[22, () => { quality.mirrors = 2; }], ...[0.9, 0.8, 0.7, 0.6].map((share): [number, () => void] => [22, () => this.rescale(share)])];
     const shadows = (n: number) => { this.shadowSize = Math.min(this.shadowSize, n); };
     const scenery = (trees: number, grass: number) => { quality.trees = Math.min(quality.trees, trees); quality.grass = Math.min(quality.grass, grass); };
     return [
       [22, () => shadows(2048)],
       [22, () => this.rescale(0.87)],
-      [31, () => { scenery(32, 0.6); this.post.samples = Math.min(this.post.samples, 2); }],
+      [31, () => { quality.mirrors = 2; scenery(32, 0.6); this.post.samples = Math.min(this.post.samples, 2); }],
       [31, () => this.rescale(0.77)],
       [31, () => { scenery(20, 0.3); this.post.ambientOcclusion = false; }],
       [31, () => this.rescale(0.67)],
@@ -188,8 +191,10 @@ export class Graphics {
     // The road stays put while it bends, so the sky turns instead.
     if (this.sky) this.sky.rotation.y = -heading();
     if (!this.envDone) { this.envDone = true; this.captureSurroundings(); }
-    if (alone || !this.opts.adaptive) { this.post.render(this.scene, this.camera); return; }
+    this.mirrors?.place(this.camera);
+    const all = () => { this.post.render(this.scene, this.camera); this.mirrors?.render(this.renderer, this.camera, this.post.drawn.h); };
+    if (alone || !this.opts.adaptive) { all(); return; }
     this.adapt();
-    this.clock.around(() => this.post.render(this.scene, this.camera));
+    this.clock.around(all);
   }
 }
