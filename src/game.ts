@@ -7,6 +7,8 @@ import { Burning, type BurningFrame } from './fx/burning';
 import { Effects } from './fx/effects';
 import { Graphics, type GraphicsOptions } from './graphics/graphics';
 import { quality } from './graphics/quality';
+import { Home } from './home/home';
+import { BRAND, CLICKED, Shop } from './home/standin';
 import { Pursuit } from './police/pursuit';
 import { H, PhysicsWorld } from './physics/world';
 import { RoundSystem } from './round/round';
@@ -54,6 +56,7 @@ export class Game {
   readonly mirrors: Mirrors;
   /** The map in the dashboards. */
   readonly gps = gps();
+  readonly shop = new Shop();
   readonly catalog = CATALOG;
   readonly police = POLICE;
   /** Everything big that can come down the road. */
@@ -100,6 +103,20 @@ export class Game {
     for (const s of this.systems) await s.init?.(s === this.effects ? hears(this.stage.effects) : s === this.audio ? hears(this.stage.audio) : this.ctx);
   }
 
+  /** Builds his place and gets its shaders ready. Needs the picture's size, and leaves the road on screen. */
+  async furnish(): Promise<void> {
+    const { round, ctx, gfx, player } = this;
+    if (!round.enabled) return;
+    const home = new Home(round.figure!, {
+      shop: this.shop, brand: BRAND, clicked: CLICKED, player, stage: (s) => { gfx.stage = s; },
+    }, ctx);
+    await home.load();
+    gfx.draw(true); // the surroundings are photographed with the first picture of the road
+    home.warm(ctx, gfx.renderer, () => { this.environment.render(ctx); gfx.draw(true); });
+    this.environment.render(ctx); gfx.draw(true);
+    round.home = home;
+  }
+
   /** Advances game time without drawing. */
   simulate(dt: number): number {
     const c = this.ctx, t0 = performance.now();
@@ -119,10 +136,21 @@ export class Game {
   /** One displayed frame. */
   frame(realDt: number, draw = true): void {
     // The world holds its breath during the instant replay, and recorded frames are drawn instead.
+    if (this.round.away) { this.indoors(realDt, draw); return; }
     const step = this.round.replaying ? this.round.replay(this.ctx, realDt) : this.simulate(realDt * this.ctx.timeScale);
     for (const s of this.systems) s.render?.(this.ctx, step, realDt);
     this.seat(realDt);
     if (draw) this.gfx.draw();
+  }
+
+  /** A frame of his nights at home. The highway waits, so only he, the camera and the sound go on. */
+  private indoors(dt: number, draw: boolean): void {
+    const c = this.ctx, home = this.round.home!;
+    this.player.render(c, 0, dt); this.round.render(c, 0, dt);
+    if (this.round.home!.place !== 'room') this.environment.render(c);
+    this.audio.render(c, dt);
+    this.mirrors.car = null;
+    if (draw && !home.still) this.gfx.draw();
   }
 
   /** Whose mirrors and GPS to look at: those of the car the player drives, or of the driver whose eyes the replay borrows. */

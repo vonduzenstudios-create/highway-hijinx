@@ -285,6 +285,8 @@ export class Figure {
   /** Takes the bag off his back and puts it on the passenger seat of a car, or back on. */
   stow(car: Vehicle | null): void { this.ride = car; this.bag.visible = !car; this.parcel.visible = !!car; this.load(); }
   private ride: Vehicle | null = null;
+  /** With or without the bag, for when he is at home. */
+  set packed(on: boolean) { this.bag.visible = on; }
 
   private load(): void {
     if (!this.ride) return;

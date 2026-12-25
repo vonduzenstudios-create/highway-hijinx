@@ -14,12 +14,13 @@ import { bustChance, isCaught, RoundRules } from './rules';
 import { Runner, type Trunk } from './runner';
 import { Vanish } from './vanish';
 import { BURNS_FOR, Witness } from './incident';
+import type { Home } from '../home/home';
 import { planReplay, Replay, type Eyes } from './replay';
 import { revealShot, smooth, SUN, type Shot, type View } from './shots';
 import { Tape, type Stage } from './tape';
 
-/** `aftermath` is the instant replay and the flight back to the bridge. */
-export type Phase = 'play' | 'aftermath' | 'getaway' | 'drive' | 'arrest' | 'vanish';
+/** `home` is his evening at the computer and the way back to the bridge, `aftermath` the instant replay and the flight back to the bridge. */
+export type Phase = 'home' | 'play' | 'aftermath' | 'getaway' | 'drive' | 'arrest' | 'vanish';
 
 /** What the round needs from the rest of the game. */
 export interface RoundHost extends Stage {
@@ -78,6 +79,9 @@ export class RoundSystem implements System {
   private vanish: Vanish | null = null;
   /** The player at the wheel. Until there is one, the round ends with the getaway. */
   drive: DriveAct | null = null;
+  /** His place, where a game begins and every round ends. Without one the next round starts at once. */
+  home: Home | null = null;
+  private passAsked = false;
   /** What is on stage once the replay is over. */
   private act: Act | null = null;
   /** The police are after him this round. */
@@ -89,6 +93,9 @@ export class RoundSystem implements System {
 
   /** While true the simulation stands still and `replay` supplies the picture. */
   get replaying(): boolean { return !!this.show; }
+
+  /** He is at home: the highway stands still, out of sight and hearing. */
+  get away(): boolean { return this.phase === 'home' && this.home!.place !== 'road'; }
 
   get cinematic(): boolean { return this.phase !== 'play'; }
 
@@ -119,6 +126,7 @@ export class RoundSystem implements System {
     e.on('wheelDetached', () => { r.tally.wheels++; });
     addEventListener('keydown', (k) => {
       if (k.repeat) return;
+      if (this.phase === 'home') { if (k.code === 'Space') this.skipAsked = true; else if (k.code === 'Enter') this.passAsked = true; return; }
       // In the replay Space goes to the next shot and Enter past all of them.
       if (this.cinematic && k.code === 'Space' && this.show) this.stepAsked = true;
       else if (this.cinematic && (k.code === 'Space' || k.code === 'Enter')) this.skipAsked = true;
@@ -129,12 +137,47 @@ export class RoundSystem implements System {
 
   /** Straight to a fresh road. */
   next(ctx: GameContext): void {
+    if (this.phase === 'home') return;
+    if (this.cinematic) this.number++;
+    this.renew(ctx);
+    this.ready(ctx);
+  }
+
+  /** Everything swept away: new traffic, nothing remembered. */
+  private renew(ctx: GameContext): void {
     this.act?.clear(); this.act = null; this.figure!.headless = false; this.figure!.stow(null);
     this.endReplay(ctx);
     this.host.restart();
     this.tape.clear(); this.witness.clear(); this.reveal = null;
     this.rules.start(); this.ruined.clear();
-    if (this.cinematic) this.number++;
+    this.home?.clear();
+  }
+
+  /** Home, to shop. `opening` is the very first evening, when he does it all by himself. */
+  goHome(ctx: GameContext, opening: boolean): void {
+    const c = ctx.camera;
+    if (this.phase === 'play') this.playFov = c.fov;
+    this.renew(ctx);
+    this.host.player.enabled = false; c.fov = this.playFov; this.view.up = undefined;
+    this.set(ctx, 'home');
+    this.hud!.report(null); this.hud!.say(''); this.hud!.driving(false); this.hud!.cinematic(true); this.hud!.home(true);
+    this.veil = 1; this.skipAsked = this.passAsked = this.stepAsked = this.nextAsked = false;
+    this.home!.start(ctx, opening);
+  }
+
+  private night(ctx: GameContext, dt: number, skip: boolean): void {
+    const h = this.home!;
+    if (this.passAsked) h.skipAll(ctx); else if (skip) h.skip(ctx);
+    this.passAsked = false;
+    h.update(ctx, dt, this.view);
+    this.hud!.home(true, h.shopping);
+    if (h.done) { h.settle(); this.hud!.home(false); this.ready(ctx); return; }
+    this.apply(ctx, this.view, h.shake);
+    this.veil = Math.max(0, this.veil - dt / DIP, h.dark);
+  }
+
+  /** At the rail, with things to throw. */
+  private ready(ctx: GameContext): void {
     this.set(ctx, 'play');
     const p = this.host.player;
     p.enabled = p.armed = true;
@@ -263,9 +306,10 @@ export class RoundSystem implements System {
   private finish(ctx: GameContext, busted: boolean): void {
     this.veil = 1;
     const unseen = busted && !this.act!.told;
-    if (busted) this.number = 0;
+    this.number = busted ? 1 : this.number + 1;
     this.act!.clear(); this.act = null;
-    this.next(ctx);
+    if (this.home) { this.goHome(ctx, false); return; }
+    this.renew(ctx); this.ready(ctx);
     if (unseen) { this.hud!.say('Busted! Back to round 1.'); this.hintUntil = ctx.time + 3.5; }
   }
 
@@ -279,6 +323,7 @@ export class RoundSystem implements System {
     const dt = Math.min(0.1, realDt), skip = this.skipAsked, ask = this.nextAsked;
     this.skipAsked = this.nextAsked = false;
     if (this.phase === 'play') this.play(ctx, dt, ask);
+    else if (this.phase === 'home') this.night(ctx, dt, skip);
     else if (this.phase === 'aftermath') this.tour(ctx, dt, skip);
     else this.escape(ctx, dt, skip);
     if (this.phase === 'play') {

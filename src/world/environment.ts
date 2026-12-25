@@ -187,7 +187,7 @@ export class Environment implements System {
   private terrain(m: Materials): void {
     const half = PERIOD / 2;
     for (const s of [-1, 1]) {
-      const xs = [0, 0.7, 1.6, 3, 5, 7.5, 10, 13, 16, 19, 22, 26, 30, 34, 38, 42, 50, 60, 74, 90, 115, 140, 180, 220, 290, 360, 480, 600].map((d) => RAIL_X + 0.35 + d);
+      const xs = [0, 0.7, 1.6, 3, 5, 7.5, 10, 13, 16, 19, 22, 26, 30, 34, 38, 42, 50, 54, 58, 60, 74, 86, 90, 115, 140, 180, 220, 290, 360, 480, 600].map((d) => RAIL_X + 0.35 + d);
       const piece = (from: number, to: number) => {
         const zs = [from], pos: number[] = [], idx: number[] = [];
         for (let z = from; z < to;) zs.push(z = Math.min(to, z + (z < -120 || z >= 120 ? 18.75 : z >= -40 && z < 40 ? 1.25 : 5)));

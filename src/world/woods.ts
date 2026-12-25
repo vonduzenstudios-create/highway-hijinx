@@ -10,6 +10,7 @@ import { loadSurface, loadTexture } from '../graphics/surfaces';
 import { quality } from '../graphics/quality';
 import { NOISE, NOISE_MAP, WOODS_EDGE } from './materials';
 import { BRIDGE, groundHeight, PERIOD, RAIL_X, wave, wrap } from './road';
+import { inYard, YARD } from './yard';
 import { growTree, KINDS, type TreeModel } from './treeGen';
 
 /** Most trees of one kind drawn in full at once. How near they must be is `quality.trees`. */
@@ -32,7 +33,7 @@ export function terrainHeight(x: number, z: number): number {
   // The cross road runs level through the rise, in a dip that widens as the sides get higher, and ends over a crest.
   const cut = Math.min(1, Math.max(0, (18 + far * 0.7 - Math.abs(wrap(z))) / (11 + far * 0.7))) * Math.min(1, Math.max(0, (196 - ax) / 36));
   if (ax > BRIDGE.reach - 1 && cut > 0) y += (Math.min(y, BRIDGE.deck - 0.06) - y) * cut;
-  return y;
+  return y + (YARD.y - y) * inYard(x, z);
 }
 
 /** The woods are planted from here on for one PERIOD; what stands further off only closes the view from the bridge. */
@@ -148,6 +149,9 @@ export class Woods {
     }
     // Close the view where the road runs out.
     for (let i = 0; i < 700; i++) add((r() < 0.5 ? -1 : 1) * (RAIL_X + 6 + r() * 130), END - r() * 330, 5, 0.9 + r() * 0.5, kindAt(i, 0));
+    // Felled last, so that every other tree stands where it always stood.
+    this.trees = this.trees.filter((t) => inYard(t.x, t.z) < 0.4);
+    for (let i = this.trunks.length; i-- > 0;) if (inYard(this.trunks[i].x, this.trunks[i].z) >= 0.4) this.trunks.splice(i, 1);
   }
 
   private model(m: TreeModel, bark: Texture, leaf: Texture, kind: string): void {
@@ -328,7 +332,7 @@ export class Woods {
           float d = abs(q.x) - ${(RAIL_X + 1).toFixed(3)}; if (d <= 0.) return 0.;
           float hills = 5.6 * (1. - exp(-(d * d) / 160.)) + (d > 12. ? sin(q.x * .05 + 1.) * cos(q.y * ${wave(9).toFixed(7)}) * min(1., (d - 12.) / 30.) * 1.2 : 0.);
           float up = clamp((abs(q.x) - 21.) / 12., 0., 1.), o = max(0., abs(hhWrap(q.y)) - ${(BRIDGE.halfWidth + 1).toFixed(2)});
-          return max(hills, ${(BRIDGE.deck - 0.06).toFixed(3)} * up * up * (3. - 2. * up) * exp(-(o * o) / 60.));
+          return mix(max(hills, ${(BRIDGE.deck - 0.06).toFixed(3)} * up * up * (3. - 2. * up) * exp(-(o * o) / 60.)), ${YARD.y.toFixed(3)}, hhYard(vec2(q.x, hhWrap(q.y))));
         }`)
         .replace('#include <begin_vertex>', /* glsl */ `
           // Every patch has the same tufts, so turn it by its place to hide that.
@@ -339,7 +343,7 @@ export class Woods {
           float hhFoot = smoothstep(1.6, .3, hhEdge) * step(.5, hhN(hhQ * .8));
           float hhH = (.07 + .16 * aSeed.z * hhPatch + .50 * hhFoot * aSeed.z + .26 * smoothstep(3., 9., hhEdge) * hhPatch * aSeed.w * aSeed.z) * step(0., hhEdge);
           hhH *= step(aSeed.w, mix(1., .35, hhW)) * smoothstep(${SIDE / 2}., ${(SIDE * 0.36).toFixed(1)}, length(hhQ - uCam.xz));
-          hhH *= step(${(BRIDGE.halfWidth + 0.5).toFixed(2)}, max(abs(hhWrap(hhQ.y)), step(abs(hhQ.x), 24.) * 99.)) * step(abs(hhQ.x), 125.);
+          hhH *= step(${(BRIDGE.halfWidth + 0.5).toFixed(2)}, max(abs(hhWrap(hhQ.y)), step(abs(hhQ.x), 24.) * 99.)) * step(abs(hhQ.x), 125.) * (1. - hhBuilt(hhQ));
           float hhA = aSeed.w * 6.283, hhCs = cos(hhA), hhSn = sin(hhA);
           vec3 transformed = vec3(position.x * hhCs - position.z * hhSn, position.y, position.x * hhSn + position.z * hhCs) * vec3(1.25, 1., 1.25) * vec3(.35 + hhH, hhH, .35 + hhH);
           transformed.xz += vec2(sin(uTime * 1.7 + hhQ.x * .4 + hhQ.y * .25), cos(uTime * 1.3 + hhQ.y * .5)) * .10 * hhH * aTip * aTip;

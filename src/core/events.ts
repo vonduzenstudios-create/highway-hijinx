@@ -3,6 +3,9 @@ import type { Item } from '../throwing/item';
 import type { PartName } from '../vehicles/shape';
 import type { GlassPane, Vehicle, Wheel } from '../vehicles/vehicle';
 
+/** What can be heard at his place. */
+export type Household = 'click' | 'chair' | 'step' | 'bounce' | 'snore' | 'bell' | 'door' | 'box' | 'bicycle' | 'brake' | 'stand';
+
 /**
  * Everything one module may want to tell the others. Modules never call each other's insides;
  * they emit and listen here. Vectors are only valid during the call: clone to keep them.
@@ -69,8 +72,12 @@ export interface GameEvents {
   pursuit: { state: 'chase' | 'escaped' | 'caught'; units: number };
   /** The GPS in the player's car warns of police ahead. `position` is the dashboard. */
   policeReported: { position: Vector3 };
-  /** The round moved on: throwing, the camera's look at the damage, the character's escape, the player at the wheel, the police getting him. */
-  roundPhase: { phase: 'play' | 'aftermath' | 'getaway' | 'drive' | 'arrest' | 'vanish'; round: number };
+  /** The film between rounds moved on: into his room, in front of the house, to the bridge. */
+  home: { place: 'room' | 'yard' | 'road' };
+  /** A small noise in that film: the mouse, a chair, the bed, the doorbell, the bike. */
+  household: { sound: Household; position: Vector3 };
+  /** The round moved on: throwing, the camera's look at the damage, the character's escape, the player at the wheel, the police getting him, his nights at home. */
+  roundPhase: { phase: 'home' | 'play' | 'aftermath' | 'getaway' | 'drive' | 'arrest' | 'vanish'; round: number };
 }
 
 type Handler<T> = (e: T) => void;
