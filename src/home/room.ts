@@ -215,7 +215,7 @@ export class Room {
     const moon = dawn <= 0, a = moon ? -0.9 + day * 1.2 : -0.62 + 0.5 * dawn, h = moon ? 0.78 - 0.8 * day : 0.42 + 0.3 * dawn;
     this.sun.position.copy(this.sun.target.position).add(P.set(Math.sin(a) * 4, h * 4, -Math.cos(a) * 4));
     this.sun.color.copy(moon ? MOON : C.copy(RED).lerp(DAY, dawn)); this.sun.intensity = moon ? 5 * (1 - day / 0.35) : 9 * dawn;
-    this.fill.color.copy(MOON).lerp(WARM, Math.min(1, 0.7 * lamp + dawn)); this.fill.intensity = Math.max(0.55 + 0.1 * lamp, 1.1 * dawn);
+    this.fill.color.copy(MOON).lerp(WARM, Math.min(1, 0.7 * lamp + dawn)); this.fill.intensity = Math.max(1.1 - 0.3 * lamp, 1.7 * dawn);
     if (this.env) {
       this.scene.environment = (day < 0.5 ? this.env.night : this.env.day).texture;
       this.scene.environmentIntensity = day < 0.5 ? 3 * (0.25 + 0.75 * lamp) : 0.4 + 2 * dawn;
@@ -226,7 +226,7 @@ export class Room {
   /** Whether he is in here now, to be drawn with the rest. */
   hold(o: Object3D): void { this.scene.add(o); }
 }
-const P = new Vector3(), C = new Color(), MOON = new Color(0.55, 0.68, 1), RED = new Color(1, 0.42, 0.16), DAY = new Color(1, 0.86, 0.66), WARM = new Color(1, 0.84, 0.68);
+const P = new Vector3(), C = new Color(), MOON = new Color(0.82, 0.88, 1), RED = new Color(1, 0.42, 0.16), DAY = new Color(1, 0.86, 0.66), WARM = new Color(1, 0.84, 0.68);
 
 function sheetOf(w: number, h: number, draw: (g: CanvasRenderingContext2D) => void): CanvasTexture {
   const c = document.createElement('canvas'); c.width = w; c.height = h;

@@ -419,16 +419,15 @@ export class Home implements Act {
     if (at(ROLL + 0.1)) say('brake', A);
     if (at(HALT + 0.6)) say('stand', A);
     if (at(HALT + 1.25) || at(HALT + 1.6)) say('step', p);
-    // The camera waits by the parapet, then comes round behind him and in to where his eyes are.
+    // The camera waits by the parapet, then turns to the road and slips in to where his eyes are.
     const eye = B.copy(p), way = C.set(0, 0, -1).applyAxisAngle(X, this.host.player.pitch).add(eye), k = smooth((off - 0.75) / 1.45), mid = smooth((off - 0.1) / 1.3);
-    v.pos.set(p.x + 2.6, BRIDGE.deck + 1.35, p.z + 0.75).lerp(D.set(p.x + 1.0, BRIDGE.deck + 1.95, p.z + 2.6), mid).lerp(eye, k);
+    v.pos.set(p.x + 2.6, BRIDGE.deck + 1.35, p.z + 0.75).lerp(D.set(p.x + 2.2, BRIDGE.deck + 1.95, p.z + 0.95), mid).lerp(eye, k);
     v.look.copy(A).setY(A.y + 1.05).lerp(D.copy(p).setY(BRIDGE.deck + 1.35), smooth(off / 0.9)).lerp(way, k);
     const d = v.pos.distanceTo(D.copy(A).setY(A.y + 1));
     v.fov = off < 0.1 ? Math.min(46, Math.max(20, frame(d, 3.1))) : 46; v.fov += (65 - v.fov) * k;
     v.focus = k > 0 ? d + 60 * k * k : undefined;
     this.shake = 0.7 * (1 - k);
-    if (k > 0.55) this.figure.headless = true;
-    if (k > 0.9) this.figure.group.visible = false;
+    if (k > 0.8) this.figure.group.visible = false;
   }
 }
 const D = new Vector3(), FRAME = new Matrix4(), LENS = 50;

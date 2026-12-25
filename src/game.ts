@@ -162,7 +162,7 @@ export class Game {
   private indoors(dt: number, draw: boolean): void {
     const c = this.ctx, home = this.round.home!;
     this.player.render(c, 0, dt); this.round.render(c, 0, dt);
-    if (this.round.home!.place !== 'room') this.environment.render(c);
+    if (home.place !== 'room') this.environment.render(c);
     this.audio.render(c, dt);
     this.mirrors.car = null;
     if (draw && !home.still) this.gfx.draw();
