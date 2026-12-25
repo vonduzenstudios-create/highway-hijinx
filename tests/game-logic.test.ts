@@ -75,12 +75,13 @@ describe('items', () => {
       const i = at(d.id, new Vector3(0, 1.2, 0)), { run } = rig([], [i]);
       run(6);
       expect(i.position.y, d.id).toBeGreaterThan(0.02);
-      expect(i.position.y, d.id).toBeLessThan(0.6);
+      expect(i.position.y, d.id).toBeLessThan(Math.max(0.6, ...d.spheres.map(([, y, , r]) => y + r + 0.05)));
       expect(i.velocity.length(), d.id).toBeLessThan(0.5);
     }
   });
   it('never pass through a moving car roof', () => {
-    for (const d of CATALOG) for (const dx of [-0.3, 0, 0.25]) {
+    // The air holds up the light ones: they come down too late for this aim.
+    for (const d of CATALOG.filter((q) => !q.air)) for (const dx of [-0.3, 0, 0.25]) {
       const c = car(0, 28), t = 0.3;
       const i = at(d.id, c.toWorld(dx, 1.4 + d.size + 6 * t + 4.9 * t * t, 28 * t), new Vector3(0, -6, 0));
       let hits = 0;
@@ -139,7 +140,7 @@ describe('items', () => {
   it('fly fast without a full wind-up, and heavy ones slower', () => {
     for (const { id, mass } of CATALOG) {
       expect(throwSpeed(mass, 0.5) / throwSpeed(mass, 1), id).toBeGreaterThan(0.8);
-      expect(throwSpeed(mass, 0.12), id).toBeGreaterThan(3.5);
+      expect(throwSpeed(mass, 0.12), id).toBeGreaterThan(mass > 200 ? 2.5 : 3.5); // a piano is tipped over the railing
       expect(windUp(mass) / 2, id).toBeLessThan(0.6);
     }
     expect(throwSpeed(64, 1)).toBeLessThan(throwSpeed(7, 1) / 2);

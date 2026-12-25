@@ -217,6 +217,39 @@ export function rubber(r: Rnd): Float32Array {
   return finish(x, 1.4);
 }
 
+/** Every string of a piano, struck by whatever hit the case. When it breaks, whole octaves let go one after the other. */
+export function piano(b: Bank, r: Rnd, broke: boolean): Float32Array {
+  const x = secs(broke ? 4.2 : 2.4);
+  const note = (at: number, key: number, gain: number) => {
+    // Two strings to a note that are never quite in tune, and overtones a little sharp, as stiff wire has them.
+    const f = 27.5 * 2 ** (key / 12), d = 1.5 * 2 ** (-key / 26);
+    for (let h = 1; h < (key < 40 ? 8 : 4); h++) for (const off of [0, between(r, 0.4, 1.6)]) ring(x, at, f * h * Math.sqrt(1 + 0.0004 * h * h) + off, d / (1 + 0.35 * h), gain / (h * 2), r() * 6);
+  };
+  for (let i = 0; i < (broke ? 26 : 11); i++) note(broke ? r() * r() * 1.1 : r() * 0.03, Math.floor(between(r, 3, 60) * (i % 3 ? 1 : 0.4)), between(r, 0.3, 1));
+  thump(x, 0, 110, 48, 0.12, 1.6);
+  lay(x, b[pick(r, WOOD)], 0, 1.4, between(r, 0.5, 0.7));
+  if (broke) for (let i = 0; i < 16; i++) lay(x, b[pick(r, i % 2 ? SNAP : WOOD)], r() * r() * 0.8, between(r, 0.3, 0.9), between(r, 0.5, 1));
+  return finish(x, 1.7);
+}
+
+/** A big thin skin full of air: a hollow boing. */
+export function balloon(r: Rnd): Float32Array {
+  const x = secs(0.9), f = between(r, 68, 82);
+  thump(x, 0, 190, f, 0.09, 0.8);
+  for (const [k, g] of [[1, 0.9], [1.59, 0.5], [2.14, 0.35], [2.65, 0.25], [3.6, 0.15]]) ring(x, 0.002, f * k, 0.16 / k, g);
+  hush(x, r, 0, 500, 3500, 0.001, 0.01, 0.6);
+  return finish(x, 1.2);
+}
+
+/** A tyre letting go: the bang, the air behind it, and the rubber flapping round. */
+export function blowout(b: Bank, r: Rnd): Float32Array {
+  const x = secs(1.3), beat = between(r, 0.055, 0.07);
+  thump(x, 0, 210, 55, 0.06, 1); hush(x, r, 0, 300, 9000, 0.0005, 0.022, 2.6); hush(x, r, 0.01, 1500, 9000, 0.03, 0.2, 0.8);
+  lay(x, b.boom, 0, 0.3, 2);
+  for (let t = 0.12; t < 1.1; t += beat * between(r, 0.94, 1.06)) { thump(x, t, 150, 80, 0.012, 0.35); hush(x, r, t, 300, 3000, 0.001, 0.008, 0.6); }
+  return finish(x, 2);
+}
+
 /** Flour bags, cushions, cardboard. */
 export function soft(r: Rnd, puff: boolean): Float32Array {
   const x = secs(puff ? 0.8 : 0.4);

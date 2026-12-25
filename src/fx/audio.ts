@@ -25,6 +25,7 @@ const RECIPES: Record<string, [number, (b: S.Bank, r: () => number) => Float32Ar
   wood: [2, (b, r) => S.woodHit(b, r, false)], woodBreak: [2, (b, r) => S.woodHit(b, r, true)],
   soft: [2, (_b, r) => S.soft(r, false)], softBreak: [2, (_b, r) => S.soft(r, true)], pop: [2, S.pop], tackle: [2, S.tackle],
   bodyFall: [3, (_b, r) => S.bodyFall(r)], chime: [1, () => S.chime()], faceSlap: [3, (_b, r) => S.faceSlap(r)], glassesFall: [2, (_b, r) => S.glassesFall(r)],
+  piano: [2, (b, r) => S.piano(b, r, false)], pianoBreak: [2, (b, r) => S.piano(b, r, true)], balloon: [2, (_b, r) => S.balloon(r)], blowout: [3, S.blowout],
   whoomp: [3, (_b, r) => S.whoomp(r)], flames: [2, (_b, r) => S.flames(r)],
 };
 
@@ -183,6 +184,7 @@ export class GameAudio implements System {
     e.on('airbagFired', ({ position }) => say('pop', position, 0.9, 1.15));
     e.on('airbagHitFace', ({ position, glasses }) => { say('faceSlap', position, 1.2); if (glasses) say('glassesFall', position, 0.45); });
     e.on('fireStarted', ({ point }) => say('softBreak', point, 1.2, 0.5));
+    e.on('tyreBurst', ({ point }) => say('blowout', point, 1.3));
     e.on('petrolLit', ({ point, radius }) => say('whoomp', point, 0.7 + 0.35 * radius, 1.15 - 0.12 * radius));
     e.on('personBurns', ({ position, stage }) => { if (stage === 'alight') say('whoomp', position, 0.55, 1.5); else if (stage === 'drop') say('bodyFall', position, 0.7); });
     e.on('bodyLanded', ({ position, speed }) => say('bodyFall', position, 0.45 + Math.min(1, speed / 12) * 0.9, 1.1 - Math.min(0.2, speed / 60)));

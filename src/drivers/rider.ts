@@ -20,6 +20,8 @@ export interface Mind {
   readonly rush: Vector3;
   /** Game time the airbag in front of them went off, or -1. */
   readonly airbagAt: number;
+  /** The car has a flat tyre. */
+  readonly lame?: boolean;
   /** Seconds stuck in a jam, long enough of which makes people get out. */
   readonly waiting: number;
   readonly distracted: boolean;

@@ -81,7 +81,7 @@ export class DamageSystem implements System {
   }
 
   private itemStrike(ctx: GameContext, item: Item, v: Vehicle, c: Contact): void {
-    this.markCrashed(ctx, v, c.speed, c.impulse > 60);
+    this.markCrashed(ctx, v, c.speed, c.impulse * Math.min(1, 4 * item.def.sharpness) > 60);
     v.toLocal(P, L);
     this.shake(ctx, v, c.impulse * item.def.sharpness);
     const pane = paneAt(v, L);
