@@ -32,12 +32,14 @@ interface Touch {
   a: SoftBody; i: number; b: SoftBody | null; ia: number; ib: number; ic: number; ba: number; bb: number; bc: number;
   nx: number; ny: number; nz: number; pen: number; mu: number; surface: string; floor: number;
   /** Speed along the normal to leave with, per substep; accumulated push. */
+  /** Set when b is a prism: where it is touched, as an arm from its middle. */
+  arm: number[] | null;
   want: number; W: number; most: number; sum: number; close: number; slide: number; fx: number; fy: number; fz: number;
 }
 
 export interface GroundSample { height: number; friction: number; material: string }
 
-const V = [0, 0, 0];
+const V = [0, 0, 0], U = [0, 0, 0], Q = [0, 0, 0, 0, 0, 0];
 /** Solver substep. Game time always advances in whole multiples of this. */
 export const H = 1 / 960;
 const G = -9.81;
@@ -62,7 +64,7 @@ export class PhysicsWorld {
 
   private map = new Map<number, Contact>();
   private gs: GroundSample = { height: 0, friction: 0.7, material: 'asphalt' };
-  private pairs: { a: SoftBody; b: SoftBody; list: Int32Array; count: number; skin: boolean }[] = [];
+  private pairs: { a: SoftBody; b: SoftBody; list: Int32Array; count: number; skin: boolean; ramp: boolean }[] = [];
   private pool: Int32Array[] = [];
   private now = 0;
   private touches: Touch[] = [];
@@ -96,7 +98,7 @@ export class PhysicsWorld {
         b.solveBeams(H);
         if (b.rigid) b.readPose();
       }
-      for (const p of this.pairs) if (p.skin) this.solveSkinPair(p); else this.solveNodePair(p);
+      for (const p of this.pairs) if (p.ramp) this.solveRamp(p.b, p.a); else if (p.skin) this.solveSkinPair(p); else this.solveNodePair(p);
       for (const b of live) {
         this.solveStatic(b);
         const { x, xp, v } = b;
@@ -190,6 +192,8 @@ export class PhysicsWorld {
     // The one with a skin is always `b`.
     if (a.skin.length && !b.skin.length) { const t = a; a = b; b = t; }
     const skin = !a.skin.length && b.skin.length > 0;
+    // What lies in a car's way is driven onto by its flat faces. What comes down on a car lands on its skin.
+    const ramp = skin && !!a.prism && a.mid[1] < (b.min[1] + b.max[1]) / 2;
     let list = this.pool.pop() ?? new Int32Array(1024);
     let count = 0;
     const push = (i: number, j: number) => {
@@ -197,7 +201,13 @@ export class PhysicsWorld {
       list[count * 2] = i; list[count * 2 + 1] = j; count++;
     };
     const x = a.x, y = b.x;
-    for (let i = 0; i < a.n; i++) {
+    if (ramp) {
+      a.readPose();
+      for (let i = 0; i < b.n; i++) {
+        const k = i * 3, rv = Math.hypot(a.v[0] - b.v[k], a.v[1] - b.v[k + 1], a.v[2] - b.v[k + 2]);
+        if (a.clearance(y[k], y[k + 1], y[k + 2], Q) < b.radius[i] + 0.1 + rv * dt) count++;
+      }
+    } else for (let i = 0; i < a.n; i++) {
       const k = i * 3, ra = a.radius[i];
       const x0 = x[k], x1 = x[k + 1], x2 = x[k + 2];
       const reach = ra + b.maxRadius + b.skinThickness + 0.5;
@@ -229,7 +239,7 @@ export class PhysicsWorld {
     const stirA = a.mode === 'asleep' || !b.stillTime, stirB = b.mode === 'asleep' || !a.stillTime;
     if (a.mode === 'driven') this.release(a, dt); else if (stirA) a.wake();
     if (b.mode === 'driven') this.release(b, dt); else if (stirB) b.wake();
-    this.pairs.push({ a, b, list, count, skin });
+    this.pairs.push({ a, b, list, count, skin, ramp });
   }
 
   private record(
@@ -311,24 +321,39 @@ export class PhysicsWorld {
     this.solveTouches();
   }
 
+  /** The frame of a car against the flat faces of a ramp under it. */
+  private solveRamp(car: SoftBody, o: SoftBody): void {
+    const { x, radius } = car, mu = Math.sqrt(car.friction * o.prism!.grip);
+    for (let i = 0; i < car.n; i++) {
+      const k = i * 3, pen = radius[i] - o.clearance(x[k], x[k + 1], x[k + 2], Q);
+      if (pen > 0) this.touch(car, i, o, 0, 0, 0, 0, 0, 0, Q[3], Q[4], Q[5], pen, mu, 0, '', -1e9, Infinity, Q.slice(0, 3));
+    }
+    this.solveTouches();
+  }
+
   private touch(
     a: SoftBody, i: number, b: SoftBody | null, ia: number, ib: number, ic: number, ba: number, bb: number, bc: number,
-    nx: number, ny: number, nz: number, pen: number, mu: number, e: number, surface: string, floor: number, most = Infinity,
+    nx: number, ny: number, nz: number, pen: number, mu: number, e: number, surface: string, floor: number, most = Infinity, arm: number[] | null = null,
   ): void {
-    const t: Touch = { a, i, b, ia, ib, ic, ba, bb, bc, nx, ny, nz, pen, mu, surface, floor, want: 0, W: 0, most, sum: 0, close: 0, slide: 0, fx: 0, fy: 0, fz: 0 };
+    const t: Touch = { a, i, b, ia, ib, ic, ba, bb, bc, nx, ny, nz, pen, mu, surface, floor, arm, want: 0, W: 0, most, sum: 0, close: 0, slide: 0, fx: 0, fy: 0, fz: 0 };
     this.travel(t);
     const vn = V[0] * nx + V[1] * ny + V[2] * nz;
     t.close = Math.max(0, -vn);
     t.slide = Math.sqrt(Math.max(0, V[0] * V[0] + V[1] * V[1] + V[2] * V[2] - vn * vn));
     // Sheet metal gives its own spring back. Adding bounce on top feeds a pinned object energy until the car explodes.
     t.want = !b && t.close > H ? t.close * e : 0;
-    t.W = a.mobility(i, nx, ny, nz) + (b ? ba * ba * b.invMass[ia] + bb * bb * b.invMass[ib] + bc * bc * b.invMass[ic] : 0);
+    t.W = a.mobility(i, nx, ny, nz) + (arm ? b!.mobilityAt(arm[0], arm[1], arm[2], nx, ny, nz) : b ? ba * ba * b.invMass[ia] + bb * bb * b.invMass[ib] + bc * bc * b.invMass[ic] : 0);
     this.touches.push(t);
   }
 
   /** How far the touching points moved relative to each other this substep, into V. */
   private travel(t: Touch): void {
-    const { a, b } = t, k = t.i * 3;
+    const { a, b, arm } = t, k = t.i * 3;
+    if (arm) {
+      b!.sample(arm[0], arm[1], arm[2], b!.x, b!.xp, U);
+      for (let c = 0; c < 3; c++) V[c] = a.x[k + c] - a.xp[k + c] - U[c];
+      return;
+    }
     for (let c = 0; c < 3; c++) {
       V[c] = a.x[k + c] - a.xp[k + c];
       if (b) V[c] -= t.ba * (b.x[t.ia * 3 + c] - b.xp[t.ia * 3 + c]) + t.bb * (b.x[t.ib * 3 + c] - b.xp[t.ib * 3 + c]) + t.bc * (b.x[t.ic * 3 + c] - b.xp[t.ic * 3 + c]);
@@ -338,6 +363,7 @@ export class PhysicsWorld {
   private shove(t: Touch, x: number, y: number, z: number, shift: boolean): void {
     t.a.push(t.i, x, y, z, shift);
     if (!t.b) return;
+    if (t.arm) { t.b.pushAt(t.arm[0], t.arm[1], t.arm[2], -x, -y, -z, t.b.x, shift ? t.b.xp : null); return; }
     t.b.push(t.ia, -x * t.ba, -y * t.ba, -z * t.ba, shift);
     t.b.push(t.ib, -x * t.bb, -y * t.bb, -z * t.bb, shift);
     t.b.push(t.ic, -x * t.bc, -y * t.bc, -z * t.bc, shift);
@@ -360,7 +386,7 @@ export class PhysicsWorld {
       // A corner gives way sideways far more easily than along the normal. Dividing by the wrong one overshoots and adds energy.
       const sx = V[0] - v2 * t.nx, sy = V[1] - v2 * t.ny, sz = V[2] - v2 * t.nz, sl = Math.sqrt(sx * sx + sy * sy + sz * sz);
       if (sl < 1e-12) continue;
-      const Wt = Math.max(t.W, t.a.mobility(t.i, sx / sl, sy / sl, sz / sl));
+      const Wt = Math.max(t.W, t.a.mobility(t.i, sx / sl, sy / sl, sz / sl) + (t.arm ? t.b!.mobilityAt(t.arm[0], t.arm[1], t.arm[2], sx / sl, sy / sl, sz / sl) : 0));
       let fx = t.fx - sx / Wt, fy = t.fy - sy / Wt, fz = t.fz - sz / Wt;
       const l = Math.sqrt(fx * fx + fy * fy + fz * fz), cap = t.mu * t.sum;
       if (l > cap) { const q = l > 0 ? cap / l : 0; fx *= q; fy *= q; fz *= q; }
@@ -371,6 +397,8 @@ export class PhysicsWorld {
       const ease = Math.min(t.pen - t.close - (t.b ? SLOP : 0), (t.b ? 0.4 : RECOVERY) * H) / T.length;
       if (ease > 0 && t.most === Infinity) this.shove(t, (t.nx * ease) / t.W, (t.ny * ease) / t.W, (t.nz * ease) / t.W, true);
       const k = t.i * 3, x = t.a.x, r = t.a.radius[t.i];
+      // The thing hits the car, not the other way round: that is how everyone else hears of it.
+      if (t.arm) { this.record(t.b!, t.a, '', x[k] - t.nx * r, x[k + 1] - t.ny * r, x[k + 2] - t.nz * r, -t.nx, -t.ny, -t.nz, t.sum / H, t.close / H, t.slide / H); continue; }
       this.record(t.a, t.b, t.surface, x[k] - t.nx * r, t.floor > -1e8 ? t.floor : x[k + 1] - t.ny * r, x[k + 2] - t.nz * r, t.nx, t.ny, t.nz, t.sum / H, t.close / H, t.slide / H);
     }
     T.length = 0;

@@ -1,5 +1,6 @@
 import { Group, Mesh, MeshStandardMaterial, type Material, type Object3D } from 'three';
 import { rimGeometry, tyreGeometry } from '../vehicles/fleet';
+import type { Prism } from '../physics/prism';
 import * as M from './models';
 
 type Sphere = [number, number, number, number];
@@ -13,6 +14,7 @@ export interface ItemDef {
   name: string;
   /** kg */ mass: number;
   /** Bounding radius-ish, metres. Sets dent width. */ size: number;
+  /** How big it is in the hands, metres, when `size` would put it in the way of the view. */ held?: number;
   /** Collision spheres: [x, y, z, radius]. At least four, not all in one plane. */
   spheres: Sphere[];
   /** 1 is blunt. Higher cuts glass and dents deeper. */
@@ -27,6 +29,12 @@ export interface ItemDef {
   sheds?: { part: string; mass: number }[];
   /** Rolls under a bumper and up against a wheel, instead of being batted away. */
   round?: boolean;
+  /** Flat faces that cars drive up, matching the model. The spheres then only carry it on the road. */
+  prism?: Prism;
+  /** Thrown flat, with hardly any tumble, and the long way ahead. */
+  level?: boolean;
+  /** Low and as grey as the road: drivers make it out only from this close, metres. */
+  seenFrom?: number;
   /** Impulse (N·s) in one step that breaks it apart. Omit for unbreakable. */
   breakAt?: number;
   /** Real pieces: cut the model into `count` shards, or let its `parts` fly. */
@@ -70,6 +78,19 @@ export const wheelDef = (radius: number): ItemDef => ({
   },
 });
 
+/** Half width, half length and height of the skate ramp, metres: 21 degrees up, and the same down again. */
+export const RAMP = { half: 0.75, long: 1.1, high: 0.42 };
+/** Collision of a ramp with two slopes. Its spheres carry it on the road, its faces carry the cars. */
+function slopes({ half, long, high }: typeof RAMP): Pick<ItemDef, 'spheres' | 'prism'> {
+  const r = 0.03, rise = high - 2 * r, low = -rise / 3, top = low + rise, x = half - r;
+  const four = (a: number, y: number, z: number) => [-1, 1].flatMap((p) => [-1, 1].map((q) => [a * p, y, z * q, r] as Sphere));
+  return {
+    // The four in the middle only bring the weight closer to where a real one has it.
+    spheres: [...four(x, low, long - 0.1), [-x, top, 0, r], [x, top, 0, r], ...four(x * 0.45, 0, long * 0.3)],
+    prism: { half, grip: 0.4, line: [[-long, low - r], [long, low - r], [long, low - r + 0.012], [0.03, top + r], [-0.03, top + r], [-long, low - r + 0.012]] },
+  };
+}
+
 export const CATALOG: ItemDef[] = [
   { id: 'bowling-ball', name: 'Bowling ball', mass: 7.2, size: 0.11, spheres: ball(0.11), sharpness: 1.35, friction: 0.25, restitution: 0.3, build: M.bowlingBall },
   {
@@ -111,6 +132,9 @@ export const CATALOG: ItemDef[] = [
   {
     id: 'safe', name: 'Safe', mass: 95, size: 0.3, spheres: corners(0.25, 0.29, 0.24, 0.06).concat([[0, 0, 0, 0.2]]), crush: 160000, sharpness: 1.8, friction: 0.5, restitution: 0.04, sound: 'steel',
     sheds: [{ part: 'door', mass: 16 }], build: M.safe,
+  },
+  {
+    id: 'ramp', name: 'Skate ramp', mass: 90, size: 0.5, held: 0.95, ...slopes(RAMP), level: true, seenFrom: 16, sharpness: 0.35, friction: 1.1, restitution: 0.04, sound: 'steel', build: () => M.skateRamp(RAMP),
   },
   {
     id: 'microwave', name: 'Microwave', mass: 14, size: 0.2, spheres: corners(0.25, 0.145, 0.19, 0.045).concat([[0, 0, 0, 0.109]]), crush: 11000, sharpness: 1.3, friction: 0.55, restitution: 0.03, sound: 'tin',

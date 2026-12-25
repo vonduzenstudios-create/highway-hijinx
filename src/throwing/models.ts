@@ -298,6 +298,45 @@ export function safe(): Object3D {
   return g;
 }
 
+/** A steel kicker for a skate park: two sheets on a frame of square tube. The faces must stay where `prism` in the catalog has them. */
+export function skateRamp({ half, long, high }: { half: number; long: number; high: number }): Object3D {
+  const base = -(high - 0.06) / 3 - 0.03, top = base + high, slope = Math.hypot(long, high), tilt = Math.atan2(high, long), T = 0.004, g = new Group();
+  const worn = paint(512, 512, (c, r) => {
+    c.fillStyle = '#84878a'; c.fillRect(0, 0, 512, 512);
+    // Rain has run down it, wheels and boards have polished it along the slope.
+    for (let i = 0; i < 240; i++) { const x = r() * 512, y = r() * 512, v = r() < 0.5 ? 40 : 190; c.fillStyle = `rgba(${v},${v},${v},${0.02 + r() * 0.05})`; c.beginPath(); c.ellipse(x, y, 4 + r() * 46, 6 + r() * 80, 0, 0, 7); c.fill(); }
+    for (let i = 0; i < 260; i++) { const x = r() * 512, y = r() * 512, dark = r() < 0.45; c.strokeStyle = dark ? `rgba(18,18,20,${0.1 + r() * 0.3})` : `rgba(225,228,230,${0.1 + r() * 0.35})`; c.lineWidth = dark ? 2 + r() * 5 : 0.4 + r(); c.beginPath(); c.moveTo(x, y); c.lineTo(x + (r() - 0.5) * 26, y + 20 + r() * 130); c.stroke(); }
+    for (let i = 0; i < 34; i++) { const e = r() < 0.5 ? r() * 26 : 512 - r() * 26; c.fillStyle = `rgba(${104 + r() * 40},${52 + r() * 22},24,${0.15 + r() * 0.4})`; c.beginPath(); c.ellipse(e, r() * 512, 2 + r() * 9, 3 + r() * 16, 0, 0, 7); c.fill(); }
+    // Rivets along the edges.
+    for (const x of [14, 498]) for (let y = 20; y < 512; y += 59) { c.fillStyle = 'rgba(20,20,22,.6)'; c.beginPath(); c.arc(x + 1, y + 1.5, 5, 0, 7); c.fill(); c.fillStyle = '#a4a7aa'; c.beginPath(); c.arc(x, y, 4, 0, 7); c.fill(); }
+  });
+  const sheet = std(worn ? 0xffffff : 0x84878a, 0.46, 0.75, { map: worn }), frame = gloss(0xd2541a, 0.42, 0.35);
+  for (const s of [-1, 1]) {
+    const deck = mesh(box(half * 2, T, slope, 0.0015, 4), sheet, 0, (base + top) / 2 - (T / 2) * Math.cos(tilt), (s * long) / 2 - s * (T / 2) * Math.sin(tilt), 'deck');
+    deck.rotation.x = s * tilt; g.add(deck);
+  }
+  // Sides: rails, uprights and a brace, set in under the sheets.
+  const Q = 0.032, bars: BufferGeometry[] = [], bar = (x: number, a: [number, number], b: [number, number]) => {
+    const dz = b[0] - a[0], dy = b[1] - a[1];
+    bars.push(box(Q, Q, Math.hypot(dz, dy), 0.004, 1).rotateX(-Math.atan2(dy, dz)).translate(x, (a[1] + b[1]) / 2, (a[0] + b[0]) / 2));
+  };
+  const under = (z: number) => top - (Math.abs(z) / long) * high - T - Q * 0.56;
+  for (const x of [-1, 0, 1].map((k) => k * (half - Q / 2 - 0.004))) {
+    const end = long * 0.86;
+    bar(x, [-end, base + Q / 2], [end, base + Q / 2]);
+    for (const s of [-1, 1]) {
+      bar(x, [0, under(0)], [s * end, under(end)]);
+      for (const z of [0.3, 0.58]) bar(x, [s * long * z, base + Q], [s * long * z, under(long * z)]);
+      bar(x, [0, base + Q], [s * long * 0.3, under(long * 0.3)]);
+    }
+    bar(x, [0, base + Q], [0, under(0)]);
+  }
+  for (const z of [-0.86, -0.3, 0.3, 0.86]) bars.push(box(half * 2 - 0.02, Q, Q, 0.004, 1).translate(0, base + Q / 2, z * long));
+  g.add(mesh(weld(bars), frame, 0, 0, 0, 'frame'));
+  g.add(mesh(rod([-half, top - 0.018, 0], [half, top - 0.018, 0], 0.021), steel(), 0, 0, 0, 'coping'));
+  return g;
+}
+
 export function extinguisher(): Object3D {
   const red = gloss(0xb80d12, 0.2, 1), g = new Group();
   const lab = label(1024, 256, '#f3f1ea', (k) => { k.fillStyle = '#b80d12'; k.font = '700 58px Arial'; for (const x of [40, 552]) { k.fillText('DRY POWDER', x, 90); k.fillStyle = '#20242a'; k.font = '30px Arial'; k.fillText('Pull pin. Aim at base of fire.', x, 146); k.fillText('Squeeze lever.', x, 188); k.fillStyle = '#b80d12'; k.font = '700 58px Arial'; } });
