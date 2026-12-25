@@ -1,5 +1,6 @@
 import { Vector3 } from 'three';
 import { mulberry, type GameContext, type System } from '../core/context';
+import type { Household } from '../core/events';
 import type { ItemDef } from '../throwing/catalog';
 import type { Vehicle } from '../vehicles/vehicle';
 import type { Burning } from './burning';
@@ -25,8 +26,16 @@ const RECIPES: Record<string, [number, (b: S.Bank, r: () => number) => Float32Ar
   wood: [2, (b, r) => S.woodHit(b, r, false)], woodBreak: [2, (b, r) => S.woodHit(b, r, true)],
   soft: [2, (_b, r) => S.soft(r, false)], softBreak: [2, (_b, r) => S.soft(r, true)], pop: [2, S.pop], tackle: [2, S.tackle],
   bodyFall: [3, (_b, r) => S.bodyFall(r)], chime: [1, () => S.chime()], faceSlap: [3, (_b, r) => S.faceSlap(r)], glassesFall: [2, (_b, r) => S.glassesFall(r)],
+  click: [2, (_b, r) => S.click(r)], bedBounce: [2, (_b, r) => S.bedBounce(r)], snore: [2, (_b, r) => S.snore(r)], doorbell: [1, () => S.doorbell()],
+  doorOpens: [1, S.doorOpens], bikeBell: [1, (_b, r) => S.bikeBell(r)], bikeBrake: [1, (_b, r) => S.bikeBrake(r)],
   piano: [2, (b, r) => S.piano(b, r, false)], pianoBreak: [2, (b, r) => S.piano(b, r, true)], balloon: [2, (_b, r) => S.balloon(r)], blowout: [3, S.blowout],
   whoomp: [3, (_b, r) => S.whoomp(r)], flames: [2, (_b, r) => S.flames(r)],
+};
+
+/** What his place sounds like: which take, how loud, how fast. */
+const HOUSEHOLD: Record<Household, [string, number, number]> = {
+  click: ['click', 0.5, 1], chair: ['wood', 0.35, 0.7], step: ['soft', 0.5, 0.9], bounce: ['bedBounce', 0.9, 1], snore: ['snore', 0.8, 1], bell: ['doorbell', 0.6, 1],
+  door: ['doorOpens', 0.7, 1], box: ['soft', 0.6, 1.2], bicycle: ['bikeBell', 0.5, 1], brake: ['bikeBrake', 0.35, 1], stand: ['steel', 0.25, 1.5],
 };
 
 const keep = (x: Float32Array) => { const b = new AudioBuffer({ length: x.length, numberOfChannels: 1, sampleRate: S.RATE }); b.getChannelData(0).set(x); return b; };
@@ -88,6 +97,8 @@ export class GameAudio implements System {
   private grind = new Map<Vehicle, { at: Vector3; force: number }>();
   private bed!: GainNode;
   private pace = 1;
+  /** How much of the highway can be heard from where he is. */
+  private near = 1;
   private voices = new Voices();
 
   constructor(private fires?: Burning) {}
@@ -189,6 +200,9 @@ export class GameAudio implements System {
     e.on('personBurns', ({ position, stage }) => { if (stage === 'alight') say('whoomp', position, 0.55, 1.5); else if (stage === 'drop') say('bodyFall', position, 0.7); });
     e.on('bodyLanded', ({ position, speed }) => say('bodyFall', position, 0.45 + Math.min(1, speed / 12) * 0.9, 1.1 - Math.min(0.2, speed / 60)));
     e.on('tackle', ({ position }) => { if (this.ac && this.takes.tackle?.length) this.send(ctx, this.takes.tackle[Math.floor(Math.random() * this.takes.tackle.length)], position, 1.3, 1); });
+    e.on('home', ({ place }) => { this.near = place === 'road' ? 1 : place === 'yard' ? 0.25 : 0; });
+    e.on('roundPhase', ({ phase }) => { if (phase !== 'home') this.near = 1; });
+    e.on('household', ({ sound, position }) => { const [n, g, rate] = HOUSEHOLD[sound]; say(n, position, g, rate); });
     e.on('policeReported', ({ position }) => say('chime', position, 0.5));
     // Made on the spot, so it is exactly as long as asked and never the same twice.
     e.on('fart', ({ position, seconds }) => { if (this.ac) this.send(ctx, keep(S.fart(Math.random, seconds)), position, 1.1, 1); });
@@ -260,7 +274,7 @@ export class GameAudio implements System {
     this.voices.render(ctx, ac, dt);
     if (!L) return;
     const roar: Want[] = [], engine: Want[] = [], skid: Want[] = [], hiss: Want[] = [], horn: Want[][] = [[], [], []], siren: Want[][] = [[], []];
-    for (const v of ctx.vehicles) {
+    for (const v of this.near < 1 ? [] : ctx.vehicles) {
       R.copy(v.position).sub(pos);
       const d = Math.max(1, R.length());
       const wail = v.police?.siren ?? 0;
@@ -286,6 +300,6 @@ export class GameAudio implements System {
     L.roar.update(roar); L.engine.update(engine); L.skid.update(skid); L.scrape.update(scrape); L.hiss.update(hiss);
     L.flames.update((this.fires?.shown ?? []).map((f) => ({ key: f.key, at: f.at, gain: 1.7 * f.heat * Math.min(1.2, 0.45 + 0.4 * f.radius) / (1 + f.at.distanceTo(pos) / 50), rate: pace * (1.25 - 0.18 * Math.min(2, f.radius)) })));
     L.horn.forEach((h, i) => h.update(horn[i])); L.siren.forEach((h, i) => h.update(siren[i]));
-    this.bed.gain.setTargetAtTime(0.09 * pace, t, 0.4);
+    this.bed.gain.setTargetAtTime(0.09 * pace * this.near, t, 0.4);
   }
 }

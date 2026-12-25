@@ -43,6 +43,8 @@ export class Graphics {
   readonly card: string;
   /** Shortest time in milliseconds between two frames, when someone holds them back. Waiting is not slowness. */
   period = 0;
+  /** Another scene to draw in place of the highway: a room indoors, with lights of its own. */
+  stage: Scene | null = null;
   /** Small extra pictures, like those in a car's mirrors: put in place before the main one, taken after it. */
   mirrors: { place(camera: PerspectiveCamera): void; render(r: WebGLRenderer, camera: PerspectiveCamera, height: number): void } | null = null;
 
@@ -187,6 +189,12 @@ export class Graphics {
 
   /** Draws the picture. `alone` is for a single one while the game stands still, which says nothing about speed. */
   draw(alone = false): void {
+    if (this.stage && this.envDone) {
+      const room = this.stage, all = () => this.post.render(room, this.camera);
+      if (alone || !this.opts.adaptive) { all(); return; }
+      this.adapt(); this.clock.around(all);
+      return;
+    }
     lookFrom(this.camera.position.z);
     // The road stays put while it bends, so the sky turns instead.
     if (this.sky) this.sky.rotation.y = -heading();

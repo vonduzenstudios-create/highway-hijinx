@@ -20,6 +20,7 @@ Work is split across parallel threads. Stay in your folders. If you need a chang
 | Rounds, instant replay, getaway | `src/round` | `RoundSystem`, `rules.ts` (pacing, bust odds), `shots.ts` (camera moves), `Getaway`, `Hijack`, `Arrest`, `Vanish`, `Bust`, `Runner`, `Figure`, `Cop` |
 | Police chase | `src/police`, `src/vehicles/policeCar.ts` | `Pursuit`, `Officer` |
 | Driving the getaway car | `src/drive`, `src/world/bend.ts` | `Drive`, `Handling`, `DriveHud` |
+| His home, the film between rounds | `src/home`, `src/world/yard.ts` | `Home`, `Room`, `House`, `Bike`, `acting.ts` |
 | Money, online store, saved progress | `src/shop` | `Shop`, `Bank` (money and things, saved), `Ledger` (what the damage costs) |
 | Menu, settings, main loop | `src/menu`, `src/main.ts` | `Menu`, `Settings`, `Pace` |
 | Weather: look, sound, who chooses | `src/weather`, `src/core/weather.ts` | `ctx.weather`, `Game.forecast` |
@@ -155,7 +156,7 @@ Work is split across parallel threads. Stay in your folders. If you need a chang
 - `scripts/people` builds the assets; read its README first.
 
 ## How a round works
-- `RoundRules` counts throws (5) and crashes and decides when the pile-up has settled. Then `RoundSystem` moves through `play`, `aftermath`, `getaway`, `drive` and then `arrest` or `vanish`, and announces each with the `roundPhase` event.
+- `RoundRules` counts throws (5) and crashes and decides when the pile-up has settled. Then `RoundSystem` moves through `home`, `play`, `aftermath`, `getaway`, `drive` and then `arrest` or `vanish`, and announces each with the `roundPhase` event.
 - Everything after the replay is an `Act` (`acts.ts`): it moves people and the camera, and says when it is `told` and `done`. `round.drive` is the act in which the player drives. It starts from a `Handover`: a clean car on the hard shoulder with our man in it. While there is none, the round ends with the getaway.
 - `vehicle.pilot` says who writes a car's `controls`: 'traffic' is its own `DriverBrain`, for the others it keeps its hands off. `traffic.deliver()` puts a car where a scene needs one, `drivers.oust()` takes the driver out of it, `sit()` (`seat.ts`) puts our man at the wheel.
 - In the last two it sets `player.enabled = false` and owns the camera. `player.armed` is false once the throws are used up.
@@ -177,10 +178,21 @@ Work is split across parallel threads. Stay in your folders. If you need a chang
 - `Bust` times the tackle and what follows with keys in seconds from the hit. `LAND` (0.35 s) must match the sound of the `tackle` event. Before the first fart the policeman says his `LINE` into the lens: `Bust.eye` is where the camera is, `stare()` turns chest, head and eyes to it.
 - `Cop` is one of the realistic people, loaded with `crowd.enlist()` and drawn with `crowd.append()` after the drivers. His cap, belt, tie and moustache are distance fields in `cop.ts`.
 
+## How his evenings work
+- `Home` (`src/home/home.ts`, `game.round.home`) is phase `home`: the opening of a new game, and what comes after every round. It is a list of parts (`film`, `sit`, `shop`, `back`, `bed`, `night`, `step`, `leave`, `bridge`), each a method that poses him and points the camera for a time `t`. `PARTS` holds how long they take and where they are. The first evening plays them all, later ones are shorter and start with the player shopping.
+- `place` is `room`, `yard` or `road`. In the first two `round.away` is true: `Game.indoors()` runs instead of the simulation, so the highway stands still and only he, the camera and the sound go on. The road is swept and refilled when he gets home, not when he comes back.
+- `Room` is a scene of its own, put in place of the highway through `gfx.stage`. It stands at height `FLOOR`, above the reach of the bridge's shade in `chunks.ts`. Its materials need `gloss: true`, because matte ones on low count on the highway's sun. `photograph()` lights its corners from pictures of itself by night and by day.
+- The house stands in the real world, in a clearing on the plateau (`yard.ts`): `terrainHeight()`, the grass, the woods and the trees all leave room for it. It is hidden during play.
+- While `home.shopping` the store's page (`shop.root`) lies exactly over the glass of the monitor (`fit()`), nothing is drawn, and the mouse is free. `pointerlockchange` must not pause the game then.
+- Body moves are in `acting.ts`. `Move` with `flowing` runs through its keys without stopping at each. The blanket (`blanket.ts`) is worked out from where his joints are.
+- `parcels.ts` makes a box for each thing bought, from its collision spheres, so new items need nothing here.
+- Space goes to the next part, Enter straight to the bridge. `npm run shot shots desk dive asleep awake doorstep bicycle arrival` shows them.
+- `scripts/home/bake.mjs` builds the furniture and lists what it needs at its top.
+
 ## How money and the store work
 - A session is one round. `Ledger` hears the live events and adds up what the round cost other people; `bill()` lists it, and `RATE` turns it into pay. Events of the replay do not reach it. The car he drives himself does not count. Measure pay over whole rounds after changing traffic, crashes or prices: 18 simulated rounds of five well-aimed throws paid $510 on average, from $117 to $1,069, and dear items only a fifth more than the starters.
 - `Bank` holds money and how many of each item he owns, and saves every change in the browser (`highway-hijinx-save`). It runs without a DOM. A throw uses the thing up (`player.supplies`). `starter` in the catalog is what a new game begins with; with fewer things than throws, `scrounge()` gives him bottles for free.
-- `round.ts` asks its host: `settle` when a round is over, `supply` when he needs things, `visit` before the next round. `main.ts` ties these to the store (`stock()`), and stops the loop while he shops, so nothing is drawn. A bust costs the pay of that round, not the savings.
+- `round.ts` asks its host: `settle` when a round is over, `supply` when he needs things. `main.ts` ties these to the store (`stock()`). He shops at his computer, in the phase `home` (see below). A bust costs the pay of that round, not the savings.
 - `Shop.open()` starts with the front page of the paper after a round, then the store, and calls `onDone` with what he bought. The page is laid out at 1024 x 576 and scaled as a whole to whatever box `root` is given. `film(g, t)` draws the same store on a canvas while he shops by himself (`film.ts`): keep both looking alike.
 - An item appears in the store by itself once it has a `price`, and on the shelf of its `kind`. The store is a parody with its own name (`BRAND`): use no real shop's name, logo or colours.
 - "Free play" in the menu switches all of this off.

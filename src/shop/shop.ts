@@ -4,7 +4,7 @@ import { CATALOG, type ItemDef, type ItemKind } from '../throwing/catalog';
 import { photograph } from '../throwing/photo';
 import { MOST, starter, type Bank, type Lot } from './bank';
 import { BRAND } from './brand';
-import { film, shelves } from './film';
+import { film, shelves, type Pointer } from './film';
 
 export { CLICKED, FILMED } from './film';
 import type { Bill } from './ledger';
@@ -113,7 +113,7 @@ export class Shop {
   close(): void { clearTimeout(this.leaving); this.root.hidden = true; }
 
   /** What the monitor shows while he shops by himself, second `t` of the opening. See film.ts. */
-  film(g: CanvasRenderingContext2D, t: number): void { film(g, t, this.defs, this.starter, (id) => this.pictures.get(id)); }
+  film(g: CanvasRenderingContext2D, t: number): Pointer { return film(g, t, this.defs, this.starter, (id) => this.pictures.get(id)); }
 
   private fit(): void {
     const { clientWidth: w, clientHeight: h } = this.root, k = Math.min(w / W, h / H);

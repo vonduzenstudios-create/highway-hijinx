@@ -361,6 +361,80 @@ export function glassesFall(r: Rnd): Float32Array {
   return finish(x, 1.2);
 }
 
+/** A mouse button, down and up. */
+export function click(r: Rnd): Float32Array {
+  const x = secs(0.16);
+  for (const [t, g] of [[0, 1], [0.085, 0.6]]) { ring(x, t, between(r, 2500, 2900), 0.003, g); ring(x, t, 4700, 0.002, g * 0.6); hush(x, r, t, 1500, 7000, 0.0005, 0.003, g * 1.5); }
+  return finish(x);
+}
+
+/** A big fellow on an old mattress: the blow, the bedclothes, and springs that go on complaining. */
+export function bedBounce(r: Rnd): Float32Array {
+  const x = secs(1.5);
+  thump(x, 0, 120, 48, 0.09, 1.3); hush(x, r, 0, 100, 1400, 0.004, 0.06, 1.5); hush(x, r, 0.02, 900, 5000, 0.03, 0.09, 0.4);
+  // Steel springs sliding against each other, in time with the bounce.
+  for (let k = 0; k < 4; k++) {
+    const o = Math.floor((0.03 + k * 0.21 + r() * 0.02) * RATE), n = Math.floor(0.13 * RATE), f = between(r, 620, 860), up = k % 2 ? 0.75 : 1.3;
+    let p = 0;
+    for (let i = 0; i < n && o + i < x.length; i++) { const u = i / n; p += (f * (1 + (up - 1) * u) * (1 + 0.02 * Math.sin(i * 0.02))) / RATE; x[o + i] += (Math.sin(TAU * p) + 0.5 * Math.sin(TAU * p * 2.7) + 0.3 * Math.sin(TAU * p * 4.1)) * Math.sin(Math.PI * u) ** 1.5 * 0.16 * 0.72 ** k; }
+  }
+  return finish(x, 1.5);
+}
+
+/** In through the nose, rattling, and out through the lips with a whistle. */
+export function snore(r: Rnd): Float32Array {
+  const x = secs(2.1), k1 = 1 - Math.exp((-TAU * 420) / RATE), k2 = 1 - Math.exp((-TAU * 90) / RATE);
+  let p = 0, a = 0, b = 0, c = 0, wob = 0, w = 0;
+  for (let i = 0; i < x.length; i++) {
+    const t = i / RATE, drawn = t < 1 ? Math.sin(Math.PI * t) ** 0.7 : 0, out = t > 1.15 ? Math.sin((Math.PI * (t - 1.15)) / 0.95) : 0;
+    wob += (r() - 0.5 - wob) * 0.002;
+    p += (34 + 14 * drawn + wob * 90) / RATE; if (p > 1) p -= 1;
+    const flap = Math.exp(-p * 7) * (r() * 1.3 + 0.35);
+    a += (flap * drawn * (r() * 2 - 0.4) - a) * k1; b += (a - b) * k1; c += (b - c) * k2;
+    w += (TAU * (1080 + 60 * Math.sin(t * 9))) / RATE;
+    x[i] = (b - c) * 2.2 + out * (0.035 * Math.sin(w) + (r() * 2 - 1) * 0.035);
+  }
+  return finish(x, 1.2);
+}
+
+/** Ding, dong. */
+export function doorbell(): Float32Array {
+  const x = secs(2);
+  for (const [t, f] of [[0, 659.3], [0.42, 523.3]]) for (const [m, d, g] of [[1, 0.42, 1], [2.76, 0.16, 0.4], [5.4, 0.07, 0.22], [0.5, 0.3, 0.2]]) ring(x, t, f * m, d, g * 0.5);
+  return finish(x);
+}
+
+/** A latch, and hinges that want oil. */
+export function doorOpens(b: Bank, r: Rnd): Float32Array {
+  const x = secs(1.1);
+  lay(x, b[pick(r, WOOD)], 0, 0.7, 1.5); ring(x, 0, 1900, 0.012, 0.4);
+  let p = 0;
+  for (let i = Math.floor(0.07 * RATE); i < 0.62 * RATE; i++) {
+    const u = (i / RATE - 0.07) / 0.55; p += (38 + 60 * Math.sin(Math.PI * u) + 12 * Math.sin(u * 21)) / RATE;
+    if (p > 1) { p -= 1; const g = 0.2 * Math.sin(Math.PI * u); ring(x, i / RATE, 740 + 260 * u, 0.006, g); ring(x, i / RATE, 1650 + 300 * u, 0.004, g * 0.7); }
+  }
+  lay(x, b[pick(r, WOOD)], 0.66, 0.5, 0.7);
+  return finish(x, 1.3);
+}
+
+/** The bell on a handlebar: a thumb across it once and back. */
+export function bikeBell(r: Rnd): Float32Array {
+  const x = secs(1.3);
+  for (const t0 of [0, 0.26]) for (let i = 0; i < 7; i++) { const t = t0 + i * 0.026 + r() * 0.004; ring(x, t, 2090, 0.2, 0.16); ring(x, t, 2140, 0.17, 0.12); ring(x, t, 5480, 0.05, 0.1); }
+  return finish(x);
+}
+
+/** Rubber blocks on a chromed rim. */
+export function bikeBrake(r: Rnd): Float32Array {
+  const x = secs(1.3); let p = 0, n = 0;
+  for (let i = 0; i < x.length; i++) {
+    const u = i / x.length, e = Math.sin(Math.PI * Math.min(1, u * 1.05)) ** 0.8 * (0.75 + 0.25 * Math.sin(u * 60));
+    n += (r() - 0.5 - n) * 0.02; p += (1480 - 330 * u + n * 260) / RATE;
+    x[i] = e * (Math.sin(TAU * p) + 0.45 * Math.sin(TAU * p * 2) + 0.2 * Math.sin(TAU * p * 3) + (r() - 0.5) * 0.5);
+  }
+  return finish(x);
+}
+
 export function pop(b: Bank, r: Rnd): Float32Array {
   const x = secs(1.4);
   thump(x, 0, 260, 60, 0.07, 1); hush(x, r, 0, 200, 9000, 0.0005, 0.03, 2.4); hush(x, r, 0.02, 900, 9000, 0.02, 0.16, 0.7);

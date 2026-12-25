@@ -18,3 +18,5 @@
 .cinematic .rd-skip { opacity: .75; }
 .driving .rd-skip { opacity: 0; }
 .cinematic #view { cursor: default; }
+/* The mouse belongs to the store, also beside the page. */
+.shopping #view { pointer-events: none; }

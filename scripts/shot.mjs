@@ -69,6 +69,8 @@ const SCENES = {
   mannequin: 'lob("mannequin", 0.5); go(1.5); const i = ctx.items.find((q) => q.def.id === "mannequin") ?? ctx.items[0]; still(i.position.clone().add(new V(-2.4, 1.6, 4)), i.position)',
   beach: 'lob("beach-ball"); go(2.6); const i = ctx.items.find((q) => q.def.id === "beach-ball"); still(i.position.clone().add(new V(-5, 2, 8)), i.position)',
   piano: 'go(1); const v = pick(); drop("piano", v, 0.9, 0.8, 6); go(0.42); follow(v, 3.8, 2.4, 6)',
+  // His evening at home, scene by scene, then the same from the round before: `shop` is the page he buys from.
+  desk: 'home("film", 4)', dive: 'home("bed", 1.4)', asleep: 'home("night", 0.6)', awake: 'home("night", 4)', doorstep: 'home("step", 3.2)', bicycle: 'home("leave", 2)', arrival: 'home("bridge", 3.4)',
   // A minute of throwing everything at the road: looks for blow-ups.
   soak: 'for (let i = 0; i < 60; i++) { game.player.select(i % game.catalog.length); game.player.yaw = Math.sin(i) * 0.35; game.player.pitch = -0.35 - (i % 5) * 0.08; ctx.camera.rotation.set(game.player.pitch, game.player.yaw, 0, "YXZ"); ctx.camera.updateMatrixWorld(); game.player.throw(ctx, 0.6 + (i % 4) * 0.13); go(1); }',
   wall: 'go(1); const v = pick(); go(0.2); v.place(-10, v.position.z, 0.9, 27); go(1.2); follow(v, 3.6, 2.2, 4.6)',
@@ -111,8 +113,8 @@ for (const name of want.length ? want : ['view']) {
   page.on('console', (m) => { if (['error', 'warning'].includes(m.type()) && !/GPU stall|swiftshader/i.test(m.text())) { console.log(name, m.type(), m.text().slice(0, 1500)); if (m.type() === 'error' && !/favicon|404/.test(m.text())) failed = true; } });
   page.on('pageerror', (e) => { failed = true; console.log(name, 'pageerror', e.message); });
   if (process.env.STRICT) await page.addInitScript(strict);
-  await page.goto(`http://localhost:${server.address().port}/?manual&seed=${process.env.SEED ?? 7}${process.env.LEVEL ? `&level=${process.env.LEVEL}` : '&pr=1&shadow=2048'}`);
-  await page.waitForFunction(() => window.game, null, { timeout: 120000 });
+  await page.goto(`http://localhost:${server.address().port}/?manual${/\bhome\(/.test(SCENES[name] ?? name) ? '&rounds&shop' : ''}&seed=${process.env.SEED ?? 7}${process.env.LEVEL ? `&level=${process.env.LEVEL}` : '&pr=1&shadow=2048'}`);
+  await page.waitForFunction(() => window.game && (window.game.round.home || !location.search.includes('shop')), null, { timeout: 120000 });
   const res = await page.evaluate(async (code) => {
     const { game } = window, { ctx } = game;
     let cam = null, sim = 0, frames = 0;
@@ -158,12 +160,15 @@ for (const name of want.length ? want : ['view']) {
     const splash = (v) => { const p = v.toWorld(0.15, 1.25, 4); const i = game.items.spawn(ctx, game.loot.find((d) => d.id === 'cake'), p, ctx.camera.quaternion.clone().identity(), v.velocity.clone().add(new V(0, 0.6, -15)), new V(1, 2, 0)); ctx.events.emit('itemThrown', { item: i }); };
     const throwNear = (v) => { const item = game.items.spawn(ctx, game.catalog.find((d) => d.id === 'bowling-ball'), v.position.clone().add(new V(0, 6, 5)), ctx.camera.quaternion.clone().identity(), v.velocity.clone(), new V()); ctx.events.emit('itemThrown', { item }); };
     const until = (f) => { for (let i = 0; i < 7200 && !f(); i++) go(1 / 60); };
+    /** The opening film up to `s` seconds into one of its parts, at the camera of the game. */
+    const home = (part, s) => { game.round.goHome(ctx, true); const h = game.round.home; for (let i = 0; i < 3000 && (h.now !== part || h.t < s); i++) { if (h.now !== part) h.skip(ctx); go(1 / 60); } };
     const hit = () => { game.round.enabled = true; go(2.5); drop('washing-machine', pick(), 0.9, 1.1, 0); go(5); game.round.aftermath(ctx); };
     const drive = (pursued = false) => { game.round.enabled = true; game.round.fate = pursued; go(2); game.round.takeWheel(ctx); };
     const press = (...codes) => { for (const code of codes) dispatchEvent(new KeyboardEvent('keydown', { code })); };
     const lift = (...codes) => { for (const code of codes) dispatchEvent(new KeyboardEvent('keyup', { code })); };
     await eval(`(async () => { ${code} })()`);
-    game.effects.render(ctx, 0); cam?.(); ctx.camera.updateMatrixWorld();
+    if (!game.round.away) game.effects.render(ctx, 0);
+    cam?.(); ctx.camera.updateMatrixWorld();
     if (cam) game.drivers.render(ctx, 0); // people out of sight of the last camera were left out
     game.gfx.draw();
     const url = document.getElementById('view').toDataURL('image/jpeg', 0.92);

@@ -27,8 +27,11 @@ function pointer(t: number, spots: [number, number][]): [number, number] {
   return [x, y];
 }
 
+/** Where the pointer is on the page, 0 to 1, and whether the button is down: his hand follows it. */
+export interface Pointer { x: number; y: number; press: boolean }
+
 /** Draws the page as he sees it `t` seconds into the opening. Fills whatever canvas it is given; laid out at 1024 x 576 like the real one. */
-export function film(g: CanvasRenderingContext2D, t: number, defs: readonly ItemDef[], order: readonly Lot[], picture: (id: string) => HTMLCanvasElement | undefined): void {
+export function film(g: CanvasRenderingContext2D, t: number, defs: readonly ItemDef[], order: readonly Lot[], picture: (id: string) => HTMLCanvasElement | undefined): Pointer {
   const { width, height } = g.canvas, B = BRAND;
   const text = (s: string, x: number, y: number, size: number, color: string, bold = false, align: CanvasTextAlign = 'left') => { g.font = `${bold ? 700 : 400} ${size}px ${FONT}`; g.fillStyle = color; g.textAlign = align; g.fillText(s, x, y); };
   const box = (x: number, y: number, w: number, h: number, r: number, color: string) => { g.fillStyle = color; g.beginPath(); g.roundRect(x, y, w, h, r); g.fill(); };
@@ -80,4 +83,5 @@ export function film(g: CanvasRenderingContext2D, t: number, defs: readonly Item
   g.translate(px, py); g.beginPath(); for (const [a, b] of [[0, 0], [0, 19], [4.5, 15], [7.5, 22], [10.5, 20.7], [7.6, 14], [13.5, 14]]) g.lineTo(a, b); g.closePath();
   g.fillStyle = '#fff'; g.fill(); g.lineWidth = 1.3; g.strokeStyle = '#111'; g.stroke();
   g.restore();
+  return { x: px / 1024, y: py / 576, press: CLICKS.some((c) => Math.abs(t - c) < 0.09) };
 }
