@@ -32,6 +32,8 @@ const push = new Vector3(), a = new Vector3(), b = new Vector3(), c = new Vector
 export class Ragdoll {
   readonly p: Vector3[]; private o: Vector3[];
   still = 0; age = 0; private owed = 0;
+  /** Down, and all but still. */
+  private calm = false;
   /** How hard the body first touched something, m/s, or -1 while it is still in the air. */
   landed = -1;
 
@@ -91,6 +93,7 @@ export class Ragdoll {
     this.owed = Math.min(this.owed + dt, 0.05); this.age += dt;
     let moved = 0;
     for (; this.owed >= H; this.owed -= H) {
+      this.stiffen();
       for (let i = 0; i < N; i++) {
         const p = this.p[i], o = this.o[i], vx = p.x - o.x, vy = p.y - o.y, vz = p.z - o.z;
         o.copy(p); p.x += vx * 0.9995; p.y += vy * 0.9995 - 9.81 * H * H; p.z += vz * 0.9995;
@@ -115,14 +118,25 @@ export class Ragdoll {
     if (moved / H < 0.35) this.still += dt; else if (moved > 0) this.still = 0;
   }
 
+  /** Joints and clothes take the swing out of limbs once the body has come down, or a head or legs over the edge of a roof would move for ever. */
+  private stiffen(): void {
+    this.calm = false;
+    if (this.landed < 0 || this.velocity(c).lengthSq() > 1) return;
+    let swing = 0, m = 0;
+    for (let i = 0; i < N; i++) { swing += d.subVectors(this.p[i], this.o[i]).addScaledVector(c, -H).lengthSq() * WEIGHT[i]; m += WEIGHT[i]; }
+    this.calm = Math.sqrt(swing / m) / H < 0.15;
+    const firm = this.calm ? 0.25 : 0.03;
+    for (let i = 0; i < N; i++) this.o[i].lerp(d.copy(this.p[i]).addScaledVector(c, -H), firm);
+  }
+
   /** Moved out of a block along `push`, taking on its speed and hardly bouncing. Returns how hard they met, m/s. */
   private meet(i: number, bl: Block): number {
     const p = this.p[i], o = this.o[i], l = push.length();
     if (l < 1e-9) return 0;
     push.multiplyScalar(1 / l);
     const into = -(push.dot(p) - push.dot(o) - push.dot(bl.velocity) * H), stop = into > 0 ? into * 1.12 : 0;
-    // Deep ones are eased out over a few steps, so nobody jumps.
-    const ease = Math.min(l, 0.05);
+    // Deep ones are eased out over a few steps, so nobody jumps, and least of all someone who lies still across an edge.
+    const ease = Math.min(l, this.calm ? 0.001 : 0.05);
     p.addScaledVector(push, ease); o.addScaledVector(push, ease - stop);
     this.drag(i, bl.grip ?? 0.5, stop + 0.0003, bl.velocity.x * H, bl.velocity.z * H);
     return into / H;
