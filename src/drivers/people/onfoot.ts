@@ -1,5 +1,6 @@
 import { Matrix4, Quaternion, Vector3 } from 'three';
 import type { Person } from '../person';
+import { doorOf } from '../places';
 import { bone, BONES, HEAD, Pose, UPPER, type Limb, type Motion, type Skeleton } from './rig';
 
 const X = new Vector3(1, 0, 0), Y = new Vector3(0, 1, 0);
@@ -42,7 +43,7 @@ export class FootBody {
     this.clock += dt;
     const kind = p.state === 'foot' ? `foot ${p.gait}` : p.state;
     if (p.state === 'exit') {
-      if (this.was !== 'exit') this.seated.copy(pose);
+      if (this.was !== 'exit') { this.seated.copy(pose); if (p.place.side < 0) this.seated.mirror().solve(sk); }
       this.exit(p, sk, m, pose); this.was = 'exit'; this.yaw = p.yaw; this.phone = false;
       return;
     }
@@ -57,7 +58,7 @@ export class FootBody {
       this.fadeTime = p.state === 'fallen' ? (this.was ? 0.1 : 0.06) : p.state === 'rise' ? 0.9 : this.was === 'rise' ? 0.6 : 0.28;
       if (this.was === 'exit') {
         // Climbing out was posed in the car's frame.
-        const c = p.car.spec; this.from.hips.x -= c.width / 2 + 0.62; this.from.hips.z -= c.seat[2] + 0.05; spin(this.from, -Math.PI / 2);
+        const { side, out } = p.place; this.from.hips.x -= side * (p.car.spec.width / 2 + 0.62); this.from.hips.z -= out; spin(this.from, (-side * Math.PI) / 2);
       }
       // Getting up moved the body off the spot where it lay.
       if (this.was === 'rise' && p.state === 'foot') this.from.hips.z -= p.riseShift;
@@ -186,12 +187,12 @@ export class FootBody {
     pose.finish(sk);
   }
 
-  /** From the driver's seat to standing beside the open door. */
+  /** From the seat to standing beside the open door. Worked out for the left side of the car and mirrored for the right. */
   private exit(p: Person, sk: Skeleton, m: Motion, pose: Pose): void {
-    const v = p.car, s = v.spec, [sx, sy, sz] = s.seat, u = clamp(p.time / p.exitTime, 0, 1), edge = s.width / 2;
+    const v = p.car, s = v.spec, { side, front, out, seat: [x0, sy, sz] } = p.place, sx = Math.abs(x0), u = clamp(p.time / p.exitTime, 0, 1), edge = s.width / 2;
     // The frame starts as the car's and ends level with the ground, turned the way the car points.
-    const yaw = p.yaw - Math.PI / 2;
-    q.setFromAxisAngle(Y, yaw); t.set(edge + 0.62, 0, sz + 0.05).applyQuaternion(q);
+    const yaw = p.yaw - (side * Math.PI) / 2;
+    q.setFromAxisAngle(Y, yaw); t.set(side * (edge + 0.62), 0, out).applyQuaternion(q);
     M.compose(h.copy(p.position).sub(t), q, ONE);
     const lv = ease(0.4, 0.85, u), a = this.matrix.elements, b = v.matrix.elements, c = M.elements;
     for (let i = 0; i < 16; i++) a[i] = b[i] + (c[i] - b[i]) * lv;
@@ -199,7 +200,7 @@ export class FootBody {
     const o = this.other;
     // Standing pose at the end, turned to face away from the car.
     o.fist[0] = o.fist[1] = 0.25; o.sample(m, 'idle', this.clock % 10, sk); o.hips.x *= 0.3; o.hips.z *= 0.3;
-    spin(o, Math.PI / 2); o.hips.x += edge + 0.62; o.hips.z += sz + 0.05; o.solve(sk);
+    spin(o, Math.PI / 2); o.hips.x += edge + 0.62; o.hips.z += out; o.solve(sk);
     const footL = o.pos[bone.footL].clone(), footR = o.pos[bone.footR].clone(), hipsEnd = o.hips.clone();
 
     const S = this.seated;
@@ -221,8 +222,10 @@ export class FootBody {
     const step = (limb: Limb, foot: number, from: Vector3, to: Vector3, a0: number, a1: number, lift: number) => {
       const k = ease(a0, a1, u);
       t.copy(from).lerp(to, k); t.y += Math.sin(Math.PI * k) * lift;
+      // Behind, the door hangs right in front of the knees: pull the feet back first, then out.
+      if (!front) t.z = from.z + (to.z - from.z) * ease(a0 - 0.2, a0 + 0.08, u);
       // Hold the knee up and out over the sill.
-      pose.reach(sk, limb, t, h.set(Math.sin(turn) * 0.9 + 0.1, 0.9 * (1 - ease(0.6, 0.95, u)), Math.cos(turn) * 0.9));
+      pose.reach(sk, limb, t, h.set(Math.sin(turn) * 0.9 + 0.1, 0.9 * (1 - ease(0.6, 0.95, u)), Math.cos(turn) * (front ? 0.9 : 0.25)));
       q.setFromAxisAngle(Y, turn).multiply(q2.setFromAxisAngle(X, -0.3 * (1 - k)));
       pose.rot[foot].copy(S.rot[foot]).slerp(q, w); pose.rot[foot + 1].copy(pose.rot[foot]);
     };
@@ -230,7 +233,7 @@ export class FootBody {
     step('legR', bone.footR, S.pos[bone.footR], footR, 0.56, 0.86, 0.2);
 
     // Left hand pushes the door open and holds on to it; the right one pushes up off the seat.
-    const doorA = v.controls.door * 1.13, hz = s.cowl - 0.05, dl = 0.62;
+    const doorA = doorOf(v, p.place) * 1.13, hz = p.place.hinge, dl = 0.62;
     const reach = ease(0, 0.08, u) * (1 - ease(0.72, 0.9, u));
     t.set(edge - 0.1 + Math.sin(doorA) * dl, sy + 0.34 + 0.25 * ease(0.5, 0.7, u), hz - Math.cos(doorA) * dl);
     t.lerp(h.copy(pose.pos[bone.handL]), 1 - reach);
@@ -240,6 +243,7 @@ export class FootBody {
     pose.reach(sk, 'armR', t, h.set(-0.5, 0.2, -0.8), push);
     pose.fist[0] = pose.fist[1] = 0.3; pose.point[0] = pose.point[1] = 0;
     pose.blend(o, ease(0.8, 1, u), 1, BONES); pose.rot[0].slerp(o.rot[0], ease(0.8, 1, u)); pose.hips.lerp(o.hips, ease(0.8, 1, u));
+    if (side < 0) pose.mirror();
     pose.finish(sk);
   }
 }

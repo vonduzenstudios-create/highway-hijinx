@@ -12,7 +12,7 @@ export interface Smash { t: number; car: Vehicle; other: Vehicle | null; at: Vec
 export interface Bang { t: number; car: Vehicle; /** The driver lost their glasses to it. */ glasses: boolean }
 
 /** Someone thrown out of their car: the way the middle of the body went, from the glass until it lay still. */
-export interface Flight { t: number; car: Vehicle; path: { t: number; p: Vector3 }[]; landed: number | null; rest: number | null }
+export interface Flight { t: number; car: Vehicle; /** 0 is the driver, 1 beside them, 2 and 3 behind. */ seat: number; path: { t: number; p: Vector3 }[]; landed: number | null; rest: number | null }
 
 /** What the replay is about: who was hit first, the worst of what followed, the airbags, and who was thrown out. */
 export interface Incident { strike: Strike; smashes: Smash[]; bangs: Bang[]; flights: Flight[] }
@@ -44,8 +44,8 @@ export class Witness {
     events.on('vehicleCrashed', ({ vehicle, point }) => { this.crashes.push({ t: now(), car: vehicle, at: point.clone() }); });
     events.on('airbagFired', ({ vehicle }) => { this.bangs.push({ t: now(), car: vehicle, glasses: false }); });
     events.on('airbagHitFace', ({ vehicle, glasses }) => { const b = this.bangs.find((q) => q.car === vehicle); if (b) b.glasses ||= glasses; });
-    events.on('driverEjected', ({ vehicle, position }) => { this.flights.push({ t: now(), car: vehicle, path: [{ t: now(), p: position.clone() }], landed: null, rest: null }); });
-    events.on('bodyLanded', ({ vehicle }) => { const f = this.flights.find((q) => q.car === vehicle); if (f) f.landed ??= now(); });
+    events.on('driverEjected', ({ vehicle, position, seat = 0 }) => { this.flights.push({ t: now(), car: vehicle, seat, path: [{ t: now(), p: position.clone() }], landed: null, rest: null }); });
+    events.on('bodyLanded', ({ vehicle, seat = 0 }) => { const f = this.flights.find((q) => q.car === vehicle && q.seat === seat); if (f) f.landed ??= now(); });
     events.on('vehicleHit', ({ vehicle, other, point, impulse, speed, surface }) => {
       if (impulse < 1200 || speed < 2.5 || surface === 'asphalt' || surface === 'grass') return;
       const same = this.smashes.find((s) => now() - s.t < 1.2 && ((s.car === vehicle && s.other === other) || (s.car === other && s.other === vehicle)));
@@ -56,13 +56,13 @@ export class Witness {
   }
 
   /** Notes where everyone is who has been thrown out. Call once a frame, after the simulation. */
-  watch(t: number, body: (v: Vehicle, out: Vector3) => boolean): void {
+  watch(t: number, body: (v: Vehicle, out: Vector3, seat: number) => boolean): void {
     for (const f of this.flights) {
       // Watched a moment longer once at rest: a car may still shove them on, or roll over them.
       if (f.rest !== null && t > f.rest + 1.2) continue;
       const last = f.path[f.path.length - 1], p = new Vector3();
       if (t <= last.t) continue;
-      if (t - f.t > LONGEST || !body(f.car, p)) { f.rest ??= last.t; continue; }
+      if (t - f.t > LONGEST || !body(f.car, p, f.seat)) { f.rest ??= last.t; continue; }
       f.path.push({ t, p });
       // Still for half a second is at rest, and it has been so since then.
       const was = f.path.filter((q) => q.t <= t - 0.5).pop();

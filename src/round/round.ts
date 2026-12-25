@@ -177,7 +177,7 @@ export class RoundSystem implements System {
   private endReplay(ctx: GameContext): void {
     if (!this.show) return;
     const people = this.host.drivers as Eyes, tape = this.tape;
-    people.pointOfView = null;
+    people.pointOfView = people.vacant = null;
     this.show = null;
     this.host.wipe();
     tape.seek(ctx, tape.end - 9);
@@ -278,7 +278,7 @@ export class RoundSystem implements System {
     else this.escape(ctx, dt, skip);
     if (this.phase === 'play') {
       this.tape.record(ctx);
-      this.witness.watch(ctx.time, (v, p) => (this.host.drivers as Eyes).body?.(v, p) ?? false);
+      this.witness.watch(ctx.time, (v, p, seat) => (this.host.drivers as Eyes).body?.(v, p, seat) ?? false);
       this.witness.worth(ctx.time, (from, to) => { if (this.tape.held < HELD) this.tape.pin(from, to); });
     }
     this.hud!.fade(this.veil);

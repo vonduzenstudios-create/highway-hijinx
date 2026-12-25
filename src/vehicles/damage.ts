@@ -6,6 +6,7 @@ import { deform, paneAt } from './bend';
 import { Fires, type FireFrame } from './fire';
 import { Panel, Panels, type PanelFrame } from './panels';
 import { partCentre, placeHinge, strain, swing, tent, type Part } from './parts';
+import type { PartName } from './shape';
 import { Glass, Vehicle, type GlassPane } from './vehicle';
 
 const P = new Vector3(), N = new Vector3(), L = new Vector3(), D = new Vector3();
@@ -191,7 +192,8 @@ export class DamageSystem implements System {
         } else {
           const e = strain(v, m), a = Math.abs(e);
           if (p.name === 'hood') p.buckle = Math.min(v.pilot === 'player' ? SEE_OVER : 1, Math.max(p.buckle, tent(v, m, -e)));
-          if (p.name === 'doorFL') v.doorJammed = p.state === 'fixed' && a > 0.045;
+          p.jammed = p.state === 'fixed' && a > 0.045;
+          if (p.name === 'doorFL') v.doorJammed = p.jammed;
           if (a > m.tearAt * p.grit) { this.tear(ctx, v, p); continue; }
           if (p.state === 'fixed' && a > m.lockAt * p.grit) this.loosen(ctx, v, p);
         }
@@ -208,9 +210,9 @@ export class DamageSystem implements System {
           ctx.events.emit('glassCracked', { vehicle: v, pane: 'windshield', point: P.clone() });
         }
         if (torn || p.drag > 4 * p.grit) this.tear(ctx, v, p);
-      } else if (p.name === 'doorFL' && (p.angle > 0 || v.controls.door > 0)) {
-        // Opened by the driver.
-        const want = v.doorJammed ? Math.min(p.angle, 0.05) : v.controls.door * m.limit, step = 2.2 * dt;
+      } else if (p.name in DOORS && (p.angle > 0 || pulled(v, p.name) > 0)) {
+        // Opened by whoever sits there.
+        const want = (p.name === 'doorFL' ? v.doorJammed : p.jammed) ? Math.min(p.angle, 0.05) : pulled(v, p.name) * m.limit, step = 2.2 * dt;
         p.angle += Math.max(-step, Math.min(step, want - p.angle));
         placeHinge(v, p);
       }
@@ -242,5 +244,9 @@ export class DamageSystem implements System {
     return 1 - d / (l.stations[l.nz - 1] - l.stations[l.nz - 4]);
   }
 }
+
+/** Doors people open, by their place in `controls.doors`; the driver's has a control of its own. */
+const DOORS: Partial<Record<PartName, number>> = { doorFL: -1, doorFR: 0, doorRL: 1, doorRR: 2 };
+const pulled = (v: Vehicle, name: PartName) => { const i = DOORS[name]!; return i < 0 ? v.controls.door : v.controls.doors[i]; };
 
 const new4 = (v: Vehicle) => v.matrix.clone().transpose();

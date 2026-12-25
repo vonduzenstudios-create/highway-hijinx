@@ -4,8 +4,12 @@ import { bagFront, noseOf, type BagShape } from './airbag';
 import { bone, HEAD, UPPER, type Pose, type Skeleton } from './rig';
 
 export const WHEEL = { y: 0.36, z: 0.4, radius: 0.185, tilt: 0.42 };
+/** Where an airbag comes from, from the hips: height, distance and how far it leans back. */
+export interface Mount { y: number; z: number; tilt: number }
+/** The lid in the dashboard in front of the passenger. */
+export const GLOVEBOX: Mount = { y: 0.34, z: 0.6, tilt: 0.12 };
 const X = new Vector3(1, 0, 0), Y = new Vector3(0, 1, 0), Z = new Vector3(0, 0, 1);
-const f = new Vector3(), t = new Vector3(), h = new Vector3(), d = new Vector3(), up = new Vector3(), q = new Quaternion(), q2 = new Quaternion(), m = new Matrix4();
+const f = new Vector3(), t = new Vector3(), h = new Vector3(), d = new Vector3(), up = new Vector3(), palm = new Vector3(), q = new Quaternion(), q2 = new Quaternion(), m = new Matrix4();
 const clamp = (x: number, a: number, b: number) => (x < a ? a : x > b ? b : x);
 const TRUNK = UPPER;
 
@@ -25,6 +29,22 @@ export interface SeatedWish {
   spare: 'wheel' | 'lap' | 'head' | 'horn';
   /** The airbag in front of them, once it has fired, and for how long. */
   bag: BagShape | null; fired: number;
+  /** Where that bag comes from. The steering wheel if missing. */
+  mount?: Mount;
+  /** Set for someone who does not drive. */
+  ride?: Ride | null;
+}
+/** What a passenger does with hands and feet. */
+export interface Ride {
+  hands: 'lap' | 'phone' | 'film' | 'point' | 'handle' | 'dash' | 'head';
+  /** The side their window is on, 1 is left, and whether there is a dashboard in front of them and not a seat. */
+  side: 1 | -1; front: boolean;
+  /** The handle over the door, in the car's frame. */
+  grip: Vector3;
+  /** Foot on a brake that is not there, 0..1. */
+  stamp: number;
+  /** Fast asleep, head against the window. */
+  doze: boolean;
 }
 
 /** A swinging part of the body: an angle on a damped spring. */
@@ -55,6 +75,8 @@ export class SeatedBody {
   private nose = new Vector3(); private was = new Vector3(); private rate = new Vector3();
   /** How hard the bag presses on the face, 0..1. */
   press = 0;
+  /** How far a hand has left the lap, left and right. */
+  private busy = [0, 0];
   /** What the skull feels, in the car's frame, m/s². */
   readonly jolt = new Vector3();
 
@@ -68,7 +90,9 @@ export class SeatedBody {
     // Gravity counts once the car is on its side or roof.
     up.set(v.matrix.elements[1], v.matrix.elements[5], v.matrix.elements[9]).multiplyScalar(9.81);
     this.tone += (wish.tone - this.tone) * Math.min(1, dt * 5);
-    const s = 0.12 + 0.88 * this.tone, hard = 1 + wish.stiff * 1.6, limp = 1 - this.tone, bag = wish.bag;
+    const s = 0.12 + 0.88 * this.tone, hard = 1 + wish.stiff * 1.6, limp = 1 - this.tone, bag = wish.bag, ride = wish.ride ?? null, mount = wish.mount ?? WHEEL;
+    // Sleepers lean on the window, others go limp whichever way they were falling.
+    const tip = (a: number) => (ride?.doze ? ride.side : Math.sign(a || 1));
     if (bag && !this.flung) this.fling(seat);
     // They shrink away from the side it comes from.
     if (wish.duck < 0.05 && wish.look) this.side = wish.look.x > seat.x ? -1 : 1;
@@ -84,9 +108,9 @@ export class SeatedBody {
     const loose = 1 - 0.75 * Math.min(1, this.recoil / 0.1);
     for (let i = 0; i < n; i++) {
       this.trunkF.step(-f.z * 1.7 - up.z * limp - shove - punch * 0.05, limp * 0.34 + D * 0.12, 95 * s * hard + 1500 * Math.max(0, this.trunkF.a - 0.18), 13 * (0.5 + s), -0.1, 0.72, hs);
-      this.trunkS.step(-f.x * 1.5 - up.x * limp, limp * 0.22 * Math.sign(this.trunkS.a || 1) + D * 0.16 * this.side, 90 * s * hard, 12 * (0.5 + s), -0.6, 0.6, hs);
+      this.trunkS.step(-f.x * 1.5 - up.x * limp, limp * 0.22 * tip(this.trunkS.a) + D * 0.16 * this.side, 90 * s * hard, 12 * (0.5 + s), -0.6, 0.6, hs);
       this.headF.step(-f.z * 2.2 * loose - up.z * 2 * limp - punch, (limp * 0.6 + D * 0.3) * loose, 170 * s * hard * loose, 17 * (0.5 + s) * (0.4 + 0.6 * loose), -0.85, 0.8, hs);
-      this.headS.step(-f.x * 2.6 - up.x * 2 * limp, limp * 0.35 * Math.sign(this.headS.a || 1) + D * 0.25 * this.side, 160 * s * hard, 16 * (0.5 + s), -0.8, 0.8, hs);
+      this.headS.step(-f.x * 2.6 - up.x * 2 * limp, limp * 0.35 * tip(this.headS.a) + D * 0.25 * this.side, 160 * s * hard, 16 * (0.5 + s), -0.8, 0.8, hs);
     }
     if (bag && wish.fired < 0.45) this.lost = 1; else if (len > 70) this.lost = Math.min(1, this.lost + dt * 25); else this.lost = Math.max(0, this.lost - dt * 1.4);
 
@@ -119,12 +143,13 @@ export class SeatedBody {
     // Hip joint sits a hand's width above the cushion.
     pose.hips.set(seat.x, seat.y + 0.1, seat.z - 0.02 + Math.max(0, this.trunkF.a) * 0.08);
     pose.solve(sk);
-    this.meet(sk, seat, pose, bag, dt);
+    this.meet(sk, seat, pose, bag, mount, dt);
 
     // Feet: right on the pedals, left on the rest.
     const c = v.controls, brake = Math.max(c.brake, wish.stiff);
     const floor = Math.max(v.spec.clearance + 0.1, seat.y - 0.27);
-    for (const [limb, s1] of [['legL', 1], ['legR', -1]] as const) {
+    if (ride) this.rest(sk, seat, ride, floor, pose);
+    else for (const [limb, s1] of [['legL', 1], ['legR', -1]] as const) {
       const press = s1 < 0 ? 0.05 * brake + 0.02 * c.throttle : 0.03 * wish.stiff;
       t.set(seat.x + s1 * 0.12 + (s1 < 0 && brake < 0.05 ? -0.05 : 0), floor + 0.11, seat.z + 0.74 + press);
       pose.reach(sk, limb, t, h.set(s1 * 0.22 + this.trunkS.a * 0.3, 1, 0.3));
@@ -136,7 +161,7 @@ export class SeatedBody {
     // Hands.
     this.guard += ((bag ? 0 : wish.guard) - this.guard) * Math.min(1, dt * 13);
     this.spare += ((wish.spare === 'wheel' ? 0 : 1) - this.spare) * Math.min(1, dt * 5);
-    const grip = clamp(this.tone * 1.4 - 0.4, 0, 1) * (1 - this.lost), steer = clamp(handTurn(c.steer), -1.5, 1.5);
+    const grip = (ride?.doze ? 1 : clamp(this.tone * 1.4 - 0.4, 0, 1)) * (1 - this.lost), steer = clamp(handTurn(c.steer), -1.5, 1.5);
     const head = pose.pos[bone.head];
     for (const [i, s1] of [[0, 1], [1, -1]] as const) {
       const side = i ? 'R' : 'L', a = s1 * 1.12 + steer;
@@ -144,8 +169,9 @@ export class SeatedBody {
       const thumb = up.set(-Math.cos(a) * s1, Math.abs(Math.sin(a)) * Math.cos(WHEEL.tilt), Math.sin(WHEEL.tilt));
       f.set(-s1 * 0.22, -0.3, 0.93).addScaledVector(thumb, -f.dot(thumb)).normalize();
       wheelPoint(seat, a, t).addScaledVector(f, -0.083).addScaledVector(d.crossVectors(f, thumb).normalize(), -s1 * 0.03);
-      let fist = 0.7;
-      if (i === 1 && this.spare > 0.01) {
+      let fist = 0.7, point = 0;
+      if (ride) { fist = this.ride(seat, ride, wish.look, pose, i, s1, t, f, thumb, dt); if (ride.hands === 'point' && i === (ride.side > 0 ? 1 : 0)) point = this.busy[i]; }
+      else if (i === 1 && this.spare > 0.01) {
         if (wish.spare === 'head') { h.copy(head).add(d.set(-0.09, 0.1, 0.05)); f.lerp(d.set(0.55, 0.8, 0.1), this.spare); thumb.lerp(d.set(0, 0.2, -1), this.spare); fist = 0.25; }
         else if (wish.spare === 'horn') { wheelPoint(seat, 0, h, 0.03); h.add(d.set(-0.02, 0, -0.1)); f.lerp(d.set(0.1, 0.35, 0.95), this.spare); fist = 0.1; }
         else { h.set(seat.x - 0.1, seat.y + 0.24, seat.z + 0.24); f.lerp(d.set(0.3, 0.35, 0.9), this.spare); thumb.lerp(d.set(-0.3, 0.9, 0), this.spare); fist = 0.5; }
@@ -171,16 +197,56 @@ export class SeatedBody {
       H.lerp(t, this.guard > 0.3 ? Math.min(1, dt * 30) : grip > 0.99 ? Math.min(1, dt * 22) : grip * Math.min(1, dt * 9));
       if (bag) {
         // Hands go round the bag, not through it.
-        const side1 = H.x - seat.x, room = bag.radius + 0.05, in_ = seat.z + WHEEL.z - bag.depth - 0.03;
+        const side1 = H.x - seat.x, room = bag.radius + 0.05, in_ = seat.z + mount.z - bag.depth - 0.03;
         if (H.z > in_ && Math.abs(side1) < room) { const out = room - Math.abs(side1), back = H.z - in_; if (out < back) H.x += s1 * out; else H.z = in_; }
         else H.z = Math.min(H.z, seat.z + 0.5);
       }
-      pose.reach(sk, i ? 'armR' : 'armL', H, h.set(s1 * (1.3 - 0.55 * grip), -0.3 - 0.5 * grip, -0.25));
+      pose.reach(sk, i ? 'armR' : 'armL', H, h.set(s1 * (1.3 - 0.55 * grip), -0.3 - 0.5 * grip, ride ? -0.55 : -0.25));
       pose.aim(sk, side, f, thumb);
-      pose.fist[i] = fist; pose.point[i] = 0;
+      pose.fist[i] = fist; pose.point[i] = point;
     }
     this.fresh = false;
     pose.finish(sk);
+  }
+
+  /** A passenger's legs: stretched out in front, or folded behind the seat ahead. */
+  private rest(sk: Skeleton, seat: Vector3, ride: Ride, floor: number, pose: Pose): void {
+    for (const [limb, s1] of [['legL', 1], ['legR', -1]] as const) {
+      const out = ride.front ? 0.64 - (s1 === ride.side ? 0.09 : 0) : 0.4, push = s1 < 0 ? ride.stamp : 0.6 * ride.stamp;
+      t.set(seat.x + s1 * (ride.front ? 0.13 : 0.12), floor + 0.105 + 0.02 * push, seat.z + out + (ride.front ? 0.08 : 0.04) * push);
+      pose.reach(sk, limb, t, h.set(s1 * (ride.front ? 0.3 : 0.16) + this.trunkS.a * 0.3, 1, 0.3));
+      q.setFromAxisAngle(Y, s1 * 0.16).multiply(q2.setFromAxisAngle(X, (ride.front ? -0.12 : 0) + 0.22 * push * (s1 < 0 ? 1 : 0)));
+      const side = s1 > 0 ? 'L' : 'R';
+      pose.rot[bone[`foot${side}`]].copy(q); pose.rot[bone[`toe${side}`]].copy(q);
+    }
+  }
+
+  /** Where a passenger's hand goes: wrist into `t`, fingers `f`, `thumb`. Returns how far it is closed. */
+  private ride(seat: Vector3, ride: Ride, look: Vector3 | null, pose: Pose, i: 0 | 1, s1: 1 | -1, t: Vector3, f: Vector3, thumb: Vector3, dt: number): number {
+    const side = i ? 'R' : 'L', { hands } = ride, outer = s1 === ride.side, head = pose.pos[bone.head];
+    // On the thigh, palm down.
+    const hip = pose.pos[bone[`thigh${side}`]], knee = pose.pos[bone[`shin${side}`]];
+    t.copy(hip).lerp(knee, 0.52); t.x -= s1 * 0.015; t.y += 0.095;
+    f.subVectors(knee, hip).normalize(); f.x -= s1 * 0.3; f.normalize(); thumb.set(-s1, 0.15, 0);
+    const uses = hands === 'lap' ? false : hands === 'dash' ? true : hands === 'handle' ? outer : hands === 'point' ? !outer : i === 1;
+    const k = (this.busy[i] += ((uses ? 1 : 0) - this.busy[i]) * Math.min(1, dt * (hands === 'phone' || hands === 'film' || hands === 'lap' ? 4 : 11)));
+    if (!uses) return 0.28;
+    let fist = 0.12;
+    if (hands === 'dash') {
+      // Arms out against whatever is in front.
+      h.set(seat.x + s1 * 0.2, seat.y + (ride.front ? 0.46 : 0.5), seat.z + (ride.front ? 0.5 : 0.33)); d.set(-s1 * 0.12, 0.9, 0.42); palm.set(-s1, 0, 0);
+    } else if (hands === 'handle') { h.copy(ride.grip); d.set(0, 0.85, 0.5); palm.set(-s1 * 0.2, -0.4, 0.9); fist = 0.75; }
+    else if (hands === 'head') { h.copy(head).add(d.set(-0.09, 0.1, 0.05)); d.set(0.55, 0.8, 0.1); palm.set(0, 0.2, -1); fist = 0.25; }
+    else if (hands === 'phone') { h.set(seat.x - 0.07, seat.y + 0.3, seat.z + 0.25); d.set(0.3, 0.45, 0.85); palm.set(-0.3, 0.9, 0); fist = 0.5; }
+    else {
+      // Towards what they look at.
+      if (look) d.copy(look).sub(head).normalize(); else d.set(0, 0, 1);
+      d.y = clamp(d.y, -0.3, 0.55); if (d.z < 0.25) d.z = 0.25; d.normalize();
+      if (hands === 'point') { h.copy(pose.pos[bone[`arm${side}`]]).addScaledVector(d, 0.4); palm.set(-s1 * 0.25, 1, 0); fist = 1; }
+      else { h.copy(head).addScaledVector(d, 0.36); h.x -= 0.03; h.y -= 0.14; const y = Math.atan2(d.x, d.z); d.set(0.25, 0.95, 0.1).applyAxisAngle(Y, y); palm.set(0.8, 0.1, -0.5).applyAxisAngle(Y, y); fist = 0.42; }
+    }
+    t.lerp(h, k); f.lerp(d, k); thumb.lerp(palm, k);
+    return 0.28 + (fist - 0.28) * k;
   }
 
   /** The bag throws the arms off the wheel. */
@@ -193,7 +259,7 @@ export class SeatedBody {
   }
 
   /** Where the face and the chest are against the bag, and what the skull goes through. */
-  private meet(sk: Skeleton, seat: Vector3, pose: Pose, bag: BagShape | null, dt: number): void {
+  private meet(sk: Skeleton, seat: Vector3, pose: Pose, bag: BagShape | null, mount: Mount, dt: number): void {
     const N = noseOf(sk, this.nose).sub(sk.rest[bone.head]).applyQuaternion(pose.rot[bone.head]).add(pose.pos[bone.head]);
     if (dt > 0) {
       d.subVectors(N, this.was).divideScalar(dt);
@@ -202,10 +268,10 @@ export class SeatedBody {
     }
     this.was.copy(N);
     if (!bag) { this.face = this.chest = this.press = 0; return; }
-    // In the wheel's frame.
-    const cs = Math.cos(WHEEL.tilt), sn = Math.sin(WHEEL.tilt);
+    // In the bag's frame.
+    const cs = Math.cos(mount.tilt), sn = Math.sin(mount.tilt);
     const deep = (p: Vector3) => {
-      const y = p.y - seat.y - WHEEL.y, z = p.z - seat.z - WHEEL.z;
+      const y = p.y - seat.y - mount.y, z = p.z - seat.z - mount.z;
       return z * cs - y * sn + bagFront(bag, p.x - seat.x, y * cs + z * sn);
     };
     const a = deep(N), c = deep(d.set(0, 0.06, 0.13).applyQuaternion(pose.rot[bone.chest]).add(pose.pos[bone.chest]));

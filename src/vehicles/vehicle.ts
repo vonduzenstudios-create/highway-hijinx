@@ -17,6 +17,8 @@ export interface VehicleControls {
   handbrake?: boolean;
   /** Driver's door: 0 shut, 1 wide open. Does nothing while the door is jammed. */
   door: number;
+  /** The same for the doors of the passengers: front right, rear left, rear right. */
+  readonly doors: [number, number, number];
 }
 
 export interface Wheel {
@@ -87,7 +89,7 @@ export class Vehicle {
   /** Row in the shared node texture. */
   slot = -1;
 
-  readonly controls: VehicleControls = { throttle: 0, brake: 0, steer: 0, hazards: false, horn: false, door: 0 };
+  readonly controls: VehicleControls = { throttle: 0, brake: 0, steer: 0, hazards: false, horn: false, door: 0, doors: [0, 0, 0] };
   readonly wheels: Wheel[];
 
   /** Pose of the undamaged frame, refreshed every step in every mode. */

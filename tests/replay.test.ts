@@ -127,7 +127,7 @@ describe('the instant replay', () => {
     const start = a.tape.place(strike.car, t0)!.clone().add(new Vector3(0, 1.4, 2)), u = (t: number) => t - t0;
     const body = (_: unknown, out: Vector3, t = a.ctx.time) => { const s = Math.min(1.9, u(t)); out.copy(start); out.z += 16 * s - 4 * s * s; out.y = Math.max(0.2, start.y + 3 * s - 4.9 * s * s); return true; };
     const at = new Vector3();
-    a.ctx.time = t0; body(null, at); w.flights.push({ t: t0, car: strike.car, path: [{ t: t0, p: at.clone() }], landed: t0 + 0.95, rest: null });
+    a.ctx.time = t0; body(null, at); w.flights.push({ t: t0, car: strike.car, seat: 0, path: [{ t: t0, p: at.clone() }], landed: t0 + 0.95, rest: null });
     for (let t = t0; t < a.tape.end; t += 1 / 60) { expect(w.waiting(t) || t > t0 + 2.5).toBe(true); w.watch(t, (_, out) => body(null, out, t)); }
     const f = w.flights[0], end = a.tape.end;
     if (end > t0 + 2.6) { expect(f.rest).toBeGreaterThan(t0 + 1.5); expect(f.rest).toBeLessThan(t0 + 2.1); }

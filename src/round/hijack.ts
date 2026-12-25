@@ -13,7 +13,7 @@ import { smooth, type View } from './shots';
 import { ease, Stance } from './stance';
 
 /** What a hijack needs from the rest of the game. */
-export interface Street { traffic: Pick<Traffic, 'deliver' | 'remove' | 'closed' | 'follow'>; drivers: Pick<DriverSystem, 'oust' | 'bystanders' | 'driverOf' | 'brains' | 'people'> }
+export interface Street { traffic: Pick<Traffic, 'deliver' | 'remove' | 'closed' | 'follow'>; drivers: Pick<DriverSystem, 'oust' | 'bystanders' | 'driverOf' | 'brains' | 'everyone'> }
 
 /** What comes along: a van's seat is too high to be thrown out of like this. */
 const CARS = SPECS.filter((s) => s.id === 'sedan' || s.id === 'suv' || s.id === 'pickup');

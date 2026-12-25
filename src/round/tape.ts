@@ -167,7 +167,7 @@ export class Tape {
   say(e: GameEvents['voice']): void { this.host.stage.audio.emit('voice', e); }
   /** The speaking voice of a car's driver, if they made a sound. */
   pitchOf(v: Vehicle): number | undefined {
-    for (const c of this.cues) if (c.kind === 'voice' && (c.data as GameEvents['voice']).vehicle === v) return (c.data as GameEvents['voice']).pitch;
+    for (const c of this.cues) if (c.kind === 'voice' && (c.data as GameEvents['voice']).vehicle === v && !(c.data as GameEvents['voice']).seat) return (c.data as GameEvents['voice']).pitch;
     return undefined;
   }
 

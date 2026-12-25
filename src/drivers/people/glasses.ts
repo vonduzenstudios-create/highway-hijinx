@@ -74,8 +74,8 @@ export class Flight {
   readonly v = new Vector3(); readonly spin = new Vector3();
   private still = 0;
 
-  /** `felt` is the acceleration of the frame it moves in, `head` a ball to stay out of. */
-  step(p: Pair, dt: number, felt: Vector3, up: Vector3, room: Vehicle | null, head: Vector3 | null): void {
+  /** `felt` is the acceleration of the frame it moves in, `head` a ball to stay out of, `row` where along the car their seat is. */
+  step(p: Pair, dt: number, felt: Vector3, up: Vector3, room: Vehicle | null, head: Vector3 | null, row = room?.spec.seat[2] ?? 0): void {
     if (this.still > 0.4 && felt.lengthSq() < 60) return;
     const n = Math.max(1, Math.ceil(dt / 0.004)), h = dt / n;
     for (let i = 0; i < n; i++) {
@@ -84,13 +84,13 @@ export class Flight {
       const w = this.spin.length();
       if (w > 1e-3) p.turn.premultiply(Q.setFromAxisAngle(D.copy(this.spin).divideScalar(w), w * h)).normalize();
       if (head && D.subVectors(p.at, head).lengthSq() < 0.0169) this.bounce(p, D.normalize(), Math.min(1.4 * h, 0.13 - p.at.distanceTo(head)), 0.15);
-      if (room) this.cabin(p, room); else { const y = groundHeight(p.at.x, p.at.z) + 0.02; if (p.at.y < y) this.bounce(p, D.set(0, 1, 0), y - p.at.y, 0.3); }
+      if (room) this.cabin(p, room, row); else { const y = groundHeight(p.at.x, p.at.z) + 0.02; if (p.at.y < y) this.bounce(p, D.set(0, 1, 0), y - p.at.y, 0.3); }
     }
     this.still = this.v.lengthSq() < 0.01 ? this.still + dt : 0;
   }
 
-  private cabin(p: Pair, car: Vehicle): void {
-    const s = car.spec, [sx, sy, sz] = s.seat, a = p.at, w = s.width / 2 - 0.17;
+  private cabin(p: Pair, car: Vehicle, sz: number): void {
+    const s = car.spec, [sx, sy] = s.seat, a = p.at, w = s.width / 2 - 0.17;
     // Roof, then the slope of the windscreen.
     const roof = s.height - 0.09, slope = (a.z - s.roofFront) / Math.max(0.1, s.cowl - s.roofFront);
     if (slope > 0) {
@@ -100,7 +100,8 @@ export class Flight {
     const side = w * (a.y > s.beltY ? 1 - 0.3 * (a.y - s.beltY) / Math.max(0.2, s.height - s.beltY) : 1);
     if (Math.abs(a.x) > side) this.bounce(p, F.set(-Math.sign(a.x), 0, 0), Math.abs(a.x) - side, 0.25);
     if (a.z < sz - 0.27) this.bounce(p, F.set(0, 0, 1), sz - 0.27 - a.z, 0.2);
-    const dash = Math.max(s.cowl - 0.4, sz + 0.52);
+    // The dashboard, or the backs of the seats in front.
+    const dash = sz < s.seat[2] - 0.3 ? sz + 0.42 : Math.max(s.cowl - 0.4, sz + 0.52);
     if (a.z > dash && a.y < s.beltY) { if (s.beltY - a.y < a.z - dash) this.bounce(p, F.set(0, 1, 0), s.beltY - a.y, 0.2); else this.bounce(p, F.set(0, 0, -1), a.z - dash, 0.2); }
     // Seat cushions and laps, or the floor between and in front of them.
     const seat = a.z < sz + 0.3 && Math.min(Math.abs(a.x - sx), Math.abs(a.x + sx)) < 0.24, y = seat ? sy + (Math.abs(a.x - sx) < 0.24 ? 0.2 : 0.09) : s.clearance + 0.17;
