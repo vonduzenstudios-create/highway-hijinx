@@ -4,7 +4,7 @@ import type { Crowd } from '../drivers/people/crowd';
 import type { Vehicle } from '../vehicles/vehicle';
 import { groundHeight, RAIL_X } from '../world/road';
 import type { Act } from './acts';
-import { ambush, Bust, BUST, CHARGE, CHUCKLE, FARTS } from './bust';
+import { ambush, Bust, BUST, CHARGE, CHUCKLE, FARTS, LINE } from './bust';
 import { Cop } from './cop';
 import type { Figure } from './figure';
 import type { Street } from './hijack';
@@ -149,11 +149,13 @@ export class Arrest implements Act {
       // He may be a hair early or late: the policeman aims for where he really is.
       r.sample(r.along + r.speed * Math.max(0, -was), P); b.at.lerp(P, Math.min(1, dt * 12));
     }
+    b.eye.copy(v.pos);
     b.update(dt);
     if (now(-CHARGE + 0.5)) e.emit('voice', { kind: 'shout', position: b.place(-8, 0, 1.6, new Vector3()), pitch: 104, seconds: 0.9, seed: 11 });
     if (now(0)) { e.emit('tackle', { position: r.joints.pelvis.p.clone() }); this.knockHat(b.yaw); }
     if (now(0.45)) e.emit('voice', { kind: 'groan', position: r.joints.head.p.clone(), pitch: 125, seconds: 0.8, seed: 5 });
-    if (now(3.45)) e.emit('voice', { kind: 'gasp', position: b.head(new Vector3()), pitch: 125, seconds: 0.4, seed: 6 });
+    if (now(3.35)) e.emit('voice', { kind: 'gasp', position: b.head(new Vector3()), pitch: 125, seconds: 0.4, seed: 6 });
+    if (now(LINE.at)) e.emit('voice', { kind: 'line', position: b.speaker(new Vector3()), pitch: 104, seconds: LINE.seconds });
     for (const f of FARTS) if (now(f.at)) e.emit('fart', { position: b.vent(new Vector3()), seconds: f.seconds });
     if (now(FARTS[0].at + FARTS[0].seconds + 0.1)) e.emit('voice', { kind: 'groan', position: b.head(new Vector3()), pitch: 130, seconds: 0.7, seed: 8 });
     if (now(CHUCKLE.at)) e.emit('voice', { kind: 'laugh', position: b.place(2.9, 0, 1.2, new Vector3()), pitch: 98, seconds: CHUCKLE.seconds, seed: 4 });
@@ -190,6 +192,9 @@ export class Arrest implements Act {
     // Wide enough for him to stand up in, then in on the two of them.
     v.look.lerp(b.place(1.9, 0, 0.6, P), 1 - smooth((b.t - 1.4) / 1.8));
     v.fov = 46 - 12 * near;
+    // In on his face while he speaks, and back out in time.
+    const face = smooth((b.t - LINE.at + 0.65) / 0.7) * (1 - smooth((b.t - LINE.at - LINE.seconds) / 0.55));
+    v.look.lerp(b.speaker(P), face); v.look.y += 0.03 * face; v.fov += (14.5 - v.fov) * face;
     this.shake = 0.8;
   }
 

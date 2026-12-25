@@ -4,7 +4,7 @@ import type { Torch } from '../fx/burning';
 import type { Vehicle } from '../vehicles/vehicle';
 import { DriverBrain } from './brain';
 import { DriverFigures, type PeopleFrame } from './figures';
-import { EJECT_ODDS } from './eject';
+import { EjectLuck } from './eject';
 import { CarBlock, CAST, OFFICER, Person, Wall, type Scene } from './person';
 
 /** Puts a person in every car and feeds them what they can see, hear and feel. */
@@ -13,7 +13,10 @@ export class DriverSystem implements System {
   readonly people = new Map<Vehicle, Person>();
   /** Drawing needs a browser; the people themselves do not. */
   readonly figures = typeof document === 'undefined' ? null : new DriverFigures();
-  private scene: Scene = { culprit: null, falling: [], blocks: [], walls: [], ejectOdds: EJECT_ODDS, fires: [] };
+  private scene: Scene = { culprit: null, falling: [], blocks: [], walls: [], ejectOdds: 0, fires: [] };
+  private luck = new EjectLuck();
+  /** The player is throwing, and what happens will be shown again. */
+  private playing = true;
   private blocks = new Map<Vehicle, CarBlock>();
   private walkers: { position: Vector3; velocity: Vector3 }[] = [];
   private unrest = false;
@@ -23,8 +26,8 @@ export class DriverSystem implements System {
   private recent: number[] = [];
 
   /** Share of people whom a hard crash can throw out of the car, 0 to 1. */
-  get ejectOdds(): number { return this.scene.ejectOdds; }
-  set ejectOdds(k: number) { this.scene.ejectOdds = k; }
+  get ejectOdds(): number { return this.luck.odds; }
+  set ejectOdds(k: number) { this.luck = new EjectLuck(k); }
 
   /** Burning petrol to brake for, run from and catch fire in. The game hands over the list once. */
   set fires(f: Scene['fires']) { this.scene.fires = f; }
@@ -34,6 +37,8 @@ export class DriverSystem implements System {
     ctx.events.on('itemThrown', (e) => { this.unrest = !this.calm; this.scene.culprit = (this.scene.culprit ?? new Vector3()).copy(e.item.position); });
     ctx.events.on('roundPhase', (e) => {
       this.calm = e.phase === 'drive';
+      this.playing = e.phase === 'play';
+      if (e.phase === 'aftermath') this.luck.roundOver();
       if (e.phase === 'play' || e.phase === 'drive') { this.scene.culprit = null; this.unrest = false; }
       if (e.phase === 'getaway') for (const p of this.people.values()) p.alarm(ctx, this.scene);
     });
@@ -53,6 +58,7 @@ export class DriverSystem implements System {
         if (aside < 4.4) b.dodge(ctx, e.vehicle.position, x, seconds, aside < 2.6 ? 0.8 : 0);
       }
     });
+    ctx.events.on('driverEjected', () => { if (this.playing) this.luck.flew(); });
     const hit = (v: Vehicle, impulse: number, at: Vector3) => {
       const dv = impulse / v.spec.mass;
       if (dv > 0.12) this.brains.get(v)?.onHit(ctx, dv, at);
@@ -71,6 +77,7 @@ export class DriverSystem implements System {
     // Things in the air that will come down in a driver's path.
     const S = this.scene;
     if (!S.walls.length) S.walls = ctx.physics?.statics.map((s) => new Wall(s.min, s.max)) ?? [];
+    S.ejectOdds = this.luck.odds;
     S.falling.length = 0; S.blocks.length = 0; this.walkers.length = 0;
     for (const it of ctx.items) {
       if (!it.airborne) continue;

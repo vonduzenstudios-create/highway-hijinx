@@ -5,7 +5,7 @@ export const THROWS = 5;
 export const bustChance = (round: number): number => Math.min(1, Math.max(0, round) / 10);
 
 /** What the round has to show for itself. */
-export interface Tally { wrecked: number; windows: number; wheels: number; fastest: number }
+export interface Tally { wrecked: number; windows: number; wheels: number; /** People thrown out of their cars. */ flown: number; fastest: number }
 
 /** Why a round should move on, or null to keep playing. */
 export type Verdict = 'aftermath' | 'missed' | null;
@@ -16,13 +16,13 @@ export type Verdict = 'aftermath' | 'missed' | null;
  */
 export class RoundRules {
   throws = 0;
-  tally: Tally = { wrecked: 0, windows: 0, wheels: 0, fastest: 0 };
+  tally: Tally = { wrecked: 0, windows: 0, wheels: 0, flown: 0, fastest: 0 };
   private lastThrow = -Infinity;
   private lastBang = -Infinity;
 
   start(): void {
     this.throws = 0;
-    this.tally = { wrecked: 0, windows: 0, wheels: 0, fastest: 0 };
+    this.tally = { wrecked: 0, windows: 0, wheels: 0, flown: 0, fastest: 0 };
     this.lastThrow = this.lastBang = -Infinity;
   }
 
@@ -50,3 +50,6 @@ export class RoundRules {
     return idle > 20 && (quiet > 3 || idle > 28) ? 'aftermath' : null;
   }
 }
+
+/** Whether the police got him. A drive that has ended decides, whoever came after him; without a drive (undefined), being pursued is enough. */
+export const isCaught = (outcome: 'away' | 'caught' | null | undefined, pursued: boolean): boolean => (outcome === undefined ? pursued : outcome === 'caught');

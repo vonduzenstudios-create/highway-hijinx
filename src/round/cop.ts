@@ -76,6 +76,8 @@ export class Cop {
   /** Which way his hands reach and how tight they grip, 0..1. */
   readonly fingers = [new Vector3(0, -1, 0), new Vector3(0, -1, 0)];
   readonly fist = [0.3, 0.3];
+  /** Where his eyes point relative to his head: left, up, radians. */
+  readonly gaze = [0, 0];
   private figure: Figure = { model: 0, pose: new Pose(), matrix: new Matrix4(), tint: new Color(1, 1, 1), indoors: 0, headless: false };
   private sprint = new Pose();
   private gear: { mesh: Mesh; bone: number }[] = [];
@@ -105,8 +107,8 @@ export class Cop {
     }
   }
 
-  /** Puts the body in place: `run` 1 is a sprint at `speed` toward `yaw`, 0 is the stance. `at` is the ground under him. */
-  pose(at: Vector3, yaw: number, speed: number, run: number, dt: number, face: Partial<Record<FaceShape, number>>): void {
+  /** Puts the body in place: `run` 1 is a sprint at `speed` toward `yaw`, 0 is the stance. `at` is the ground under him, `quick` how fast his face follows. */
+  pose(at: Vector3, yaw: number, speed: number, run: number, dt: number, face: Partial<Record<FaceShape, number>>, quick = 9): void {
     if (!this.ready) return;
     const { pose, matrix, model } = this.figure, sk = this.crowd!.models[model].skeleton, s = this.stance, m = this.crowd!.motion;
     matrix.makeTranslation(at.x, at.y, at.z);
@@ -135,8 +137,15 @@ export class Cop {
       o.hips.applyQuaternion(Q);
       if (o !== pose) pose.blend(o, run);
     }
-    FACE.forEach((f, i) => { pose.face[i] += ((face[f] ?? 0) - pose.face[i]) * Math.min(1, dt * 9); });
+    FACE.forEach((f, i) => { pose.face[i] += ((face[f] ?? 0) - pose.face[i]) * Math.min(1, dt * quick); });
+    pose.eyeX = this.gaze[0]; pose.eyeY = this.gaze[1];
     pose.finish(sk);
+  }
+
+  /** Where his mouth is, in the world. */
+  mouth(out: Vector3): Vector3 {
+    const { pose, matrix } = this.figure;
+    return out.set(0, 0.04, 0.12).applyQuaternion(pose.rot[bone.head]).add(pose.pos[bone.head]).applyMatrix4(matrix);
   }
 
   /** Draws him. Call once a frame, after the drivers have been drawn. */

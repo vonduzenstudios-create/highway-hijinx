@@ -207,6 +207,20 @@ export class Vehicle {
     this.writePose();
   }
 
+  /** Stands the car somewhere else, bent as it is and tilted as it lies. For a cut while nobody is looking. */
+  shift(x: number, z: number, yaw: number): void {
+    if (this.driven) { this.place(x, z, yaw, 0); return; }
+    const { body } = this, p = this.position.clone(), a = yaw - Math.atan2(this.forward.x, this.forward.z), s = Math.sin(a), c = Math.cos(a);
+    for (let i = 0; i < body.n * 3; i += 3) {
+      const dx = body.x[i] - p.x, dz = body.x[i + 2] - p.z;
+      body.x[i] = body.xp[i] = x + dx * c + dz * s; body.x[i + 2] = body.xp[i + 2] = z - dx * s + dz * c; body.xp[i + 1] = body.x[i + 1];
+    }
+    body.v.fill(0); body.wake();
+    this.velocity.set(0, 0, 0); this.prevVel.set(0, 0, 0); this.speed = 0;
+    for (const w of this.wheels) w.spinRate = 0;
+    this.readFrame();
+  }
+
   get driven(): boolean { return this.body.mode === 'driven'; }
 
   /** World position of a point given in the car's rest frame (rigid part only). */
