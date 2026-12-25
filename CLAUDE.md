@@ -29,7 +29,7 @@ Work is split across parallel threads. Stay in your folders. If you need a chang
 - Drivers only write `vehicle.controls` (throttle, brake, steer, hazards, horn, door, doors). Tyres and damage decide what the car does.
 - `DriverBrain.mood` and `gaze` are what the figure should show; `vehicle.accel` is what throws bodies around.
 - `DamageSystem` is the only reader of raw contacts. Everyone else uses `vehicleHit`, `itemHitVehicle` and so on.
-- New throwable: add one `ItemDef` to `CATALOG`. It gets a button, a held model, physics and breakage.
+- New throwable: add one `ItemDef` to `CATALOG`. It gets a button, a held model, physics and breakage. `price`, `kind`, `pitch` and `starter` are for the store; `photograph()` (`photo.ts`) takes its picture.
 
 ## Conventions
 - Metres, kilograms, seconds, newtons. World: the road runs along z, the bridge along x, y up. `dir` +1 drives toward +z on the x < 0 side.
