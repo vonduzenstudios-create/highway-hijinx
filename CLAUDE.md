@@ -17,7 +17,7 @@ Work is split across parallel threads. Stay in your folders. If you need a chang
 | Vehicles, damage, crash physics | `src/physics`, `src/vehicles` | `PhysicsWorld`, `SoftBody`, `Vehicle`, `DamageSystem`, `shape.ts`, `carMaterial.ts` |
 | Drivers | `src/drivers` | `DriverBrain.think()`, `Person`, `DriverFigures`, `people/` |
 | Throwing, items, effects, sound, HUD | `src/throwing`, `src/fx`, `src/style.css` | `CATALOG`, `ItemSystem`, `Player`, `Effects`, `GameAudio` |
-| Rounds, instant replay, getaway | `src/round` | `RoundSystem`, `rules.ts` (pacing, bust odds), `shots.ts` (camera moves), `Getaway`, `Hijack`, `Arrest`, `Bust`, `Runner`, `Figure`, `Cop` |
+| Rounds, instant replay, getaway | `src/round` | `RoundSystem`, `rules.ts` (pacing, bust odds), `shots.ts` (camera moves), `Getaway`, `Hijack`, `Arrest`, `Vanish`, `Bust`, `Runner`, `Figure`, `Cop` |
 | Police chase | `src/police`, `src/vehicles/policeCar.ts` | `Pursuit`, `Officer` |
 | Driving the getaway car | `src/drive`, `src/world/bend.ts` | `Drive`, `Handling`, `DriveHud` |
 | Menu, settings, main loop | `src/menu`, `src/main.ts` | `Menu`, `Settings`, `Pace` |
@@ -97,7 +97,7 @@ Work is split across parallel threads. Stay in your folders. If you need a chang
 - `Tray` photographs each item in the real scene at start, which also gets its shaders ready. An item that spills on a car adds a `Splat` to `vehicle.splats`.
 - `Effects` owns everything small: `Chunks` and `Shards` (`debris.ts`), `Smoke` and `Sparks` (`smoke.ts`), `Marks` on the road (`marks.ts`). Smoke is lit by the scene's sun, so give `color` as the colour of the stuff itself.
 - `GameAudio` layers short recordings (`src/fx/sounds`, sources in its `CREDITS.md`) with sound built in `synth.ts`. To give an event a sound, add a recipe in `audio.ts`.
-- Drivers cry out through the `voice` event, in made-up words (`src/fx/voices`, performed by `scripts/bake-voices.py`; never use words or recordings from other games). `voices.ts` plays them in game time without dropping the pitch in slow motion, and lands the scream of a `panic` on the impact. `GameAudio.cut()` silences everything when the picture jumps.
+- Drivers cry out through the `voice` event, in made-up words (`src/fx/voices`, performed by `scripts/bake-voices.py`; never use words or recordings from other games). The one exception is the policeman's line in English, kind `line`; `mouth` in `voices.json` moves his lips to it. `voices.ts` plays them in game time without dropping the pitch in slow motion, and lands the scream of a `panic` on the impact. `GameAudio.cut()` silences everything when the picture jumps.
 - `throwSpeed()` and `leanOut()` in `player.ts` set how a throw feels: half a wind-up gives 84% of the speed, and the camera leans past the railing when the player looks down beside it.
 - `WindowThrower` (`window.ts`, `game.window`) throws the things in `loot.ts` out of the getaway car. Whoever drives calls `enter(ctx, car)`, each frame `view(ctx, realDt)` right after placing the camera at the driver's eyes and then `act(ctx, stance, runner, realDt)`, and `leave(ctx)`. `act` puts his right arm (`arm.ts`) into the stance from `sit()`: off the passenger seat, wound up, across his body and out. The thing flies when the arm says so, about 0.2 s after the click is let go. A thing just thrown passes through its own car (`body.spares`) for 0.7 s.
 - In a model that breaks into `parts`, `userData.whole` keeps a group together and `userData.kg` says what a part weighs.
@@ -120,7 +120,7 @@ Work is split across parallel threads. Stay in your folders. If you need a chang
 - `scripts/people` builds the assets; read its README first.
 
 ## How a round works
-- `RoundRules` counts throws (5) and crashes and decides when the pile-up has settled. Then `RoundSystem` moves through `play`, `aftermath`, `getaway`, `drive` and `arrest`, and announces each with the `roundPhase` event.
+- `RoundRules` counts throws (5) and crashes and decides when the pile-up has settled. Then `RoundSystem` moves through `play`, `aftermath`, `getaway`, `drive` and then `arrest` or `vanish`, and announces each with the `roundPhase` event.
 - Everything after the replay is an `Act` (`acts.ts`): it moves people and the camera, and says when it is `told` and `done`. `round.drive` is the act in which the player drives. It starts from a `Handover`: a clean car on the hard shoulder with our man in it. While there is none, the round ends with the getaway.
 - `vehicle.pilot` says who writes a car's `controls`: 'traffic' is its own `DriverBrain`, for the others it keeps its hands off. `traffic.deliver()` puts a car where a scene needs one, `drivers.oust()` takes the driver out of it, `sit()` (`seat.ts`) puts our man at the wheel.
 - In the last two it sets `player.enabled = false` and owns the camera. `player.armed` is false once the throws are used up.
@@ -137,7 +137,8 @@ Work is split across parallel threads. Stay in your folders. If you need a chang
 - `traffic.closed` shuts lanes for a scene, so nobody drives through the camera. `drivers.bystanders` are people drivers must not run over.
 - The character is built from distance fields in `figure.ts` and posed by `Runner`, which plants each foot on the ground and solves the legs from that. To put him in any other position, fill a `Stance` (trunk, hands, feet, in world space) and set `runner.hold` and `runner.held`.
 - The cartwheel is motion capture (`moves.json`, made by `scripts/people/moves.py`). `Cartwheel` pins hands and feet to the real ground.
-- `Bust` times the tackle and what follows with keys in seconds from the hit. `LAND` (0.35 s) must match the sound of the `tackle` event.
+- When he gets away, `Vanish` plays: in the dark it moves the car (`Vehicle.shift()`, bent or not) to the hard shoulder just past the nearest bridge, where no bushes grow, and he skips up the bank into the woods with the camera behind him. `exit()` picks the clearest way between the trunks.
+- `Bust` times the tackle and what follows with keys in seconds from the hit. `LAND` (0.35 s) must match the sound of the `tackle` event. Before the first fart the policeman says his `LINE` into the lens: `Bust.eye` is where the camera is, `stare()` turns chest, head and eyes to it.
 - `Cop` is one of the realistic people, loaded with `crowd.enlist()` and drawn with `crowd.append()` after the drivers. His cap, belt, tie and moustache are distance fields in `cop.ts`.
 
 ## How the police chase works

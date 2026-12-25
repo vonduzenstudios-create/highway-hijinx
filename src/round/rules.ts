@@ -47,3 +47,6 @@ export class RoundRules {
     return idle > 20 && (quiet > 3 || idle > 28) ? 'aftermath' : null;
   }
 }
+
+/** Whether the police got him. A drive that has ended decides, whoever came after him; without a drive (undefined), being pursued is enough. */
+export const isCaught = (outcome: 'away' | 'caught' | null | undefined, pursued: boolean): boolean => (outcome === undefined ? pursued : outcome === 'caught');

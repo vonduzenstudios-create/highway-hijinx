@@ -1,8 +1,8 @@
 import { Vector3 } from 'three';
 import { describe, expect, it } from 'vitest';
-import { ambush, Bust, BUST, CHARGE, LAND } from '../src/round/bust';
+import { ambush, Bust, BUST, CHARGE, FARTS, LAND, LINE } from '../src/round/bust';
 import { Cop } from '../src/round/cop';
-import { bustChance, RoundRules, THROWS } from '../src/round/rules';
+import { bustChance, isCaught, RoundRules, THROWS } from '../src/round/rules';
 import { sit } from '../src/round/seat';
 import { Stance } from '../src/round/stance';
 import { footing, planRoute, REST, Runner, TOP, VAULT } from '../src/round/runner';
@@ -44,6 +44,14 @@ describe('round pacing', () => {
 describe('the odds of getting busted', () => {
   it('start at 10% and go up by 10 points a round', () => {
     expect([1, 2, 3, 9, 10, 14].map(bustChance)).toEqual([0.1, 0.2, 0.3, 0.9, 1, 1]);
+  });
+});
+
+describe('whether they got him', () => {
+  it('is up to the drive, also after a chase', () => {
+    expect(isCaught('away', true)).toBe(false);
+    expect(isCaught('caught', true)).toBe(true);
+    expect([isCaught(undefined, true), isCaught(undefined, false)]).toEqual([true, false]);
   });
 });
 
@@ -140,6 +148,27 @@ describe('the policeman', () => {
         expect(s.hips.y - head.y).toBeLessThan(0.4);
         expect(Math.hypot(r.joints.head.p.x - head.x, r.joints.head.p.z - head.z)).toBeLessThan(0.3);
       }
+    }
+  });
+});
+
+describe('his one line', () => {
+  it('comes before the fart, to the camera, wherever that stands', () => {
+    expect(LINE.at + LINE.seconds).toBeLessThan(FARTS[0].at);
+    for (const side of [1, -1]) {
+      const r = new Runner(), cop = new Cop(null), b = new Bust(r, cop, () => 0), face = new Vector3(), to = new Vector3();
+      r.place(5, 60, 0.4); b.start(new Vector3(5, 0, 60), 0.4); b.lens = side;
+      b.place(3.75, side * 2.9, 1, b.eye);
+      while (b.t < LINE.at + LINE.seconds) {
+        b.update(1 / 60); r.update(1 / 60);
+        if (b.t < LINE.at) continue;
+        const [left, up] = cop.gaze;
+        face.set(Math.sin(left) * Math.cos(up), Math.sin(up), Math.cos(left) * Math.cos(up)).applyQuaternion(cop.stance.head);
+        to.copy(b.eye).sub(cop.stance.hips); to.y -= 0.72;
+        expect(face.angleTo(to)).toBeLessThan(0.12);
+      }
+      b.update(FARTS[0].at + 0.3 - b.t);
+      expect(cop.gaze).toEqual([0, 0]);
     }
   });
 });

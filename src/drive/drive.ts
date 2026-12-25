@@ -45,8 +45,8 @@ export interface DriveHost {
 const FAR_ENOUGH = 1700, LONG_ENOUGH = 100;
 /** Metres driven before the police turn up, or the most seconds. */
 const HEAD_START = 260, HESITATION = 22;
-/** Seconds of the last look at him driving off, or at the wreck. */
-const LAST_LOOK = 6;
+/** Seconds until it is dark once he has got away. What becomes of him then is told by the round. */
+const CURTAIN = 0.5;
 /** How much of a bend the player has to steer against. The rest comes for free. */
 const PULL = 0.3;
 /** From the hips to the eyes, in the car's frame. */
@@ -84,7 +84,6 @@ export class Drive implements DriveAct, System {
   /** Seconds since the end began. */
   private ending = -1;
   private wrecked = false;
-  private spot = new Vector3();
   private dt = 0;
 
   constructor(private host: DriveHost) {}
@@ -187,17 +186,17 @@ export class Drive implements DriveAct, System {
     if (!v || !from) return;
     this.dt = dt;
     if (this.ending >= 0) this.ending += dt;
-    const outside = this.ending >= 0.3 && this.outcome === 'away', { look } = this;
+    const { look } = this;
     look.idle += dt;
     // Eyes go back to the road by themselves.
     const back = this.keys.has('KeyC'), ease = 1 - Math.exp(-dt * (back ? 11 : 5));
     if (back) { look.yaw += (BACK - look.yaw) * ease; look.pitch += (-0.04 - look.pitch) * ease; look.idle = 1; }
     else if (look.idle > 0.9) { look.yaw -= look.yaw * ease; look.pitch -= look.pitch * ease; }
-    from.figure.headless = !outside;
+    from.figure.headless = true;
     from.runner.hold = sit(v, this.stance, clamp(look.yaw, -1.1, 1.1)); from.runner.held = 1;
     if (!this.steering || !this.window) { from.runner.update(dt); from.figure.follow(from.runner); }
     from.figure.group.visible = true;
-    if (outside) this.lastLook(v, view); else this.eyes(ctx, v, dt, view);
+    this.eyes(ctx, v, dt, view);
     this.hud?.speed(v.velocity.dot(v.forward));
     this.hud?.police(this.chased && this.ending < 0 ? this.chase!.hold : 0, this.chased && this.ending < 0 ? this.chase!.lost : 0);
     if (this.ending < 0) { this.dark = Math.max(0, this.dark - dt / FADE); return; }
@@ -207,10 +206,8 @@ export class Drive implements DriveAct, System {
       this.done = this.ending > 1.6 + FADE && v.speed < 0.5 || this.ending > 6;
       return;
     }
-    // A blink joins the two places the camera is in.
-    this.told = this.ending > 1;
-    this.dark = Math.max(1 - Math.abs(this.ending - 0.3) / 0.28, smooth((this.ending - LAST_LOOK + FADE) / FADE));
-    this.done = this.ending > LAST_LOOK;
+    this.dark = smooth(this.ending / CURTAIN);
+    this.done = this.told = this.ending > CURTAIN;
   }
 
   draw(ctx: GameContext): void {
@@ -240,18 +237,6 @@ export class Drive implements DriveAct, System {
     view.look.set(Math.sin(yaw) * cp, Math.sin(look.pitch - 0.035), cy * cp).transformDirection(v.matrix).multiplyScalar(20).add(view.pos);
     view.up = (view.up ?? new Vector3()).copy(v.up);
     view.fov = 66 + 8 * smooth((v.speed - 15) / 45);
-  }
-
-  /** The camera stays behind while the car goes, or looks down on what is left of it. */
-  private lastLook(v: Vehicle, view: View): void {
-    const t = this.ending - 0.3, k = smooth(t / LAST_LOOK), p = v.position;
-    view.up = undefined;
-    if (this.wrecked) {
-      const a = 0.7 + t * 0.12;
-      view.pos.set(p.x - Math.sign(p.x) * Math.cos(a) * 6.5, 2.4 + t * 0.45, p.z - v.dir * Math.sin(a) * 7);
-    } else view.pos.set(p.x * (1 - 0.35 * k), 2.1 + 9 * k, p.z - v.dir * (7.5 + 34 * k));
-    this.spot.set(p.x, p.y + 1, p.z);
-    view.look.copy(this.spot); view.fov = 46;
   }
 
   /** The player lets go of the wheel for good. The road stays as it is for whatever follows; `reset` puts it back. */

@@ -10,15 +10,16 @@ import { RoundHud } from './hud';
 import { Arrest } from './arrest';
 import { Getaway } from './getaway';
 import type { Street } from './hijack';
-import { bustChance, RoundRules } from './rules';
+import { bustChance, isCaught, RoundRules } from './rules';
 import { Runner, type Trunk } from './runner';
+import { Vanish } from './vanish';
 import { Witness } from './incident';
 import { planReplay, Replay, type Eyes } from './replay';
 import { revealShot, smooth, SUN, type Shot, type View } from './shots';
 import { Tape, type Stage } from './tape';
 
 /** `aftermath` is the instant replay and the flight back to the bridge. */
-export type Phase = 'play' | 'aftermath' | 'getaway' | 'drive' | 'arrest';
+export type Phase = 'play' | 'aftermath' | 'getaway' | 'drive' | 'arrest' | 'vanish';
 
 /** What the round needs from the rest of the game. */
 export interface RoundHost extends Stage {
@@ -74,6 +75,7 @@ export class RoundSystem implements System {
   private playFov = 65;
   private getaway: Getaway | null = null;
   private arrest: Arrest | null = null;
+  private vanish: Vanish | null = null;
   /** The player at the wheel. Until there is one, the round ends with the getaway. */
   drive: DriveAct | null = null;
   /** What is on stage once the replay is over. */
@@ -100,6 +102,7 @@ export class RoundSystem implements System {
     this.getaway = new Getaway(this.runner, this.figure, this.host.environment, { traffic: this.host.traffic, drivers: this.host.drivers as Street['drivers'] });
     this.arrest = new Arrest(this.runner, this.figure, this.host.traffic, people ?? null);
     ctx.scene.add(this.arrest.group);
+    this.vanish = new Vanish(this.runner, this.figure, this.host.traffic, this.host.environment);
     if (this.drive) this.hud.risk = 'a police chase';
     this.hud.round(1, bustChance(1)); this.hud.throws(r.left);
     this.tape.listen(e); this.witness.listen(e, () => ctx.time);
@@ -207,7 +210,8 @@ export class RoundSystem implements System {
   private get verdict(): boolean | null {
     if (!this.act?.told) return null;
     if (this.phase === 'arrest') return true;
-    if (this.phase === 'drive') return this.drive!.outcome === 'away' ? false : null;
+    if (this.phase === 'vanish') return false;
+    if (this.phase === 'drive') return null; // told by what comes after it
     // Nobody to drive: he simply gets away, unless the police are waiting down the road.
     return this.drive || this.pursued ? null : false;
   }
@@ -225,7 +229,7 @@ export class RoundSystem implements System {
       this.drive.start(ctx, { car, dir: car.dir, pursued: this.pursued, round: this.number, runner, figure });
       return;
     }
-    const caught = this.phase === 'drive' ? this.drive!.outcome === 'caught' : this.phase === 'arrest' || this.pursued;
+    const caught = isCaught(this.drive?.outcome, this.pursued);
     if (this.phase !== 'arrest' && caught && this.arrest!.ready && !(skipped && !this.drive)) {
       const car = this.phase === 'drive' ? this.driven! : g.car!;
       this.act!.clear();
@@ -233,6 +237,15 @@ export class RoundSystem implements System {
       this.set(ctx, 'arrest');
       this.act = this.arrest!;
       this.arrest!.start(ctx, car);
+      this.veil = 1;
+      return;
+    }
+    if (this.phase === 'drive' && !caught) {
+      this.act!.clear();
+      this.hud!.driving(false);
+      this.set(ctx, 'vanish');
+      this.act = this.vanish!;
+      this.vanish!.start(ctx, this.driven!);
       this.veil = 1;
       return;
     }

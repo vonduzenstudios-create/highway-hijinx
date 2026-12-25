@@ -7,7 +7,7 @@ import INFO from './voices/voices.json';
 
 type Cry = GameEvents['voice'];
 type Kind = Cry['kind'];
-/** One recorded cry. `peak` is when the scream breaks out, or how long a laugh lasts, seconds. */
+/** One recorded cry. `peak` is when the scream breaks out, or how long a laugh or a line lasts, seconds. */
 export interface Take { name: string; who: string; kind: Kind; pitch: number; peak: number }
 
 export const TAKES: Take[] = Object.entries(INFO).map(([name, t]) => {
@@ -84,7 +84,7 @@ interface Mouth {
   air: BiquadFilterNode; gain: GainNode; pan: PannerNode;
 }
 
-const MOUTHS = 7, AHEAD = 0.11, LOUD: Record<Kind, number> = { gasp: 0.5, groan: 0.55, shout: 1, laugh: 1.35, scream: 1.25, panic: 1.25 };
+const MOUTHS = 7, AHEAD = 0.11, LOUD: Record<Kind, number> = { gasp: 0.5, groan: 0.55, shout: 1, line: 1.5, laugh: 1.35, scream: 1.25, panic: 1.25 };
 const P = new Vector3();
 
 /** Everyone currently crying out. One voice per car, following it, in game time. */
