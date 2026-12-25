@@ -9,7 +9,7 @@ import { H, PhysicsWorld } from '../src/physics/world';
 import type { Handover } from '../src/round/acts';
 import { DamageSystem } from '../src/vehicles/damage';
 import { Traffic } from '../src/vehicles/traffic';
-import { bending, lookFrom, shiftX } from '../src/world/bend';
+import { bending, lookFrom, lookStraight, shiftX } from '../src/world/bend';
 import { addStatics, groundHeight, laneX, PERIOD, SHOULDER_X } from '../src/world/road';
 
 /** The drive without a screen. `empty` keeps other cars off the road. */
@@ -192,5 +192,12 @@ describe('the endless road', () => {
     bending.amount = 1;
     lookFrom(0);
     expect(Math.abs(shiftX(500))).toBeGreaterThan(1);
+  });
+  it('leaves no bend behind for pictures of a room', () => {
+    bending.amount = 1;
+    lookFrom(1700);
+    expect(Math.abs(shiftX(0))).toBeGreaterThan(10);
+    lookStraight();
+    expect(shiftX(0)).toBeCloseTo(0, 9);
   });
 });
