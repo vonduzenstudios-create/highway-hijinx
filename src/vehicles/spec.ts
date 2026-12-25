@@ -30,6 +30,9 @@ export interface VehicleSpec {
   look?: 'police';
 }
 
+/** From the driver's hips to the eyes: x, y, z. */
+export const EYE = [0, 0.665, 0.09] as const;
+
 const paint = [0xf2f2ef, 0x0c0d10, 0x8d9196, 0x4a4e54, 0x9c1218, 0x14315c, 0xc9ccd0, 0x1e3a2c, 0x5b1a1f, 0x6f6655];
 
 export const SPECS: VehicleSpec[] = [

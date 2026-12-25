@@ -54,7 +54,8 @@ export class RoundSystem implements System {
   enabled = true;
   readonly rules = new RoundRules();
   readonly runner = new Runner();
-  private figure: Figure | null = null;
+  /** Our man himself, once loaded. */
+  figure: Figure | null = null;
   private hud: RoundHud | null = null;
   readonly tape: Tape;
   readonly witness = new Witness();

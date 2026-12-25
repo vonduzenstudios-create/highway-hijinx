@@ -158,7 +158,7 @@ export class FleetRenderer {
     });
   }
 
-  /** Picks a mesh for every car this camera can see. */
+  /** Picks a mesh for every car this camera can see. `userData.least` of the camera is the finest level it asks for. */
   private sort(camera: Camera): void {
     if (!this.group.visible) return;
     for (const b of this.all) b.count = 0;
@@ -178,7 +178,7 @@ export class FleetRenderer {
       ball.radius = reach;
       const drawn = view.intersectsSphere(ball), d = away * zoom * (hurt ? 0.75 : 1) * quality.cars;
       if (drawn) {
-        let lod = this.steps.filter((m) => d > m).length;
+        let lod = Math.max(camera.userData.least ?? 0, this.steps.filter((m) => d > m).length);
         if (lod === 0 && close++ >= (quality.cars > 1 ? 1 : CLOSE_UPS)) lod = 1;
         // Loose panels only exist in the first three.
         this.put(look.bodies[hurt ? Math.min(lod, 2) : lod], v);

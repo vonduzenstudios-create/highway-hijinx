@@ -53,8 +53,18 @@ export class Environment implements System {
   }
 
   render(ctx: GameContext): void {
+    this.eye = ctx.camera.position.z;
     if (this.endless) this.roll(ctx.camera.position.z);
     this.woods.update(ctx.camera.position, ctx.time);
+  }
+
+  /** Leaves out what nobody misses in a mirror. */
+  mirrored(on: boolean): void {
+    this.woods.mirrored(on);
+    this.handrails.forEach((o) => { o.visible = !on && (o === this.handrails[0] || this.endless); });
+    // Posts further off than this are thinner than a pixel there.
+    const { o, step, from, count } = this.posts, n = Math.ceil(120 / step), mid = Math.round((this.eye - o.position.z - from) / step), all = o.geometry.attributes.position.count / count;
+    if (on) o.geometry.setDrawRange(Math.max(0, mid - n) * all, 2 * n * all); else o.geometry.setDrawRange(0, Infinity);
   }
 
   /** Scenery without end, for a drive: it moves along with the camera, in steps that do not show. Off, everything is back where the bridge is. */
@@ -70,6 +80,11 @@ export class Environment implements System {
     this.carry(0);
   }
 
+  /** The guard rail's posts in order along the road, `step` metres apart, and where the first one stands. */
+  private posts!: { o: Mesh; step: number; from: number; count: number };
+  /** Pipes along the bridge. */
+  private handrails: Mesh[] = [];
+  private eye = 0;
   private solid: StaticBox[] = [];
   private bridgeAt = 0;
   private landmarks: Mesh[] = [];
@@ -107,12 +122,15 @@ export class Environment implements System {
     const right = [[0.3, 0], [0.3, 0.075], [0.175, 0.255], [0.105, 0.82], [0.085, 0.93], [0.06, 0.95]];
     this.rolls(this.put(along([...right, ...right.map(([x, y]) => [-x, y]).reverse()], FAR, NEAR, 250), m.barrier), 10, FAR, NEAR);
     // Rolled steel rail: two ridges facing the road, on posts with spacer blocks.
-    const z0 = -800, z1 = 500, parts: BufferGeometry[] = [];
+    const z0 = -800, z1 = 500, rail: BufferGeometry[] = [], parts: BufferGeometry[] = [];
     const wave = [[0, 0.44], [0.012, 0.455], [0.075, 0.49], [0.082, 0.53], [0.02, 0.57], [0.004, 0.6], [0.02, 0.63], [0.082, 0.67], [0.075, 0.71], [0.012, 0.745], [0, 0.76]];
     for (const s of [-1, 1]) {
       const face = wave.map(([d, y]) => [s * (RAIL_X + 0.02 - d), y]), back = wave.map(([d, y]) => [s * (RAIL_X + 0.028 - d), y]).reverse();
-      parts.push(along(s > 0 ? [...back, ...face] : [...face, ...back], z0, z1, 130));
-      for (let z = z0; z < z1; z += POSTS) {
+      rail.push(along(s > 0 ? [...back, ...face] : [...face, ...back], z0, z1, 130));
+    }
+    let count = 0;
+    for (let z = z0; z < z1; z += POSTS, count++) {
+      for (const s of [-1, 1]) {
         parts.push(bare(new BoxGeometry(0.16, 0.34, 0.12).translate(s * (RAIL_X + 0.115), 0.6, z)));
         // I-section post
         parts.push(bare(new BoxGeometry(0.012, 0.9, 0.1).translate(s * (RAIL_X + 0.2), 0.38, z)), bare(new BoxGeometry(0.012, 0.9, 0.1).translate(s * (RAIL_X + 0.35), 0.38, z)), bare(new BoxGeometry(0.15, 0.9, 0.01).translate(s * (RAIL_X + 0.275), 0.38, z)));

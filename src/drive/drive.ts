@@ -4,6 +4,7 @@ import type { DriveAct, Handover } from '../round/acts';
 import { sit } from '../round/seat';
 import { smooth, type View } from '../round/shots';
 import { Stance } from '../round/stance';
+import { EYE } from '../vehicles/spec';
 import type { Vehicle } from '../vehicles/vehicle';
 import { bending, curvature } from '../world/bend';
 import { DriveHud } from './hud';
@@ -46,7 +47,7 @@ const LAST_LOOK = 6;
 /** How much of a bend the player has to steer against. The rest comes for free. */
 const PULL = 0.6;
 /** From the hips to the eyes, in the car's frame. */
-const EYES = new Vector3(0, 0.665, 0.09);
+const EYES = new Vector3(...EYE);
 const FADE = 0.6;
 /** Straight back through the rear window, over the right shoulder. */
 const BACK = -2.95;

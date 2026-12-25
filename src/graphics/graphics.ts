@@ -43,6 +43,8 @@ export class Graphics {
   readonly card: string;
   /** Shortest time in milliseconds between two frames, when someone holds them back. Waiting is not slowness. */
   period = 0;
+  /** Small extra pictures, like those in a car's mirrors: put in place before the main one, taken after it. */
+  mirrors: { place(camera: PerspectiveCamera): void; render(r: WebGLRenderer, camera: PerspectiveCamera, height: number): void } | null = null;
 
   constructor(canvas: HTMLCanvasElement, private opts: GraphicsOptions = {}) {
     patchChunks();
@@ -188,8 +190,10 @@ export class Graphics {
     // The road stays put while it bends, so the sky turns instead.
     if (this.sky) this.sky.rotation.y = -heading();
     if (!this.envDone) { this.envDone = true; this.captureSurroundings(); }
-    if (alone || !this.opts.adaptive) { this.post.render(this.scene, this.camera); return; }
+    this.mirrors?.place(this.camera);
+    const all = () => { this.post.render(this.scene, this.camera); this.mirrors?.render(this.renderer, this.camera, this.post.drawn.h); };
+    if (alone || !this.opts.adaptive) { all(); return; }
     this.adapt();
-    this.clock.around(() => this.post.render(this.scene, this.camera));
+    this.clock.around(all);
   }
 }

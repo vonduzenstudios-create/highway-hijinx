@@ -1,8 +1,10 @@
 import { BufferAttribute, BufferGeometry } from 'three';
 import { sat, smax, smin } from './curves';
 import { latticeCoords, latticeFor } from './lattice';
+import { furnish } from './cabin';
 import { cuts } from './cuts';
 import { border, skin, solid, split, type Cut, type Pt, type Tris } from './mesher';
+import { mirrorPlan } from './mirrorPlan';
 import { Mat, PARTS, partId, shapeFor, type PartName, type Shape } from './shape';
 import type { VehicleSpec } from './spec';
 
@@ -230,13 +232,14 @@ function trim(shell: Builder, glass: Builder, sh: Shape, C: ReturnType<typeof cu
     const part = partId(k > 0 ? 'mirrorL' : 'mirrorR');
     const z = C.doorZ - (s.id === 'van' ? -0.12 : 0.1), y = sh.belt(z) + 0.075 * tall, x0 = sh.halfAt(y - 0.02, z), cx = k * (x0 + 0.115);
     const body = rbox(cx, y, z, 0.2, 0.125 * tall, 0.11, 0.05, 0.05), arm = rbox(k * (x0 + 0.01), y - 0.05 * tall, z, 0.1, 0.03, 0.06, 0.014);
+    const { at, n } = mirrorPlan(s)[k > 0 ? 1 : 2], glass = (a: number, b: number, c: number) => (a - at[0]) * n[0] + (b - at[1]) * n[1] + (c - at[2]) * n[2];
     const f = (a: number, b: number, c: number) => {
       const m = smin(body(a, b, c), arm(a, b, c), 0.03);
-      return smax(m, -(c - z + 0.045 + (a - cx) * k * 0.12), 0.008);
+      return smax(m, glass(a, b, c), 0.008);
     };
     const t = solid(f, [Math.min(cx - k * 0.2, cx + k * 0.16), y - 0.16 * tall, z - 0.1], [Math.max(cx - k * 0.2, cx + k * 0.16), y + 0.12 * tall, z + 0.1], fine ? 0.02 : 0.05);
     const back: Tris = [], front: Tris = [];
-    for (let i = 0; i < t.length; i += 3) (t[i].nz + t[i + 1].nz + t[i + 2].nz < -2.6 && Math.abs(t[i].x - cx) < 0.088 ? back : front).push(t[i], t[i + 1], t[i + 2]);
+    for (let i = 0; i < t.length; i += 3) ([0, 1, 2].every((q) => t[i + q].nx * n[0] + t[i + q].ny * n[1] + t[i + q].nz * n[2] > 0.98) && Math.abs(t[i].x - cx) < 0.088 ? back : front).push(t[i], t[i + 1], t[i + 2]);
     shell.add(front, part, s.id === 'van' ? Mat.plastic : Mat.paint); shell.add(back, part, Mat.mirror);
     if (!fine) continue;
     const doors: [PartName, number][] = [[k > 0 ? 'doorFL' : 'doorFR', s.bPillar + 0.13]];
@@ -278,7 +281,7 @@ function trim(shell: Builder, glass: Builder, sh: Shape, C: ReturnType<typeof cu
   if (s.id === 'sedan' || s.id === 'suv') {
     const z = s.roofRear + 0.12, y = sh.topY(z);
     shell.add(solid((a, b, c) => { const h = sat((b - y) / 0.06); return smax(Math.hypot(a / (0.018 * (1.15 - h)), (c - z - h * 0.05 * -1) / (0.075 * (1.1 - h * 0.8))) * 0.018 - 0.018, b - y - 0.055, 0.01); },
-      [-0.035, y - 0.01, z - 0.13], [0.035, y + 0.07, z + 0.1], 0.0125), 0, Mat.paint);
+      [-0.035, y + 0.002, z - 0.13], [0.035, y + 0.07, z + 0.1], 0.0125), 0, Mat.paint);
   }
   if (s.id === 'suv') for (const k of [1, -1]) {
     const p = Array.from({ length: 9 }, (_, i) => { const z = s.roofFront - 0.12 + (s.roofRear - s.roofFront + 0.35) * (i / 8), x = 0.56; const e = i === 0 || i === 8 ? 0.004 : 0.045; let y = sh.topY(z); for (let q = 0; q < 12; q++) y -= sh.at(x, y, z); return [k * x, y + e, z]; });
@@ -286,71 +289,22 @@ function trim(shell: Builder, glass: Builder, sh: Shape, C: ReturnType<typeof cu
   }
 }
 
-/** Seats, dashboard, door posts. The driver's figure, steering wheel and airbags belong to src/drivers. */
+/** Seats and dashboard of a car seen from some way off. From close by `furnish` builds the real thing. */
 function cabin(shell: Builder, s: VehicleSpec, lod: Detail): void {
-  const sh = shapeFor(s), [sx, sy, sz] = s.seat, cell = lod.fine ? 0.05 : 0.16;
+  if (lod.fine) { furnish(shell, s); return; }
+  const sh = shapeFor(s), [sx, sy, sz] = s.seat, cell = 0.16;
   const seat = (cx: number, cz: number, w: number) => {
     const base = rbox(cx, sy - 0.03, cz + 0.02, w, 0.17, 0.54, 0.06, 0.1), back = rbox(cx, sy + 0.35, cz - 0.34, w * 0.94, 0.66, 0.14, 0.06, 0.26);
-    const bolster = (x: number, y: number, z: number) => Math.min(rbox(cx - w * 0.42, sy + 0.28, cz - 0.27, 0.08, 0.44, 0.17, 0.035, 0.26)(x, y, z), rbox(cx + w * 0.42, sy + 0.28, cz - 0.27, 0.08, 0.44, 0.17, 0.035, 0.26)(x, y, z));
-    const f = (x: number, y: number, z: number) => smin(smin(base(x, y, z), back(x, y, z), 0.06), bolster(x, y, z), 0.05);
-    shell.add(solid(f, [cx - w / 2 - 0.08, sy - 0.2, cz - 0.62], [cx + w / 2 + 0.08, sy + 0.74, cz + 0.36], cell), 0, Mat.seat);
+    shell.add(solid((x, y, z) => smin(base(x, y, z), back(x, y, z), 0.06), [cx - w / 2 - 0.08, sy - 0.2, cz - 0.62], [cx + w / 2 + 0.08, sy + 0.74, cz + 0.36], cell), 0, Mat.seat, far, far);
     const heads = w > 0.7 ? [-0.42, 0.42] : [0];
-    for (const h of heads) shell.add(solid(rbox(cx + h, sy + 0.78, cz - 0.45, 0.25, 0.17, 0.1, 0.045, 0.2), [cx + h - 0.17, sy + 0.66, cz - 0.55], [cx + h + 0.17, sy + 0.9, cz - 0.34], cell * 0.8), 0, Mat.seat);
+    for (const h of heads) shell.add(solid(rbox(cx + h, sy + 0.78, cz - 0.45, 0.25, 0.17, 0.1, 0.045, 0.2), [cx + h - 0.17, sy + 0.66, cz - 0.55], [cx + h + 0.17, sy + 0.9, cz - 0.34], cell * 0.8), 0, Mat.seat, far, far);
   };
   seat(sx, sz, 0.5); seat(-sx, sz, 0.5);
   if (s.id === 'sedan' || s.id === 'suv') seat(0, sz - 0.86, 1.28);
-  if (s.id === 'pickup') { /* cab ends behind the front seats */ }
   const w = sh.halfAt(s.beltY - 0.1, s.cowl - 0.3) * 2 - 0.1, dz = Math.max(s.cowl - 0.2, sz + 0.72);
   const dash = rbox(0, s.beltY - 0.13, dz, w, 0.24, 0.34, 0.07, 0.25), hump = rbox(sx, s.beltY - 0.03, dz - 0.06, 0.36, 0.12, 0.26, 0.05, 0.2);
   const console_ = rbox(0, sy - 0.02, (dz + sz) / 2 - 0.05, 0.22, 0.24, dz - sz + 0.3, 0.05);
   shell.add(solid((x, y, z) => smin(smin(dash(x, y, z), hump(x, y, z), 0.05), console_(x, y, z), 0.06), [-w / 2 - 0.1, sy - 0.25, sz - 0.4], [w / 2 + 0.1, s.beltY + 0.1, dz + 0.3], cell), 0, Mat.cabin);
-  if (!lod.fine) return;
-  const post = (z: number, y1: number) => {
-    for (const k of [1, -1]) {
-      const p = Array.from({ length: 7 }, (_, i) => { const y = sh.sill(z) + 0.12 + (y1 - sh.sill(z) - 0.12) * (i / 6); return [k * (sh.halfAt(y, z) - 0.07), y, z]; });
-      shell.add(tube(p, 0.045, 7), 0, Mat.cabin);
-    }
-  };
-  post(s.bPillar, s.height - 0.1);
-  // From the dash to the foot of the windscreen, and the wall in front of everyone's feet.
-  const foot = sh.topY(s.cowl - 0.02), z9 = s.cowl + 0.18, yd = s.beltY - 0.03;
-  const under = (gap: number, f: (x: number, y: number, z: number) => number) => (x: number, y: number, z: number) => Math.max(f(x, y, z), sh.at(x, y, z) + gap);
-  shell.add(solid(under(0.02, (x, y, z) => Math.max(Math.abs(x) - w / 2 - 0.03, dz - z, z - z9, y - yd - (foot + 0.03 - yd) * Math.max(0, (z - dz) / (s.cowl - dz)), yd - 0.12 - y)),
-    [-w / 2 - 0.08, yd - 0.16, dz - 0.04], [w / 2 + 0.08, foot + 0.14, z9 + 0.04], 0.045), 0, Mat.cabin);
-  shell.add(solid(under(0.05, rbox(0, (s.beltY + s.clearance) / 2, s.cowl - 0.04, s.width - 0.12, s.beltY - s.clearance, 0.1, 0.01)), [-s.width / 2, s.clearance, s.cowl - 0.14], [s.width / 2, s.beltY + 0.04, s.cowl + 0.06], 0.06), 0, Mat.cabin);
-  /** A flat picture facing the seats, leaning back by `lean`. */
-  const face = (cx: number, cy: number, cz: number, fw: number, fh: number, lean: number, mat: number, turn = 0) => {
-    const n = [Math.sin(turn), Math.sin(lean), -Math.cos(lean)];
-    const c = [[1, -1], [-1, -1], [-1, 1], [1, 1]].map(([a, b]): Pt => ({ ...pt([cx + (a * fw) / 2 * Math.cos(turn), cy + (b * fh) / 2 * Math.cos(lean), cz + (b * fh) / 2 * Math.sin(lean) + (a * fw) / 2 * Math.sin(turn)], n), u: (a + 1) / 2, side: (b + 1) / 2 }));
-    shell.add([c[0], c[1], c[2], c[0], c[2], c[3]], 0, mat, (q) => q.side, (q) => q.u);
-  };
-  face(sx, s.beltY - 0.028, dz - 0.2, 0.31, 0.1, 0.2, Mat.dials);
-  shell.add(solid(rbox(0, s.beltY + 0.005, dz - 0.19, 0.25, 0.15, 0.022, 0.008, -0.12), [-0.15, s.beltY - 0.09, dz - 0.24], [0.15, s.beltY + 0.1, dz - 0.14], 0.03), 0, Mat.cabin);
-  face(0, s.beltY + 0.005, dz - 0.205, 0.235, 0.135, 0.12, Mat.screen);
-  for (const x of [sx + 0.27, -sx - 0.27, 0.19, -0.19]) if (Math.abs(x) < w / 2 - 0.06) shell.add(solid(rbox(x, s.beltY - 0.1, dz - 0.17, 0.11, 0.065, 0.03, 0.008, 0.25), [x - 0.08, s.beltY - 0.15, dz - 0.22], [x + 0.08, s.beltY - 0.05, dz - 0.12], 0.025), 0, Mat.grille);
-  // Rear-view mirror, hung from the top of the windscreen.
-  const my = s.height - 0.17; let mz = s.cowl;
-  while (mz > s.roofFront - 0.2 && sh.at(0, my, mz) > -0.09) mz -= 0.01;
-  const turn = Math.sign(sx) * 0.24, ct = Math.cos(turn), st = Math.sin(turn), glass = rbox(0, 0, 0, 0.25, 0.07, 0.035, 0.014);
-  shell.add(solid((x, y, z) => glass(x * ct + (z - mz) * st, y - my, (z - mz) * ct - x * st), [-0.15, my - 0.06, mz - 0.07], [0.15, my + 0.06, mz + 0.07], 0.02), 0, Mat.cabin);
-  face(st * 0.022, my, mz - ct * 0.022, 0.232, 0.054, 0.06, Mat.mirror, turn);
-  shell.add(tube([[0, my, mz], [0, my + 0.05, mz + 0.015], [0, my + 0.1, mz + 0.005]], 0.012, 6), 0, Mat.rubber);
-  // Sun visors against the roof, and something to pull the door shut by.
-  for (const k of [1, -1]) {
-    const vz = s.roofFront - 0.09, vy = sh.topY(vz) - 0.055;
-    shell.add(solid(rbox(k * Math.abs(sx), vy, vz, 0.36, 0.022, 0.15, 0.01), [k * Math.abs(sx) - 0.22, vy - 0.04, vz - 0.11], [k * Math.abs(sx) + 0.22, vy + 0.04, vz + 0.11], 0.035), 0, Mat.cover);
-    const az = sz + 0.3, ay = s.beltY - 0.27, ax = k * (sh.halfAt(ay, az) - 0.11);
-    shell.add(solid(rbox(ax, ay, az, 0.09, 0.06, 0.44, 0.025), [Math.min(ax - 0.07, ax + 0.07), ay - 0.06, az - 0.26], [ax + 0.07, ay + 0.06, az + 0.26], 0.035), partId(k > 0 ? 'doorFL' : 'doorFR'), Mat.cabin);
-  }
-  const y = s.clearance + 0.13, z0 = s.id === 'van' ? -2.6 : Math.max(s.deck - 0.1, -s.length / 2 + 0.4), z1 = s.cowl - 0.05, X = s.width / 2 - 0.1;
-  const floor: Tris = [], n = 10;
-  for (let i = 0; i < n; i++) for (let j = 0; j < 4; j++) {
-    const a = z0 + ((z1 - z0) * i) / n, b = z0 + ((z1 - z0) * (i + 1)) / n, l = -X + (2 * X * j) / 4, r = -X + (2 * X * (j + 1)) / 4;
-    if (a < s.rearAxle + 0.5 && (j === 0 || j === 3)) continue;
-    const q = [[l, a], [r, a], [r, b], [l, b]].map(([x, z]) => pt([x, y, z], [0, 1, 0]));
-    floor.push(q[0], q[2], q[1], q[0], q[3], q[2]);
-  }
-  shell.add(floor, 0, Mat.cabin);
 }
 
 function wells(shell: Builder, sh: Shape, lod: Detail): void {

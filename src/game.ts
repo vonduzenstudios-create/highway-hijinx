@@ -5,6 +5,7 @@ import { DriverSystem } from './drivers/drivers';
 import { GameAudio } from './fx/audio';
 import { Effects } from './fx/effects';
 import { Graphics, type GraphicsOptions } from './graphics/graphics';
+import { quality } from './graphics/quality';
 import { Pursuit } from './police/pursuit';
 import { H, PhysicsWorld } from './physics/world';
 import { RoundSystem } from './round/round';
@@ -15,6 +16,7 @@ import { Player } from './throwing/player';
 import { WindowThrower } from './throwing/window';
 import { DamageSystem } from './vehicles/damage';
 import { POLICE } from './vehicles/spec';
+import { Mirrors } from './vehicles/mirrors';
 import { Traffic } from './vehicles/traffic';
 import { Environment } from './world/environment';
 
@@ -43,6 +45,8 @@ export class Game {
   readonly drive: Drive;
   readonly effects = new Effects(this.items);
   readonly audio = new GameAudio();
+  /** Mirrors of the car the player looks out of. */
+  readonly mirrors: Mirrors;
   readonly catalog = CATALOG;
   readonly police = POLICE;
   readonly loot = LOOT;
@@ -63,6 +67,7 @@ export class Game {
     });
     this.drive = this.round.drive = new Drive({ environment: this.environment, traffic: this.traffic });
     this.drive.window = this.window; this.drive.chase = this.pursuit;
+    this.gfx.mirrors = this.mirrors = new Mirrors(this.gfx.scene, [this.environment]);
     this.systems = [this.environment, this.drivers, this.drive, this.traffic, this.damage, this.items, this.player, this.window, this.round, this.effects, this.audio];
     this.ctx = {
       scene: this.gfx.scene, camera: this.gfx.camera, renderer: this.gfx.renderer, events: new EventBus(), physics: new PhysicsWorld(),
@@ -98,7 +103,16 @@ export class Game {
     // The world holds its breath during the instant replay, and recorded frames are drawn instead.
     const step = this.round.replaying ? this.round.replay(this.ctx, realDt) : this.simulate(realDt * this.ctx.timeScale);
     for (const s of this.systems) s.render?.(this.ctx, step, realDt);
+    this.seat();
     if (draw) this.gfx.draw();
+  }
+
+  /** Whose mirrors to look into: those of the car the player drives, or of the driver whose eyes the replay borrows. */
+  private seat(): void {
+    const m = this.mirrors, { drive, drivers } = this, own = drive.steering && this.round.phase === 'drive';
+    m.car = own ? drive.car : drivers.pointOfView;
+    // The head of whoever looks out is missing, so the body must not be seen. Nor what he holds in front of the camera.
+    m.hide = [this.ctx.camera, own && quality.level !== 'low' ? null : drivers.figures?.group, own ? this.round.figure?.group : null];
   }
 
   /** A fresh road: new traffic, nothing broken, nothing lying about. */
