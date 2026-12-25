@@ -4,9 +4,12 @@ import { MAX_SPLATS, type Vehicle } from '../vehicles/vehicle';
 import type { Spill } from './catalog';
 import type { Item } from './item';
 import { STRIP } from './props';
+import { Unruly, type Cloud, type Swarm } from './unruly';
 
 /** Oil on the road: where, and how wide. */
 export interface Slick { at: Vector3; radius: number; age: number }
+
+export type TricksFrame = Swarm[];
 
 /** Puddles at most. The oldest goes first. */
 const MOST = 40;
@@ -20,16 +23,21 @@ const P = new Vector3(), L = new Vector3();
 
 /**
  * What some thrown things do beyond hitting hard: oil takes the grip off tyres, spikes burst them, and a big spill
- * covers the windscreens of every car around. Runs without a screen; what it looks like is up to `Effects`.
+ * covers the windscreens of every car around. What goes on by itself is in `Unruly`. Runs without a screen; what it looks like is up to `Effects`.
  */
 export class Tricks implements System {
   readonly slicks: Slick[] = [];
+  /** What keeps going by itself: gas, rockets, smoke, bees. */
+  readonly unruly = new Unruly();
+  readonly clouds: readonly Cloud[] = this.unruly.clouds;
+  readonly swarms: Swarm[] = this.unruly.swarms;
   private leaks: { item: Item; left: number; owed: number }[] = [];
 
   init(ctx: GameContext): void {
     ctx.events.on('itemBroke', ({ item, point, velocity }) => {
       const { oil, spill } = item.def;
       if (oil) this.gush(ctx, item, velocity, oil);
+      if (item.def.trick) this.unruly.start(ctx, item);
       if (spill?.reach) this.shower(ctx, point, spill, spill.reach);
     });
   }
@@ -78,6 +86,7 @@ export class Tricks implements System {
     this.leaks = this.leaks.filter((l) => l.left > 0.4 && ctx.items.includes(l.item));
     for (const s of this.slicks) s.age += dt;
     for (const v of ctx.vehicles) this.tyres(ctx, v, dt);
+    this.unruly.step(ctx, dt);
   }
 
   /** What the tyres of one car roll over. */
@@ -112,7 +121,14 @@ export class Tricks implements System {
     }
   }
 
+  /** The swarms, for the instant replay. Everything else shows through items and events. */
+  snapshot(): TricksFrame { return this.swarms.map((s) => ({ ...s, at: s.at.clone() })); }
+  restore(a: TricksFrame, b: TricksFrame, k: number): void {
+    this.swarms.splice(0, Infinity, ...a.map((s, i) => ({ ...s, at: s.at.clone().lerp((b[i] ?? s).at, b[i] && b[i].at.distanceTo(s.at) < 5 ? k : 0) })));
+  }
+
   clear(ctx: GameContext): void {
+    this.unruly.clear();
     this.slicks.length = this.leaks.length = 0;
     for (const v of ctx.vehicles) for (const w of v.wheels) { w.hold = 1; w.flat = 0; }
   }

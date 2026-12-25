@@ -24,7 +24,7 @@ function road(seed: number, crew: boolean, ...at: [lane: number, z: number, spee
   addStatics(ctx.physics);
   for (const v of cars) ctx.physics.add(v.body);
   const drivers = new DriverSystem(), damage = new DamageSystem(), tricks = new Tricks();
-  void drivers.init(ctx); tricks.init(ctx); drivers.slicks = tricks.slicks;
+  void drivers.init(ctx); tricks.init(ctx); damage.init(ctx); drivers.tricks = tricks; tricks.unruly.outside = () => drivers.outside();
   const run = (seconds: number, until = () => false) => {
     for (const end = ctx.time + seconds; ctx.time < end && !until(); ctx.time += DT) {
       if (crew) drivers.preStep(ctx, DT);
@@ -109,5 +109,61 @@ describe('a giant beach ball', () => {
     let crashed = 0; ctx.events.on('vehicleCrashed', () => crashed++);
     run(1);
     expect(crashed).toBe(0); expect(v.brokenGlass).toBe(0);
+  });
+});
+
+/** Breaks it where it lies. */
+const crack = (r: ReturnType<typeof road>, item: Item) => { item.spent = true; r.ctx.events.emit('itemBroke', { item, point: item.position, velocity: item.velocity }); };
+
+describe('gas under pressure', () => {
+  it('drives a cylinder off once its valve snaps', () => {
+    const r = road(6, false), item = r.put('gas-cylinder', new Vector3(-7, 0.2, 0));
+    item.launch(new Vector3(-7, 0.15, 0), new Quaternion().setFromAxisAngle(new Vector3(1, 0, 0), Math.PI / 2), new Vector3(), new Vector3());
+    crack(r, item);
+    let top = 0;
+    r.run(3, () => { top = Math.max(top, item.velocity.length()); return false; });
+    expect(top).toBeGreaterThan(7); expect(top).toBeLessThan(45);
+    expect(Number.isFinite(item.position.x)).toBe(true);
+  });
+  it('blows up beside a fire, and turns the glass out of the cars around it', () => {
+    const r = road(7, false, [1, 0, 0], [2, 40, 0]), item = r.put('propane-tank', r.cars[0].toWorld(1.6, 0.25, 0));
+    const mid = new Float64Array(6); let blasts = 0, up = 0; r.ctx.events.on('blast', () => blasts++);
+    r.run(1.5);
+    expect(blasts).toBe(0);
+    r.tricks.unruly.hearths = [{ at: item.position.clone(), radius: 1.5, heat: 1 }];
+    r.run(2.5, () => { r.cars[0].body.centre(mid); up = Math.max(up, mid[4]); return false; });
+    expect(blasts).toBe(1); expect(r.ctx.items).not.toContain(item);
+    expect(up).toBeGreaterThan(1.5);
+    expect(r.cars[0].crashed).toBe(true); expect(r.cars[0].brokenGlass).not.toBe(0);
+    expect(r.cars[1].crashed).toBe(false);
+  });
+});
+
+describe('bees', () => {
+  it('follow the driver out of the car', () => {
+    const r = road(8, true, [1, -90, 27]), v = r.cars[0], item = r.put('beehive', v.toWorld(0, 1.4, 1));
+    crack(r, item); r.ctx.items.length = 0; r.ctx.physics.remove(item.body);
+    r.run(1);
+    expect(r.tricks.swarms[0].car).toBe(v);
+    const who = () => r.drivers.driverOf(v);
+    expect(r.run(20, () => who()?.act === 'blaze' && who()?.state === 'foot')).toBe(true);
+    expect(who()!.burning).toBe(false);
+    expect(r.run(20, () => who()?.act !== 'blaze')).toBe(true);
+    expect(who()!.state).toBe('foot');
+  });
+});
+
+describe('a smoke canister', () => {
+  it('hides a stopped car from those who drive into it', () => {
+    let hit = 0;
+    for (let seed = 1; seed <= 5; seed++) {
+      const r = road(seed, true, [1, -75, 28], [1, 0, 0]), item = r.put('smoke-canister', new Vector3(laneX(1, 1), 0.1, -2));
+      r.cars[1].pilot = 'player'; r.cars[1].controls.brake = 1;
+      crack(r, item);
+      r.tricks.unruly.clouds[0].radius = 7; r.tricks.unruly.clouds[0].long = 17;
+      r.run(4);
+      if (r.cars[1].crashed) hit++;
+    }
+    expect(hit).toBeGreaterThanOrEqual(3);
   });
 });

@@ -41,6 +41,13 @@ export interface GameEvents {
   petrolLit: { point: Vector3; radius: number; vehicle: Vehicle | null };
   /** Oil spreads over the road here, as wide as it will get. */
   oilSpilt: { point: Vector3; radius: number };
+  /** Something streams out of this item for so many seconds: gas under pressure, or thick smoke. */
+  itemVents: { item: Item; seconds: number; what: 'gas' | 'smoke' };
+  /** A tank blows up. `power` is the speed it gives a car right beside it, m/s. */
+  blast: { point: Vector3; power: number };
+  /** A rocket leaves its crate, and a while later bursts. */
+  rocketFired: { point: Vector3; velocity: Vector3; seconds: number };
+  rocketBurst: { point: Vector3; color: number };
   /** A tyre bursts. */
   tyreBurst: { vehicle: Vehicle; point: Vector3 };
   /** Someone from this car catches fire, throws themselves down to roll, or has put the flames out. */

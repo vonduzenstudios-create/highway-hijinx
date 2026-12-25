@@ -39,6 +39,10 @@ const SETTLE = 2.5;
 const THREAD = [...LINES, -0.2, 0.25, 0.75, 1.25, 1.75, 2.25, 2.75];
 const lineX = (line: number, dir: 1 | -1) => (line === 3 ? -dir * SHOULDER_X : -dir * (INNER_EDGE + (line + 0.5) * LANE_WIDTH));
 
+const NOTHING = { clouds: [], swarms: [] };
+/** How far one sees within thick smoke, metres. */
+const MURKY = 5;
+
 /** Share of the windscreen that has to be covered before they cannot see where they are going. */
 const BLIND = 0.45;
 
@@ -102,6 +106,8 @@ export class DriverBrain {
   onFoot: readonly { position: Vector3; velocity: Vector3 }[] = [];
   /** Burning petrol, which nobody drives into if they can help it. Set by the driver system. */
   fires: readonly { at: Vector3; radius: number; heat: number; car: Vehicle | null }[] = [];
+  /** Smoke that nobody sees through, and bees. Set by the driver system. */
+  tricks: { readonly clouds: readonly { at: Vector3; radius: number; long: number }[]; readonly swarms: readonly { car: Vehicle | null }[] } = NOTHING;
   /** Something has been thrown or has crashed. Until then people drive well and nothing goes wrong. */
   unrest = false;
   /** Nobody in the driver's seat any more. */
@@ -311,8 +317,9 @@ export class DriverBrain {
     if (this.thrown) { c.throttle = 0; c.brake = 0; c.horn = false; return; }
     if (this.absent) { c.throttle = 0; c.brake = 0.9; c.horn = false; c.hazards = true; return; }
     if (this.ablaze(ctx, dt)) return;
+    if (!this.dazed(ctx) && this.stung(ctx, dt)) return;
     if (v.crashed) { this.afterCrash(ctx, dt); return; }
-    if (this.groping(ctx, dt) || this.blownTyre(ctx, dt)) return;
+    if (this.groping(ctx, dt) || this.blownTyre(ctx, dt) || this.fogged(ctx, dt)) return;
     const f = this.fright;
     if (f) {
       if (t < f.hit + 0.15) (this.gaze ??= new Vector3()).copy(f.at);
@@ -420,6 +427,47 @@ export class DriverBrain {
   private blindAt = -1; private blinded = false;
   /** Which way they go wrong when they cannot see, -1..1. */
   private astray = 0;
+
+  /**
+   * In thick smoke. The bold trust that the road goes on and keep their foot down. The others stamp on the brake once
+   * it is all round them, where those behind cannot see it, and then feel their way out.
+   */
+  private fogged(ctx: GameContext, dt: number): boolean {
+    const v = this.car, p = v.position, T = this.traits;
+    if (T.nerve > 0.5 || (this.fogAt < 0 && !this.tricks.clouds.length)) return false;
+    const within = this.tricks.clouds.some((c) => c.radius > 2 && Math.abs(c.at.x - p.x) < c.radius && Math.abs(c.at.z - p.z) < c.long * 0.9), crawl = 1.5 + 3 * T.nerve;
+    // A foot that has gone down stays down for a while, whatever comes into view.
+    if (!within && !(this.fogAt > 0 && ctx.time > this.fogAt && ctx.time < this.fogAt + 3.5 && v.speed > crawl + 1)) { this.fogAt = -1; return false; }
+    if (this.fogAt < 0) { this.fogAt = ctx.time + 0.15 + 0.3 * T.reaction; this.lapseUntil = 0; this.wary = 4; }
+    if (ctx.time < this.fogAt) return false;
+    if (this.mood !== 'panic') { this.mood = 'panic'; this.cry?.('gasp', 0.5); ctx.events.emit('driverReacted', { vehicle: v, kind: 'brake' }); }
+    this.gaze = null; this.plan = 'brake';
+    const { gap } = this.probe(ctx, this.targetX, here);
+    this.drive(gap < 2.5 ? -6 : v.speed > crawl + 1 ? -4.5 - 4.5 * T.attention : crawl - v.speed, dt);
+    v.controls.hazards = v.speed < 6; v.controls.horn = false;
+    this.steerTo(this.targetX + this.drift(ctx.time) * 3, 1, dt);
+    if (v.speed < crawl + 1) this.plan = 'none';
+    return true;
+  }
+  private fogAt = -1;
+
+  /** Bees in the car: nobody drives with both hands on the wheel then. They stop as soon as they can, wherever that is, and get out. */
+  private stung(ctx: GameContext, dt: number): boolean {
+    const v = this.car, t = ctx.time;
+    if (this.injury >= 1 || !this.tricks.swarms.some((s) => s.car === v)) { this.beesAt = -1; return false; }
+    if (this.beesAt < 0) { this.beesAt = t; this.screamAt = t + 0.5; this.fright = null; this.lapseUntil = 0; ctx.events.emit('driverReacted', { vehicle: v, kind: 'panic' }); }
+    const since = t - this.beesAt;
+    if (since < 0.4) return false;
+    if (t > this.screamAt) { this.screamAt = t + 1.5 + ctx.random(); this.cry?.('scream', 1); }
+    this.mood = 'panic'; this.plan = 'brake';
+    // Looking for them everywhere but on the road.
+    (this.gaze ??= new Vector3()).copy(v.toWorld(1.2 * Math.sin(t * 5.3), 1.1 + 0.3 * Math.sin(t * 7.7), v.spec.seat[2] + 0.9));
+    this.drive(v.speed < 0.5 ? -4 : since < 1.2 ? -1.5 : -3 - 4 * this.traits.attention, dt);
+    v.controls.horn = Math.sin(t * 9 + this.wobble) > 0.93; v.controls.hazards = true;
+    if (v.speed > 2) this.steerTo(this.targetX + Math.sin(since * 2.6 + this.wobble) * (2.6 - 1.4 * this.traits.attention), 0.7, dt);
+    return true;
+  }
+  private beesAt = -1;
 
   /** A tyre has gone, and it still is a moment ago that they were driving happily: the car pulls, they fight it. Then they limp to the side. */
   private blownTyre(ctx: GameContext, dt: number): boolean {
@@ -571,9 +619,15 @@ export class DriverBrain {
     const lit = visible(v.weather, true), dark = visible(v.weather, false);
     let eyes = dark;
     out.gap = 160; out.speed = v.speed; out.clear = true; out.heft = 1;
+    // Into thick smoke nobody sees further than a few metres.
+    let sight = Infinity;
+    for (const c of this.tricks.clouds) {
+      const mid = (c.at.z - pz) * dir, r = c.long * 0.8;
+      if (Math.abs(c.at.x - px) < c.radius * 0.8 + 0.5 && mid > -r) sight = Math.min(sight, Math.max(0, mid - r - half) + MURKY);
+    }
     const see = (ox: number, oz: number, vx: number, vz: number, along: number, across: number, bad = 1) => {
       const ahead = (oz - pz) * dir, near = ahead - along - half, far = ahead + along + tail;
-      if (near > out.gap || near > eyes || ahead < -45 - tail) return;
+      if (near > out.gap || near > Math.min(eyes, sight) || ahead < -45 - tail) return;
       const other = vz * dir, wide = hw + across + margin;
       const eta = Math.min(2, Math.max(0, near) / Math.max(4, v.speed));
       const at = ox + vx * eta * 0.5;

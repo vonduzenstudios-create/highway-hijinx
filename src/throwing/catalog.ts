@@ -68,6 +68,8 @@ export interface ItemDef {
   oil?: number;
   /** Bursts the tyres that roll over it. */
   spikes?: boolean;
+  /** What it sets off when it breaks: gas that drives it along, gas that may blow up, rockets, thick smoke, a swarm. See tricks.ts. */
+  trick?: 'jet' | 'gas' | 'fireworks' | 'smoke' | 'bees';
   /** How much worse it looks to drivers than its size and weight say, 0 to 1. They also take fright at it when it lies or rolls on the road. */
   alarm?: number;
   build(): Object3D;
@@ -229,5 +231,25 @@ export const CATALOG: ItemDef[] = [
     id: 'piano', name: 'Upright piano', price: 640, kind: 'heavy', pitch: 'Plays all 88 notes. From this height, at once. Buyer arranges transport, gravity does the rest.', mass: 230, size: 0.6, held: 1.05,
     spheres: corners(0.74, 0.61, 0.29, 0.11).concat([[0.37, 0.5, -0.18, 0.11], [-0.37, 0.5, -0.18, 0.11], [0.37, -0.5, 0.18, 0.11], [-0.37, -0.5, 0.18, 0.11], [0, 0, 0, 0.27]]), sharpness: 1.2, friction: 0.5, restitution: 0.03, sound: 'piano',
     breakAt: 900, breaks: { how: 'parts', count: 24, inside: M.clay }, pieces: { color: 0x6d4a2a, count: 90, size: 0.03 }, build: P.piano,
+  },
+  {
+    id: 'gas-cylinder', name: 'Gas cylinder', price: 210, kind: 'flying', pitch: 'Holds 200 bar until the valve snaps off. After that it holds nothing and goes everywhere.', mass: 38, size: 0.3,
+    spheres: Array.from({ length: 20 }, (_, i) => { const a = (i % 4) * Math.PI / 2 + (i >> 2) * 0.8; return [Math.cos(a) * 0.035, -0.47 + (i >> 2) * 0.235, Math.sin(a) * 0.035, 0.066] as Sphere; }), sharpness: 1.8, friction: 0.35, restitution: 0.22, sound: 'steel', breakAt: 90, trick: 'jet', build: P.gasCylinder,
+  },
+  {
+    id: 'propane-tank', name: 'Propane tank', price: 260, kind: 'fiery', pitch: 'For the barbecue. Keep away from open flames, unless you brought some.', mass: 17, size: 0.2,
+    spheres: ball(0.13).concat([[0.06, 0, 0, 0.095], [-0.06, 0, 0, 0.095], [0, 0, 0.06, 0.095], [0, 0, -0.06, 0.095], [0, 0.13, 0, 0.09], [0, -0.13, 0, 0.09]]), sharpness: 1.4, friction: 0.5, restitution: 0.16, sound: 'steel', breakAt: 55, trick: 'gas', build: P.propaneTank,
+  },
+  {
+    id: 'fireworks', name: 'Crate of fireworks', price: 120, kind: 'fiery', pitch: 'Big Derek, 48 shots. Points in every direction except the one on the label.', mass: 11, size: 0.25,
+    spheres: corners(0.27, 0.17, 0.18, 0.05), sharpness: 0.5, friction: 0.7, restitution: 0.05, sound: 'soft', breakAt: 30, trick: 'fireworks', build: P.fireworks,
+  },
+  {
+    id: 'smoke-canister', name: 'Smoke canister', price: 160, kind: 'scary', pitch: 'Fifteen seconds of thick orange fog. Lovely for weddings, better for rush hour.', mass: 1.6, size: 0.12,
+    spheres: [-0.09, 0, 0.09].flatMap((y) => [[0.018, y, 0, 0.036], [-0.018, y, 0, 0.036], [0, y, 0.018, 0.036], [0, y, -0.018, 0.036]] as Sphere[]), sharpness: 1, friction: 0.9, restitution: 0.12, sound: 'tin', breakAt: 3, trick: 'smoke', build: P.smokeCanister,
+  },
+  {
+    id: 'beehive', name: 'Beehive', price: 170, kind: 'scary', pitch: 'About four thousand bees, all of them in a mood. Sold as seen. Gloves not included.', mass: 5, size: 0.2,
+    spheres: ball(0.17).concat([[0.05, 0, 0, 0.12], [-0.05, 0, 0, 0.12], [0, 0, 0.05, 0.12], [0, 0, -0.05, 0.12]]), sharpness: 0.3, friction: 0.7, restitution: 0.05, sound: 'soft', breakAt: 16, breaks: { how: 'shatter', count: 12, inside: M.clay }, pieces: { color: 0x9c8560, count: 60, size: 0.02 }, trick: 'bees', build: P.beehive,
   },
 ];

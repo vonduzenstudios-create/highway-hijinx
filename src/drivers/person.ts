@@ -55,11 +55,17 @@ export interface Scene {
   ejectOdds: number;
   /** Burning petrol, on the road and on cars. */
   fires: readonly Blaze[];
-  /** Oil on the road. */
-  slicks: readonly { at: Vector3; radius: number }[];
+  /** Oil on the road, thick smoke and bees. */
+  tricks: Mischief;
 }
 
 /** Burning petrol: where, how wide, and how hot, 0..1. `car` is the one it burns on, if any. */
+export interface Mischief {
+  readonly slicks: readonly { at: Vector3; radius: number }[];
+  readonly clouds: readonly { at: Vector3; radius: number; long: number }[];
+  readonly swarms: readonly { at: Vector3; amount: number; car: Vehicle | null }[];
+}
+
 export interface Blaze { at: Vector3; radius: number; heat: number; car: Vehicle | null }
 
 /** Someone on fire stops, drops and rolls: seconds from the stop until they are down flat, and until they lie still. */
@@ -359,7 +365,7 @@ export class Person {
   private seated(ctx: GameContext, scene: Scene): void {
     const v = this.car, t = ctx.time, [x, y, z] = this.place.seat;
     v.toWorld(x, y + 0.7, z, this.position);
-    const hot = v.alight > 0.2, stuck = hot ? v.speed < (this.leaveAt < Infinity ? 2.2 : 0.8) : v.crashed || (this.mate?.brain ?? this.brain).lame ? v.speed < 0.4 : this.brain.waiting > 14 + 20 * this.quirk && this.quirk < 0.45;
+    const bees = scene.tricks.swarms.some((s) => s.car === v), hot = v.alight > 0.2 || bees, stuck = hot ? v.speed < (this.leaveAt < Infinity ? 2.2 : 0.8) : v.crashed || (this.mate?.brain ?? this.brain).lame ? v.speed < 0.4 : this.brain.waiting > 14 + 20 * this.quirk && this.quirk < 0.45;
     // Officers stay in as long as the car can still chase somebody.
     if (!stuck || (v.pilot === 'police' && v.engineAlive) || !this.conscious || this.brain.dazed(ctx)) { this.leaveAt = Infinity; return; }
     if (this.leaveAt === Infinity) { this.leaveAt = t + 0.9 + 3.2 * this.quirk + this.brain.injury * 5; return; }
@@ -483,7 +489,7 @@ export class Person {
   private slips(ctx: GameContext, scene: Scene): boolean {
     const v = this.velocity, s = Math.hypot(v.x, v.z), p = this.position;
     if (s < 0.5 || ctx.time < this.surefooted) return false;
-    const oil = scene.slicks.some((q) => Math.hypot(q.at.x - p.x, q.at.z - p.z) < q.radius), hold = slippery(this.car.weather, p.x);
+    const oil = scene.tricks.slicks.some((q) => Math.hypot(q.at.x - p.x, q.at.z - p.z) < q.radius), hold = slippery(this.car.weather, p.x);
     if (!oil && (s < 2.2 || hold > 0.75)) return false;
     this.surefooted = ctx.time + 0.4;
     if (ctx.random() > (oil ? 0.12 + 0.2 * s : 0.14 * (0.8 - hold) * s)) return false;
@@ -492,6 +498,15 @@ export class Person {
     return true;
   }
   private surefooted = 0;
+  /** Bees are about their head until then: they run and beat the air like someone on fire. */
+  private stungUntil = -1;
+
+  /** Something blows up near by. */
+  blown(ctx: GameContext, at: Vector3, power: number): void {
+    if (this.state !== 'foot') return;
+    const d = e.subVectors(this.position, at).setY(0).length();
+    if (d < 7.5) this.knock(ctx, e.multiplyScalar((power * (1 - d / 9)) / (d || 1)).setY(2.2), 1);
+  }
 
   /** The player ran: people nearby shout and point. */
   alarm(ctx: GameContext, scene: Scene): void {
@@ -502,7 +517,8 @@ export class Person {
     const p = this.position, t = ctx.time, hurt = this.brain.injury > 0.35;
     if (this.struck(ctx, scene)) return;
     if (this.slips(ctx, scene)) return;
-    const mad = this.burning;
+    if (scene.tricks.swarms.some((s) => s.amount > 0.2 && Math.hypot(s.at.x - p.x, s.at.z - p.z) < 2.2)) this.stungUntil = t + 1.4;
+    const mad = this.burning || t < this.stungUntil;
     if (mad && this.act !== 'blaze') { this.begin(ctx, scene, 'blaze'); this.dodge = 0; }
 
     // Danger first: a car coming, or something falling.
@@ -521,7 +537,7 @@ export class Person {
         break;
       }
     } else this.dodge -= dt;
-    if (mad && t > this.actUntil && this.dodge <= 0 && (t > this.lookAt)) {
+    if (this.burning && t > this.actUntil && this.dodge <= 0 && (t > this.lookAt)) {
       this.lookAt = t + 0.12;
       if (this.space(ctx, scene)) { this.goal = null; this.enter('douse'); return; }
     }

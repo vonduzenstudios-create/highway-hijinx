@@ -169,6 +169,8 @@ export class Sparks {
   readonly mesh: InstancedMesh;
   private p: Float32Array; private v: Float32Array; private life: Float32Array; private total: Float32Array;
   private a: InstancedBufferAttribute; private c: InstancedBufferAttribute;
+  /** Colour of its own, and how much of it. Hot metal has none. */
+  private t: InstancedBufferAttribute;
   private head = 0; private live = 0;
   /** The camera's own speed: riding along with a spark, it is a dot, not a streak. */
   private ride = { value: new Vector3() };
@@ -176,22 +178,24 @@ export class Sparks {
   constructor(readonly cap: number) {
     const g = new PlaneGeometry(1, 1);
     this.a = new InstancedBufferAttribute(new Float32Array(cap * 4), 4); this.c = new InstancedBufferAttribute(new Float32Array(cap * 4), 4);
-    this.a.setUsage(DynamicDrawUsage); this.c.setUsage(DynamicDrawUsage);
-    g.setAttribute('iA', this.a); g.setAttribute('iC', this.c);
+    this.t = new InstancedBufferAttribute(new Float32Array(cap * 4), 4);
+    this.a.setUsage(DynamicDrawUsage); this.c.setUsage(DynamicDrawUsage); this.t.setUsage(DynamicDrawUsage);
+    g.setAttribute('iA', this.a); g.setAttribute('iC', this.c); g.setAttribute('iT', this.t);
     this.mesh = new InstancedMesh(g, new ShaderMaterial({
       transparent: true, depthWrite: false,
       uniforms: { hhRoad: ROAD_BEND, uRide: this.ride },
-      vertexShader: `${BEND} attribute vec4 iA, iC; uniform vec3 uRide; varying vec2 vQ; varying float vHeat, vNear;
-        void main() { vQ = position.xy * 2.; vHeat = iC.w;
+      vertexShader: `${BEND} attribute vec4 iA, iC, iT; uniform vec3 uRide; varying vec2 vQ; varying vec4 vT; varying float vHeat, vNear;
+        void main() { vT = iT; vQ = position.xy * 2.; vHeat = iC.w;
           vec4 c = viewMatrix * vec4(iA.xyz + hhBend(iA.z), 1.); vec3 d = (viewMatrix * vec4(iC.xyz - uRide, 0.)).xyz;
           float l = length(d.xy); vec2 t = l > .01 ? d.xy / l : vec2(1., 0.);
           float w = clamp(iA.w, -c.z * .0011, max(.0001, -c.z * .0035)); // about a pixel at least, a few at most
           vNear = smoothstep(.2, .9, -c.z);
           c.xy += t * position.x * (w + min(l * .02, -c.z * .16)) + vec2(-t.y, t.x) * position.y * w;
           gl_Position = projectionMatrix * c; }`,
-      fragmentShader: `varying vec2 vQ; varying float vHeat, vNear;
+      fragmentShader: `varying vec2 vQ; varying vec4 vT; varying float vHeat, vNear;
         void main() { float a = max(0., 1. - dot(vQ, vQ)); a *= a;
           vec3 hot = mix(vec3(1.6, .16, .02), vec3(9., 4.6, 1.5), vHeat * vHeat) + vec3(5., 5., 4.5) * pow(vHeat, 8.);
+          hot = mix(hot, vT.rgb * (1.6 + 2.2 * vHeat) + .4 * vHeat * vHeat * vHeat, vT.a);
           gl_FragColor = vec4(hot, a * smoothstep(0., .18, vHeat) * vNear);
           #include <tonemapping_fragment>
           #include <colorspace_fragment>
@@ -200,9 +204,10 @@ export class Sparks {
     this.mesh.frustumCulled = false; this.mesh.renderOrder = 11; this.mesh.count = 0;
     this.p = new Float32Array(cap * 3); this.v = new Float32Array(cap * 3); this.life = new Float32Array(cap); this.total = new Float32Array(cap).fill(1);
   }
-  add(x: number, y: number, z: number, vx: number, vy: number, vz: number, life: number): void {
+  add(x: number, y: number, z: number, vx: number, vy: number, vz: number, life: number, color?: number): void {
     const i = this.head, k = i * 3; this.head = (i + 1) % this.cap; this.live = Math.max(this.live, i + 1);
     this.p[k] = x; this.p[k + 1] = y; this.p[k + 2] = z; this.v[k] = vx; this.v[k + 1] = vy; this.v[k + 2] = vz; this.life[i] = this.total[i] = life;
+    if (color !== undefined) { col.set(color); this.t.setXYZW(i, col.r, col.g, col.b, 1); this.t.needsUpdate = true; } else if (this.t.array[i * 4 + 3]) { this.t.array[i * 4 + 3] = 0; this.t.needsUpdate = true; }
   }
   clear(): void { this.life.fill(0); this.live = this.head = this.mesh.count = 0; }
   update(dt: number, eye: Vector3): void {
@@ -216,7 +221,7 @@ export class Sparks {
       v[k + 1] -= 9.81 * dt;
       for (let a = 0; a < 3; a++) { v[k + a] *= f; p[k + a] += v[k + a] * dt; }
       if (p[k + 1] < 0.015) { p[k + 1] = 0.015; v[k + 1] *= -0.4; v[k] = v[k] * 0.7 + (p[k] * 91 % 1) * 0.8; v[k + 2] *= 0.7; }
-      this.a.setXYZW(i, p[k], p[k + 1], p[k + 2], 0.007); this.c.setXYZW(i, v[k], v[k + 1], v[k + 2], Math.max(0, this.life[i] / this.total[i]));
+      this.a.setXYZW(i, p[k], p[k + 1], p[k + 2], this.t.array[i * 4 + 3] ? 0.1 : 0.007); this.c.setXYZW(i, v[k], v[k + 1], v[k + 2], Math.max(0, this.life[i] / this.total[i]));
     }
     this.mesh.count = any ? this.live : 0;
     if (any) this.a.needsUpdate = this.c.needsUpdate = true; else this.live = this.head = 0;

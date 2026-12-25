@@ -1,5 +1,5 @@
 import {
-  BoxGeometry, CapsuleGeometry, CylinderGeometry, DoubleSide, Group, LatheGeometry, Matrix4, SphereGeometry, TorusGeometry, Vector2, Vector3, type BufferGeometry, type Object3D,
+  BoxGeometry, CapsuleGeometry, CylinderGeometry, DodecahedronGeometry, DoubleSide, Group, LatheGeometry, Matrix4, SphereGeometry, TorusGeometry, Vector2, Vector3, type BufferGeometry, type Object3D,
 } from 'three';
 import { box, dark, gloss, group, label, lathe, mesh, once, paint, rod, std, steel, weld, zinc } from './models';
 
@@ -141,4 +141,62 @@ export function spikeStrip(): Object3D {
   for (let i = 0; i <= n * 2; i++) for (const z of [-W * 0.86, 0, W * 0.86]) if (i % 2 || z) spikes.push(new CylinderGeometry(0.0005, 0.0055, 0.045, 7).translate(-L + 0.03 + (i / (n * 2)) * (2 * L - 0.06), 0.036, z));
   const bolts = Array.from({ length: n }, (_, i) => new CylinderGeometry(0.011, 0.011, 0.034, 8).translate(-L + (i + 0.5) * step, 0, 0));
   return group(mesh(weld(bars), std(0x18191b, 0.75)), mesh(weld([...spikes, ...bolts]), steel()), mesh(weld([-1, 1].map((s) => place(box(0.03, 0.03, 0.36, 0.008, 1), s * L, 0, 0))), gloss(0xe0a010, 0.4, 0.4)));
+}
+
+/** A tall steel cylinder of welding gas. The valve on top is what snaps. */
+export function gasCylinder(): Object3D {
+  const R = 0.1, map = worn(512, 768, '#7a2a24', 60, (g) => {
+    g.fillStyle = '#d9d4c6'; g.fillRect(0, 60, 512, 150);
+    g.fillStyle = '#17191c'; g.font = '900 46px Arial, sans-serif'; for (const x of [18, 274]) { g.fillText('PRESSURE', x, 380); g.fillText('200 BAR', x, 430); g.font = '24px Arial, sans-serif'; g.fillText('do not drop', x, 466); g.font = '900 46px Arial, sans-serif'; }
+  });
+  const g = lathe([[0, -0.56], [0.07, -0.56], [R, -0.53], ...[-0.3, -0.05, 0.2, 0.4].map((y) => [R, y] as [number, number]), [R * 0.94, 0.47], [R * 0.7, 0.53], [0.036, 0.56], [0.034, 0.6], [0, 0.6]], 28), p = g.attributes.position;
+  for (let i = 0; i < p.count; i++) g.attributes.uv.setY(i, (p.getY(i) + 0.56) / 1.16);
+  return group(mesh(g, std(map ? 0xffffff : 0x7a2a24, 0.5, 0.3, { map })),
+    mesh(weld([place(new CylinderGeometry(0.02, 0.024, 0.08, 12), 0, 0.63, 0), place(new CylinderGeometry(0.036, 0.036, 0.018, 10), 0, 0.68, 0), place(new CylinderGeometry(0.012, 0.012, 0.05, 8).rotateZ(Math.PI / 2), 0.03, 0.635, 0)]), std(0xb08a3c, 0.3, 0.9), 0, 0, 0, 'valve'));
+}
+
+/** A barbecue's propane tank. */
+export function propaneTank(): Object3D {
+  const R = 0.155, map = worn(512, 384, '#dcdcd6', 26, (g) => {
+    g.fillStyle = '#c4231c'; g.fillRect(0, 150, 512, 74); g.fillStyle = '#fff'; g.font = '900 50px Arial, sans-serif'; for (const x of [14, 270]) g.fillText('PROPANE', x, 205);
+  });
+  const g = lathe([[0, -0.19], [0.08, -0.185], [0.135, -0.14], [R, -0.08], [R, -0.02], [R + 0.004, 0], [R, 0.02], [R, 0.07], [0.135, 0.13], [0.07, 0.165], [0, 0.17]], 30), p = g.attributes.position;
+  for (let i = 0; i < p.count; i++) g.attributes.uv.setY(i, (p.getY(i) + 0.19) / 0.36);
+  const white = std(0xdcdcd6, 0.45, 0.25, { side: DoubleSide }), ring = new CylinderGeometry(0.105, 0.105, 0.09, 26, 1, true, 0.5, 5.2);
+  return group(mesh(g, std(map ? 0xffffff : 0xdcdcd6, 0.42, 0.25, { map })), mesh(weld([place(ring, 0, 0.19, 0), place(new CylinderGeometry(0.1, 0.105, 0.05, 26, 1, true), 0, -0.2, 0), place(new TorusGeometry(0.105, 0.006, 6, 28, 5.2).rotateX(Math.PI / 2), 0, 0.235, 0)]), white),
+    mesh(weld([place(new CylinderGeometry(0.018, 0.022, 0.05, 10), 0, 0.19, 0), place(new CylinderGeometry(0.03, 0.03, 0.014, 10), 0, 0.225, 0)]), std(0xb08a3c, 0.3, 0.9), 0, 0, 0, 'valve'));
+}
+
+/** A crate of display rockets: cardboard tubes in a painted box. */
+export function fireworks(): Object3D {
+  const map = paint(768, 256, (g, r) => {
+    g.fillStyle = '#b3141c'; g.fillRect(0, 0, 768, 256);
+    for (let i = 0; i < 26; i++) { const x = r() * 768, y = r() * 256, s = 10 + r() * 34; g.strokeStyle = ['#ffd23c', '#ffffff', '#3fb6ff'][Math.floor(r() * 3)]; g.lineWidth = 2; for (let k = 0; k < 11; k++) { const a = (k / 11) * 6.283; g.beginPath(); g.moveTo(x + Math.cos(a) * s * 0.3, y + Math.sin(a) * s * 0.3); g.lineTo(x + Math.cos(a) * s, y + Math.sin(a) * s); g.stroke(); } }
+    g.textAlign = 'center'; g.font = '900 78px Arial, sans-serif'; g.lineWidth = 10; g.strokeStyle = '#3a0508'; g.fillStyle = '#ffd23c'; g.strokeText('BIG DEREK', 384, 120); g.fillText('BIG DEREK', 384, 120);
+    g.font = '900 40px Arial, sans-serif'; g.strokeText('48 SHOTS. STAND WAY BACK', 384, 190); g.fillStyle = '#fff'; g.fillText('48 SHOTS. STAND WAY BACK', 384, 190);
+  });
+  const side = std(map ? 0xffffff : 0xb3141c, 0.6, 0, { map }), tubes: BufferGeometry[] = [], caps: BufferGeometry[] = [];
+  for (let i = 0; i < 6; i++) for (let k = 0; k < 4; k++) { const x = (i - 2.5) * 0.082, z = (k - 1.5) * 0.078; tubes.push(new CylinderGeometry(0.034, 0.034, 0.07, 12).translate(x, 0.17, z)); caps.push(new CylinderGeometry(0.029, 0.029, 0.004, 10).translate(x, 0.206, z)); }
+  return group(mesh(box(0.54, 0.32, 0.36, 0.008, 1), side), mesh(weld(tubes), std(0xd8b04a, 0.7)), mesh(weld(caps), std(0x2f5fae, 0.7)), mesh(weld([rod([0.2, 0.19, 0.17], [0.3, 0.27, 0.22], 0.004)]), std(0x4d7a3a, 0.8)));
+}
+
+/** A tin that pours out coloured smoke. */
+export function smokeCanister(): Object3D {
+  const R = 0.055, band = std(0xd86a1c, 0.5);
+  return group(mesh(lathe([[0, -0.14], [R - 0.004, -0.14], [R, -0.135], [R, 0.125], [R - 0.006, 0.135], [0, 0.135]], 22), std(0x5b6151, 0.55, 0.3)), mesh(new CylinderGeometry(R + 0.001, R + 0.001, 0.05, 22, 1, true), band, 0, 0.05),
+    mesh(weld([place(new CylinderGeometry(0.014, 0.018, 0.045, 10), 0, 0.155, 0), place(box(0.016, 0.1, 0.02, 0.004, 1), 0.03, 0.14, 0), place(new TorusGeometry(0.02, 0.0025, 5, 14), -0.03, 0.165, 0)]), zinc()));
+}
+
+/** A paper nest the size of a beach bucket, still on its branch, with the tenants at home. */
+export function beehive(): Object3D {
+  const map = paint(512, 512, (g, r) => {
+    g.fillStyle = '#a58d66'; g.fillRect(0, 0, 512, 512);
+    // Paper laid on in scallops, each a mouthful of a different tree.
+    for (let y = 0; y < 34; y++) for (let x = 0; x < 15; x++) { const v = 0.75 + r() * 0.5; g.fillStyle = `rgb(${150 * v},${126 * v},${90 * v})`; g.strokeStyle = 'rgba(60,44,26,.5)'; g.lineWidth = 1.2; g.beginPath(); g.ellipse(x * 36 + (y % 2) * 18 + r() * 8, y * 16, 23, 13 + r() * 5, 0, 0, 3.3); g.fill(); g.stroke(); }
+  });
+  const g = lathe([[0, -0.24], [0.04, -0.235], [0.1, -0.2], [0.16, -0.12], [0.185, -0.02], [0.18, 0.08], [0.14, 0.17], [0.07, 0.23], [0, 0.245]], 26), p = g.attributes.position;
+  for (let i = 0; i < p.count; i++) { const a = Math.atan2(p.getZ(i), p.getX(i)), k = 1 + 0.035 * Math.sin(p.getY(i) * 60) + 0.03 * Math.sin(a * 3 + p.getY(i) * 9); p.setX(i, p.getX(i) * k); p.setZ(i, p.getZ(i) * k); }
+  g.computeVertexNormals();
+  const bees = Array.from({ length: 16 }, (_, i) => { const a = i * 2.4, y = -0.14 + (i % 7) * 0.045, q = 0.187 - Math.abs(y + 0.02) * 0.32; return new DodecahedronGeometry(0.0095).scale(1.5, 0.8, 0.8).rotateY(a * 3).translate(Math.cos(a) * q, y, Math.sin(a) * q); });
+  return group(mesh(g, std(map ? 0xffffff : 0x9c8560, 0.95, 0, { map })), mesh(weld([rod([-0.24, 0.23, 0.02], [0.26, 0.265, -0.03], 0.016), rod([0.05, 0.25, 0], [0.16, 0.36, 0.05], 0.009)]), std(0x4a3826, 0.95)), mesh(new CylinderGeometry(0.03, 0.026, 0.01, 14), dark(), 0, -0.236), mesh(weld(bees), std(0xc98a12, 0.6)));
 }

@@ -71,6 +71,13 @@ const SCENES = {
   piano: 'go(1); const v = pick(); drop("piano", v, 0.9, 0.8, 6); go(0.42); follow(v, 3.8, 2.4, 6)',
   // His evening at home, scene by scene, then the same from the round before: `shop` is the page he buys from.
   desk: 'home("film", 4)', dive: 'home("bed", 1.4)', asleep: 'home("night", 0.6)', awake: 'home("night", 4)', doorstep: 'home("step", 3.2)', bicycle: 'home("leave", 2)', arrival: 'home("bridge", 3.4)',
+  // And things that keep going once they are down.
+  jet: 'go(1); const v = pick(); const i = put("gas-cylinder", v.toWorld(-3, 0.2, 14)); ctx.events.emit("itemBroke", { item: i, point: i.position, velocity: i.velocity }); go(0.5); still(i.position.clone().add(new V(-3, 1.6, 5)), i.position)',
+  blast: 'go(1); const v = pick(); const i = put("propane-tank", v.toWorld(1.8, 0.2, 9)); game.tricks.unruly.tanks.push({ item: i, age: 0, heat: 0, fuse: 0.3 }); go(0.72); still(new V(-15, 2.6, i.position.z + 13), i.position.clone().setY(1.6))',
+  fireworks: 'go(1); const i = put("fireworks", new V(-7, 0.2, -22)); ctx.events.emit("itemBroke", { item: i, point: i.position, velocity: i.velocity }); let b = 0; ctx.events.on("rocketBurst", () => b++); until(() => b > 7); go(0.1); still(new V(-13.5, 2.6, i.position.z + 14), i.position.clone().setY(3))',
+  smoke: 'lob("smoke-canister"); go(7); const i = ctx.items.find((q) => q.def.id === "smoke-canister"); still(new V(-13.5, 5, i.position.z + 26), i.position.clone().setY(1))',
+  bees: 'go(1); const v = pick(); drop("beehive", v, 0.9); go(1.4); follow(v, 2.0, 1.6, 3.4)',
+  beesOut: 'go(1); const v = pick(); drop("beehive", v, 0.9); const mad = () => [...game.drivers.everyone()].find((p) => p.act === "blaze" && p.state === "foot"); until(() => mad() && mad().position.distanceTo(game.tricks.swarms[0].at) < 1.7); go(0.5); watch(mad(), 1.2, 1.7, 2.4)',
   // A minute of throwing everything at the road: looks for blow-ups.
   soak: 'for (let i = 0; i < 60; i++) { game.player.select(i % game.catalog.length); game.player.yaw = Math.sin(i) * 0.35; game.player.pitch = -0.35 - (i % 5) * 0.08; ctx.camera.rotation.set(game.player.pitch, game.player.yaw, 0, "YXZ"); ctx.camera.updateMatrixWorld(); game.player.throw(ctx, 0.6 + (i % 4) * 0.13); go(1); }',
   wall: 'go(1); const v = pick(); go(0.2); v.place(-10, v.position.z, 0.9, 27); go(1.2); follow(v, 3.6, 2.2, 4.6)',

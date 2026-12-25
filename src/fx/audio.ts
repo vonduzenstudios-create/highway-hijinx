@@ -3,12 +3,16 @@ import { mulberry, type GameContext, type System } from '../core/context';
 import type { Household } from '../core/events';
 import type { ItemDef } from '../throwing/catalog';
 import type { Vehicle } from '../vehicles/vehicle';
+import type { Item } from '../throwing/item';
+import type { Tricks } from '../throwing/tricks';
 import type { Burning } from './burning';
 import * as S from './synth';
 import { Voices } from './voices';
 
 const FILES = import.meta.glob<string>('./sounds/*.mp3', { query: '?inline', import: 'default', eager: true });
 const CRIES = import.meta.glob<string>('./voices/*.mp3', { query: '?inline', import: 'default', eager: true });
+/** Who a swarm's sound belongs to: the replay makes new swarms for every picture. */
+const HUM = [{}, {}];
 const SOUND = 343, MAX_VOICES = 44;
 
 /** Every sound that gets ready before it is needed: how many takes, and how to make one. */
@@ -29,6 +33,7 @@ const RECIPES: Record<string, [number, (b: S.Bank, r: () => number) => Float32Ar
   click: [2, (_b, r) => S.click(r)], bedBounce: [2, (_b, r) => S.bedBounce(r)], snore: [2, (_b, r) => S.snore(r)], doorbell: [1, () => S.doorbell()],
   doorOpens: [1, S.doorOpens], bikeBell: [1, (_b, r) => S.bikeBell(r)], bikeBrake: [1, (_b, r) => S.bikeBrake(r)],
   piano: [2, (b, r) => S.piano(b, r, false)], pianoBreak: [2, (b, r) => S.piano(b, r, true)], balloon: [2, (_b, r) => S.balloon(r)], blowout: [3, S.blowout],
+  explosion: [2, S.explosion], rocket: [3, (_b, r) => S.rocket(r)], rocketBurst: [3, S.rocketBurst], buzz: [1, (_b, r) => S.buzz(r)],
   whoomp: [3, (_b, r) => S.whoomp(r)], flames: [2, (_b, r) => S.flames(r)],
 };
 
@@ -93,7 +98,7 @@ export class GameAudio implements System {
   private shots = new Set<Shot>();
   private rnd = mulberry(99);
   private heat = new Map<object, { level: number; t: number }>();
-  private loops?: { roar: Loops; engine: Loops; skid: Loops; scrape: Loops; hiss: Loops; flames: Loops; horn: Loops[]; siren: Loops[] };
+  private loops?: { roar: Loops; engine: Loops; skid: Loops; scrape: Loops; hiss: Loops; jet: Loops; bees: Loops; flames: Loops; horn: Loops[]; siren: Loops[] };
   private grind = new Map<Vehicle, { at: Vector3; force: number }>();
   private bed!: GainNode;
   private pace = 1;
@@ -101,7 +106,10 @@ export class GameAudio implements System {
   private near = 1;
   private voices = new Voices();
 
-  constructor(private fires?: Burning) {}
+  /** Gas and smoke that hiss out of something, seconds left. */
+  private vents: { item: Item; left: number; what: 'gas' | 'smoke' }[] = [];
+
+  constructor(private fires?: Burning, private tricks?: Tricks) {}
 
   start(): void {
     if (!this.ac) {
@@ -125,7 +133,7 @@ export class GameAudio implements System {
     const ac = this.ac, k = this.takes;
     if (!ac || !this.ready || this.loops) return;
     const L = (name: string, n: number, tone?: number) => new Loops(ac, this.out, k[name], n, tone);
-    this.loops = { roar: L('roar', 10), engine: L('engine', 6, 1400), skid: L('squeal', 4), scrape: L('scrape', 3), hiss: L('hiss', 2), flames: L('flames', 4), horn: ['hornA', 'hornB', 'hornC'].map((h) => L(h, 2)), siren: ['wail', 'yelp'].map((h) => L(h, 3, 7000)) };
+    this.loops = { roar: L('roar', 10), engine: L('engine', 6, 1400), skid: L('squeal', 4), scrape: L('scrape', 3), hiss: L('hiss', 2), jet: L('hiss', 2), bees: L('buzz', 2), flames: L('flames', 4), horn: ['hornA', 'hornB', 'hornC'].map((h) => L(h, 2)), siren: ['wail', 'yelp'].map((h) => L(h, 3, 7000)) };
     const s = ac.createBufferSource(); this.bed = ac.createGain();
     s.buffer = k.distance[0]; s.loop = true; this.bed.gain.value = 0; s.connect(this.bed).connect(this.out); s.start();
   }
@@ -195,6 +203,10 @@ export class GameAudio implements System {
     e.on('airbagFired', ({ position }) => say('pop', position, 0.9, 1.15));
     e.on('airbagHitFace', ({ position, glasses }) => { say('faceSlap', position, 1.2); if (glasses) say('glassesFall', position, 0.45); });
     e.on('fireStarted', ({ point }) => say('softBreak', point, 1.2, 0.5));
+    e.on('blast', ({ point }) => say('explosion', point, 2.4));
+    e.on('rocketFired', ({ point }) => say('rocket', point, 0.7));
+    e.on('rocketBurst', ({ point }) => say('rocketBurst', point, 1.1));
+    e.on('itemVents', ({ item, seconds, what }) => { this.vents.push({ item, left: seconds, what }); });
     e.on('tyreBurst', ({ point }) => say('blowout', point, 1.3));
     e.on('petrolLit', ({ point, radius }) => say('whoomp', point, 0.7 + 0.35 * radius, 1.15 - 0.12 * radius));
     e.on('personBurns', ({ position, stage }) => { if (stage === 'alight') say('whoomp', position, 0.55, 1.5); else if (stage === 'drop') say('bodyFall', position, 0.7); });
@@ -254,7 +266,7 @@ export class GameAudio implements System {
   /** Stops everything still ringing or shouting. For a jump in the picture, or a fresh round. */
   cut(): void {
     for (const s of this.shots) s.src.stop();
-    this.shots.clear(); this.heat.clear(); this.grind.clear();
+    this.shots.clear(); this.heat.clear(); this.grind.clear(); this.vents = [];
     if (this.ac) this.voices.cut(this.ac);
   }
   clear(): void { this.cut(); }
@@ -298,6 +310,10 @@ export class GameAudio implements System {
       if (g.force < 40) this.grind.delete(v);
     }
     L.roar.update(roar); L.engine.update(engine); L.skid.update(skid); L.scrape.update(scrape); L.hiss.update(hiss);
+    for (const o of this.vents) o.left -= dt;
+    this.vents = this.vents.filter((o) => o.left > 0);
+    L.jet.update(this.vents.map((o) => ({ key: o.item, at: o.item.position, gain: ((o.what === 'gas' ? 1.5 : 0.35) * Math.min(1, o.left)) / (1 + o.item.position.distanceTo(pos) / 45), rate: pace * (o.what === 'gas' ? 1.5 : 1) })));
+    L.bees.update((this.tricks?.swarms ?? []).slice(0, HUM.length).map((s, i) => ({ key: HUM[i], at: s.at, gain: (0.8 * s.amount) / (1 + s.at.distanceTo(pos) / 14), rate: pace })));
     L.flames.update((this.fires?.shown ?? []).map((f) => ({ key: f.key, at: f.at, gain: 1.7 * f.heat * Math.min(1.2, 0.45 + 0.4 * f.radius) / (1 + f.at.distanceTo(pos) / 50), rate: pace * (1.25 - 0.18 * Math.min(2, f.radius)) })));
     L.horn.forEach((h, i) => h.update(horn[i])); L.siren.forEach((h, i) => h.update(siren[i]));
     this.bed.gain.setTargetAtTime(0.09 * pace * this.near, t, 0.4);
