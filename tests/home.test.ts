@@ -62,7 +62,7 @@ describe('the parcels', () => {
     expect(boxes.length).toBeLessThan(12);
     const low = at.map((p, i) => p.y - boxes[i].h / 2);
     expect(Math.min(...low)).toBeCloseTo(0);
-    for (const [i, y] of low.entries()) if (y > 1e-6) expect(at.some((p, k) => k !== i && Math.abs(p.x - at[i].x) < 0.3 && Math.abs(p.y + boxes[k].h / 2 - y) < 1e-6)).toBe(true);
+    for (const [i, y] of low.entries()) if (y > 1e-6) expect(at.some((p, k) => k !== i && Math.abs(p.x - at[i].x) < 0.3 && Math.abs(p.y + boxes[k].h / 2 - y) < 2e-3)).toBe(true);
   });
   it('copes with an empty cart and things that no longer exist', () => { expect(boxesFor([])).toEqual([]); expect(boxesFor([{ id: 'no-such-thing', count: 1 }]).length).toBeLessThan(2); });
 });

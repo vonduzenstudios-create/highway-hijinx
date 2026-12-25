@@ -240,6 +240,7 @@ export class Home implements Act {
     this.close(this.camera, 1); this.camera.updateMatrixWorld();
     const a = A.set(SCREEN.x - SCREEN.w / 2, FLOOR + SCREEN.y + SCREEN.h / 2, SCREEN.z).project(this.camera), b = B.set(SCREEN.x + SCREEN.w / 2, FLOOR + SCREEN.y - SCREEN.h / 2, SCREEN.z).project(this.camera);
     const r = this.rect; r.left = ((a.x + 1) / 2) * innerWidth; r.top = ((1 - a.y) / 2) * innerHeight; r.width = ((b.x - a.x) / 2) * innerWidth; r.height = ((a.y - b.y) / 2) * innerHeight;
+    r.left -= 1; r.top -= 1; r.width += 2; r.height += 2; // no seam
     Object.assign(this.host.shop.root.style, { position: 'fixed', left: `${r.left}px`, top: `${r.top}px`, width: `${r.width}px`, height: `${r.height}px` });
   }
   /** Square in front of the glass, near enough that it fills the window but for the rim. */

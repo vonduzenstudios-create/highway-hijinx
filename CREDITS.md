@@ -22,6 +22,13 @@ The Poly Haven and ambientCG files were taken from the npm package `com.mavrodie
 
 The flames in `src/fx/fire.webp` are our own fluid simulation, `scripts/bake-fire.py`.
 
+## His place
+
+`src/home/assets` is built by `scripts/home/bake.mjs` from [Poly Haven](https://polyhaven.com), all CC0 1.0:
+
+- Furniture in `things.glb`: Gothic Bed 01, Classic Nightstand 01, Alarm Clock 01, Desk Lamp Arm 01, Metal Office Desk, Dining Chair 02, Boombox, Dartboard, Wooden Bookshelf Worn, Book Encyclopedia Set 01, Potted Plant 04, Throw Pillows 01, Trashbag, Industrial Wall Sconce, Planter Box 01, Garden Hose Wall Mounted 01.
+- Surfaces: `wallpaper` is Decrepit Wallpaper, `floor` Old Wooden Floor 02, `siding` Weathered Plank Siding, `slates` Roof Slates 03, `damask` Quatrefoil Jacquard Fabric.
+
 ## People
 
 `src/drivers/people/assets`, `src/round/cop` and `src/round/moves.json` are built by `scripts/people` from:
