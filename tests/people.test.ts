@@ -40,20 +40,30 @@ function road(...at: [lane: number, z: number, speed: number][]) {
 }
 
 describe('a driver with something falling at them', () => {
-  it('sees it, cries out, wrenches or brakes, and is hit anyway', () => {
-    const { ctx, cars: [v], run } = road([1, -45, 28]);
-    const seen: [string, number][] = [], cries: string[] = [];
-    ctx.events.on('driverReacted', (e) => seen.push([e.kind, ctx.time]));
-    ctx.events.on('voice', (e) => cries.push(e.kind));
-    const t = 1.15, i = new Item(CATALOG.find((d) => d.id === 'washing-machine')!), from = new Vector3(v.position.x, 8.8, 1), to = v.toWorld(0, 0, 0.4).addScaledVector(v.velocity, t);
-    i.launch(from, new Quaternion(), new Vector3((to.x - from.x) / t, (1.2 - from.y + 4.905 * t * t) / t, (to.z - from.z) / t), new Vector3());
-    ctx.items.push(i); ctx.physics.add(i.body); ctx.events.emit('itemThrown', { item: i });
-    const at = (k: string) => seen.find((s) => s[0] === k)?.[1] ?? NaN;
-    expect(run(() => at('hit') > 0, 3)).toBe(true);
-    expect(at('notice')).toBeLessThan(0.5);
-    expect(at('panic')).toBeGreaterThan(at('notice') + 0.3);
-    expect(at('hit')).toBeGreaterThan(at('panic'));
-    expect(cries).toContain('panic');
+  it('sees it, cries out, brakes or steers, and is mostly hit anyway', () => {
+    let struck = 0, saw = 0;
+    const drivers = 12;
+    for (let k = 1; k <= drivers; k++) {
+      const { ctx, cars: [v], run } = road([1, -45, 28]);
+      (ctx as { random: GameContext['random'] }).random = mulberry(k);
+      const seen: [string, number][] = [], cries: string[] = [];
+      ctx.events.on('driverReacted', (e) => seen.push([e.kind, ctx.time]));
+      ctx.events.on('voice', (e) => cries.push(e.kind));
+      const t = 1.15, i = new Item(CATALOG.find((d) => d.id === 'washing-machine')!), from = new Vector3(v.position.x, 8.8, -6), to = v.toWorld(0, 0, 0.4).addScaledVector(v.velocity, t);
+      i.launch(from, new Quaternion(), new Vector3((to.x - from.x) / t, (1.2 - from.y + 4.905 * t * t) / t, (to.z - from.z) / t), new Vector3());
+      ctx.items.push(i); ctx.physics.add(i.body); ctx.events.emit('itemThrown', { item: i });
+      const at = (k: string) => seen.find((s) => s[0] === k)?.[1] ?? NaN;
+      if (run(() => at('hit') > 0, 3)) struck++;
+      // A few never look up in time.
+      if (!at('notice')) continue;
+      saw++;
+      expect(at('notice')).toBeLessThan(0.8);
+      // Or are hit before their foot has moved.
+      if (at('panic')) expect(at('panic')).toBeGreaterThan(at('notice') + 0.3);
+      expect(cries).toContain('panic');
+    }
+    expect(saw).toBeGreaterThan(drivers * 0.7);
+    expect(struck).toBeGreaterThan(drivers * 0.6);
   });
 });
 

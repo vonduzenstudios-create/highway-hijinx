@@ -46,9 +46,9 @@ function road(seed: number) {
 }
 
 /** Cars on an open road, each with a driver, and no walls to stop them. */
-function lineup(at: { lane: number; z: number; speed: number; spec?: (typeof SPECS)[number] }[]) {
+function lineup(at: { lane: number; z: number; speed: number; spec?: (typeof SPECS)[number] }[], seed = 3) {
   const ctx = {
-    scene: new Scene(), events: new EventBus(), physics: new PhysicsWorld(), vehicles: [], items: [], time: 0, timeScale: 1, random: mulberry(3),
+    scene: new Scene(), events: new EventBus(), physics: new PhysicsWorld(), vehicles: [], items: [], time: 0, timeScale: 1, random: mulberry(seed),
   } as unknown as GameContext;
   const drivers = new DriverSystem();
   drivers.init(ctx);
@@ -85,21 +85,59 @@ describe('steering', () => {
     }
   });
   it('stays in its lane when a car crashes further off, and gets out of the way of one in front', () => {
-    const jerks = (lane: number) => {
+    const frights = (lane: number) => {
       let n = 0;
       for (let k = 0; k < 40; k++) {
         const { ctx, run } = lineup([{ lane: 0, z: 0, speed: 30 }, { lane, z: 20, speed: 30 }]), [me, other] = ctx.vehicles;
         for (let q = 0; q < k; q++) ctx.random();
         run(0.1);
-        ctx.events.on('driverReacted', (e) => { if (e.vehicle === me && e.kind === 'swerve') n++; });
+        ctx.events.on('driverReacted', (e) => { if (e.vehicle === me && (e.kind === 'swerve' || e.kind === 'brake')) n++; });
         other.crashed = true;
         ctx.events.emit('vehicleCrashed', { vehicle: other, point: other.position.clone(), speed: 10 });
         run(1.2, () => { if (lane === LANES - 1) expect(me.position.x).toBeLessThan(-INNER_EDGE - 1); });
       }
       return n;
     };
-    expect(jerks(LANES - 1)).toBe(0);
-    expect(jerks(0)).toBeGreaterThan(5);
+    expect(frights(LANES - 1)).toBe(0);
+    expect(frights(0)).toBeGreaterThan(12);
+  });
+});
+
+describe('something thrown', () => {
+  /** Lets a thing come down `beside` metres from the middle of a car, 40 times with other drivers, and counts what they do. */
+  const drop = (id: string, beside: number) => {
+    const did = { notice: 0, brake: 0, swerve: 0, startle: 0 }, def = CATALOG.find((d) => d.id === id)!;
+    let yaw = 0, moved = 0;
+    for (let k = 0; k < 40; k++) {
+      const { ctx, run } = lineup([{ lane: 1, z: -70, speed: 28 }], k + 1), me = ctx.vehicles[0], x0 = me.position.x;
+      const item = { def, airborne: true, position: new Vector3(x0 + beside, 8.3, -6), velocity: new Vector3(0, 0, -20) };
+      (ctx.items as unknown[]).push(item);
+      ctx.events.on('driverReacted', (e) => { if (e.kind in did) did[e.kind as keyof typeof did]++; });
+      run(3.5, () => {
+        if (item.position.y > 0.3) { item.velocity.y -= 9.81 * 16 * H; item.position.addScaledVector(item.velocity, 16 * H); } else item.airborne = false;
+        yaw = Math.max(yaw, Math.abs(me.forward.x));
+      });
+      moved = Math.max(moved, Math.abs(me.position.x - x0));
+    }
+    return { ...did, yaw, moved };
+  };
+  it('off to one side gets a look, not a swerve', () => {
+    const d = drop('watermelon', 3);
+    expect(d.startle).toBeGreaterThan(20);
+    expect(d.swerve + d.brake).toBe(0);
+    expect(d.moved).toBeLessThan(0.8);
+    const near = drop('watermelon', 1.9);
+    expect(near.swerve).toBeLessThan(3);
+    expect(near.yaw).toBeLessThan(0.12);
+  });
+  it('that is about to hit them makes most brake and some steer around it, the more so the bigger it is', () => {
+    const safe = drop('safe', 0.3), melon = drop('watermelon', 0.3), bottle = drop('bottle', 0.3);
+    expect(safe.notice).toBeGreaterThan(25);
+    expect(safe.swerve).toBeGreaterThan(melon.swerve);
+    expect(melon.brake).toBeGreaterThan(melon.swerve);
+    expect(bottle.swerve).toBe(0);
+    // They steer; they do not throw the car about.
+    expect(safe.yaw).toBeLessThan(0.25);
   });
 });
 
