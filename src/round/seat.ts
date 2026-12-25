@@ -8,7 +8,7 @@ const SEAT = new Vector3(), P = new Vector3(), Q = new Quaternion(), T = new Qua
 const REACH = 1.15;
 
 /** Puts him behind the wheel of a car, in world space: hands on the wheel and turning with it, feet on the pedals. `look` turns his head left. */
-export function sit(car: Vehicle, out: Stance, look = 0, steer = car.controls.steer): Stance {
+export function sit(car: Vehicle, out: Stance, look = 0, steer = car.helm): Stance {
   const [x, y, z] = car.spec.seat, c = car.controls;
   SEAT.set(x, y, z);
   Q.setFromRotationMatrix(car.matrix);

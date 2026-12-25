@@ -10,6 +10,7 @@ import type { Vehicle } from '../vehicles/vehicle';
 import { bending, curvature } from '../world/bend';
 import { DriveHud } from './hud';
 import { GRIPPY, Handling, type Wish } from './handling';
+import { Reports } from './reports';
 
 /** The police, once they are after him. Moved, drawn and removed here; who drives them is their own business. */
 export interface Chase {
@@ -17,6 +18,8 @@ export interface Chase {
   /** 0..1: how near they are to arresting him, and to losing him. */
   readonly hold: number;
   readonly lost: number;
+  /** Metres to the nearest of them in front of him. */
+  readonly ahead?: number | null;
   start(ctx: GameContext, car: Vehicle): void;
   preStep(ctx: GameContext, dt: number): void;
   /** Off the road, all of them. */
@@ -68,6 +71,9 @@ export class Drive implements DriveAct, System {
   window: CarWindow | null = null;
   /** Metres driven, and seconds at the wheel. */
   gone = 0; time = 0;
+
+  /** What the GPS knows about police. */
+  readonly reports = new Reports();
 
   private from: Handover | null = null;
   private keys = new Set<string>();
@@ -125,6 +131,8 @@ export class Drive implements DriveAct, System {
     from.figure.headless = true; this.shade(false);
     this.host.environment.endless = true; bending.amount = 1;
     this.host.traffic.follow(ctx, from.car);
+    // Where they will turn up. Reports are not always right: some drives have one and no police.
+    this.reports.begin(from.pursued || from.car.plate % 3 === 0 ? HEAD_START : null);
     this.window?.enter(ctx, from.car);
     this.hud?.show(true);
   }
@@ -147,6 +155,7 @@ export class Drive implements DriveAct, System {
     const finished = !v.engineAlive || v.up.y < 0.35 || v.wheels.filter((w) => w.attached).length < 3;
     this.stuck = finished && v.speed < (v.engineAlive ? 2 : 9) ? this.stuck + dt : 0;
     if (this.from!.pursued && this.chase && !this.chased && (this.gone > HEAD_START || this.time > HESITATION || this.stuck > 0)) { this.chased = true; this.chase.start(ctx, v); }
+    if (this.reports.step(dt, this.gone, this.chased, this.chase?.ahead ?? null)) { const [x, y, z] = v.spec.seat; ctx.events.emit('policeReported', { position: v.toWorld(x - 0.4, y + 0.4, z + 0.6) }); }
     if (this.chased) {
       const s = this.chase!.state;
       if (s === 'escaped' || s === 'caught') this.end(ctx, s === 'caught' ? 'caught' : 'away');
@@ -229,9 +238,10 @@ export class Drive implements DriveAct, System {
     lean.lerp(Q.set(clamp(-A.x * 0.0045, -0.07, 0.07), clamp(-A.y * 0.003, -0.05, 0.05), clamp(-A.z * 0.005, -0.06, 0.14)), 1 - Math.exp(-dt * 7));
     // Looking over the right shoulder, one also leans in between the seats, to see past them.
     const over = smooth((-look.yaw - 1.2) / 1.3), side = -0.36 * over;
-    const buzz = 0.0011 * Math.min(1, v.speed / 45) ** 2;
+    // Slow enough for any frame rate: anything faster turns into shaking hands and dashboard.
+    const float = 0.0012 * Math.min(1, v.speed / 45);
     P.set(x + EYES.x + side, y + EYES.y + 0.04 * over, z + EYES.z - 0.3 * over).add(lean);
-    P.y += buzz * (Math.sin(t * 61) + Math.sin(t * 97 + 1)); P.x += buzz * 0.6 * Math.sin(t * 71 + 2);
+    P.y += float * (Math.sin(t * 7) + 0.5 * Math.sin(t * 11.3 + 1)); P.x += float * 0.6 * Math.sin(t * 5.1 + 2);
     v.deform(P.x, P.y, P.z, view.pos);
     // Eyes stay on where the road goes while the car points across it to change lanes.
     const off = Math.atan2(v.forward.x * v.dir, v.forward.z * v.dir), steady = off * 0.45 * smooth((v.speed - 8) / 10) * (1 - smooth((Math.abs(off) - 0.35) / 0.4)) * (1 - smooth(Math.abs(look.yaw) / 1.2));

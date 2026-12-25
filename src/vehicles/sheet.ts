@@ -5,8 +5,8 @@ export type Rect = readonly [number, number, number, number];
 const SIZE = 1024;
 const rect = (x: number, y: number, w: number, h: number): Rect => [x / SIZE, 1 - (y + h) / SIZE, (x + w) / SIZE, 1 - y / SIZE];
 
-/** Everything written or drawn on the dashboard, on one picture. */
-export const SHEET = { dials: rect(0, 0, 1024, 384), screen: rect(0, 384, 512, 296), climate: rect(512, 384, 512, 128), windows: rect(520, 520, 100, 260) } as const;
+/** Everything written or drawn on the dashboard, on one picture. The screen has its own: `gps.ts`. */
+export const SHEET = { dials: rect(0, 0, 1024, 384), climate: rect(512, 384, 512, 128), windows: rect(520, 520, 100, 260) } as const;
 /** Top speed on the dial, mph, and how far the needles swing from the middle, radians. `carMaterial.ts` turns them. */
 export const DIAL = { mph: 140, swing: 2.2 };
 
@@ -49,22 +49,6 @@ export function dashSheet(): CanvasTexture {
   g.fillStyle = '#93a4b6'; g.font = `500 21px ${FONT}`; g.fillText('48 217 mi', 512, 190);
   bar(g, 512, 236, 'E', 'F', 0.6); bar(g, 512, 272, 'C', 'H', 0.5);
   for (const [x, col] of [[482, '#2ecc5a'], [542, '#ffb020']] as const) { g.fillStyle = col; g.globalAlpha = 0.28; g.beginPath(); g.arc(x, 320, 8, 0, 7); g.fill(); g.globalAlpha = 1; }
-
-  // The screen: a map with the highway up the middle.
-  g.save(); g.beginPath(); g.rect(0, 384, 512, 296); g.clip(); g.translate(0, 384);
-  g.fillStyle = '#1b2530'; g.fillRect(0, 0, 512, 296);
-  g.fillStyle = '#1d3227'; for (const [x, y, w, h] of [[-20, 30, 170, 90], [330, -10, 200, 110], [360, 180, 170, 130], [-10, 190, 120, 80]]) { g.beginPath(); g.roundRect(x, y, w, h, 26); g.fill(); }
-  g.fillStyle = '#17324a'; g.beginPath(); g.moveTo(150, 0); g.bezierCurveTo(110, 90, 210, 150, 130, 296); g.lineTo(178, 296); g.bezierCurveTo(240, 150, 150, 90, 196, 0); g.fill();
-  g.strokeStyle = '#3c4b5a'; g.lineWidth = 5;
-  for (const [x0, y0, x1, y1] of [[0, 150, 512, 96], [0, 20, 300, 60], [60, 296, 110, 0], [420, 296, 380, 0], [230, 250, 512, 214]]) { g.beginPath(); g.moveTo(x0, y0); g.lineTo(x1, y1); g.stroke(); }
-  const road = () => { g.beginPath(); g.moveTo(262, 296); g.bezierCurveTo(262, 210, 300, 160, 282, 96); g.bezierCurveTo(270, 50, 300, 20, 304, -10); g.stroke(); };
-  g.lineCap = 'round'; g.strokeStyle = '#0e4fa8'; g.lineWidth = 25; road(); g.strokeStyle = '#3f9bff'; g.lineWidth = 17; road();
-  g.fillStyle = '#fff'; g.beginPath(); g.moveTo(272, 172); g.lineTo(289, 212); g.lineTo(272, 203); g.lineTo(255, 212); g.fill();
-  g.fillStyle = '#0c1218ee'; g.beginPath(); g.roundRect(14, 14, 168, 62, 10); g.fill(); g.fillRect(0, 254, 512, 42);
-  g.fillStyle = '#fff'; g.font = `600 25px ${FONT}`; g.textAlign = 'left'; g.fillText('12 mi', 66, 36); g.font = `400 15px ${FONT}`; g.fillStyle = '#a9bacb'; g.fillText('Stay on 41 North', 66, 59);
-  g.strokeStyle = '#fff'; g.lineWidth = 6; g.beginPath(); g.moveTo(40, 62); g.lineTo(40, 28); g.moveTo(29, 40); g.lineTo(40, 28); g.lineTo(51, 40); g.stroke();
-  g.fillStyle = '#dbe6f1'; g.font = `500 18px ${FONT}`; g.fillText('3:42', 18, 276); g.textAlign = 'center'; g.fillText('Lake State Radio  98.5', 268, 276); g.textAlign = 'right'; g.fillText('72\u00b0', 494, 276);
-  g.restore(); g.textAlign = 'center';
 
   // Heating: buttons between two knobs, with the temperature over them.
   g.fillStyle = '#0a0b0d'; g.fillRect(512, 384, 512, 128);
