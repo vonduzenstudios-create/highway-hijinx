@@ -14,7 +14,7 @@ import type { Vehicle } from '../vehicles/vehicle';
 import { levelFor, LEVELS, quality, type Level } from './quality';
 import { simplify } from './simple';
 import { makeSky, SUN } from './sky';
-import { heading, lookFrom } from '../world/bend';
+import { heading, lookFrom, lookStraight } from '../world/bend';
 import { loadTexture, setSlant } from './surfaces';
 
 export { SUN };
@@ -128,8 +128,9 @@ export class Graphics {
     try { post.render(room, this.camera); } finally { air.set(was); Object.assign(post, { exposure, sunny, wet }); shadowMap.autoUpdate = shadows; }
   }
 
-  /** What every shader reads, as on a clear day. */
+  /** What every shader reads, as on a clear day and a straight road. The next picture of the highway bends it again. */
   private calm(): void {
+    lookStraight();
     air[AIR.sun] = CLEAR.sun[0] / 5.7; air.set(CLEAR.haze, AIR.haze); air.set(CLEAR.glare, AIR.glare);
     for (const k of ['day', 'street', 'beams', 'under'] as const) air[AIR[k]] = CLEAR[k];
     for (const k of ['wet', 'cover', 'white', 'rain', 'snow', 'hail', 'within'] as const) air[AIR[k]] = 0;

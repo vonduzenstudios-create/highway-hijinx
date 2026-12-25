@@ -72,8 +72,10 @@ const SCENES = {
   piano: 'go(1); const v = pick(); drop("piano", v, 0.9, 0.8, 6); go(0.42); follow(v, 3.8, 2.4, 6)',
   // His evening at home, scene by scene, then the same from the round before: `shop` is the page he buys from.
   desk: 'home("film", 4)', dive: 'home("bed", 1.4)', asleep: 'home("night", 0.6)', awake: 'home("night", 4)', doorstep: 'home("step", 3.2)', bicycle: 'home("leave", 2)', arrival: 'home("bridge", 3.4)',
-  // The same with his trailer: the page that sells it, what stands at the door, and the ride with a sofa on top of a piano.
+  // The same with his trailer: what stands at the door, and the ride with a sofa on top of a piano.
   delivery: 'order(["trailer", "sofa", "gnome"], "step", 3.2)', trailer: 'order(["trailer", "sofa", "piano"], "leave", 2)', towing: 'order(["trailer", "sofa", "piano"], "bridge", 3.4)',
+  // Straight from the wheel, because a drive once left the road's bend behind and his room out of the picture.
+  homecoming: 'drive(); press("KeyW"); go(20); home("night", 4)',
   // And things that keep going once they are down.
   jet: 'go(1); const v = pick(); const i = put("gas-cylinder", v.toWorld(-3, 0.2, 14)); ctx.events.emit("itemBroke", { item: i, point: i.position, velocity: i.velocity }); go(0.5); still(i.position.clone().add(new V(-3, 1.6, 5)), i.position)',
   blast: 'go(1); const v = pick(); const i = put("propane-tank", v.toWorld(1.8, 0.2, 9)); game.tricks.unruly.tanks.push({ item: i, age: 0, heat: 0, fuse: 0.3 }); go(0.72); still(new V(-15, 2.6, i.position.z + 13), i.position.clone().setY(1.6))',

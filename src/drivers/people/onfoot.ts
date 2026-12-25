@@ -210,7 +210,8 @@ export class FootBody {
 
   /** Stop, drop and roll: down over the knees and hands, flat, hands over the face, round and back again. */
   private douse(p: Person, sk: Skeleton, pose: Pose): void {
-    const u = p.time, L = sk.leg, w = p.rollWay, all = pose.rot.map((_, i) => i), low = 0.125;
+    // Like a wheel: whatever is on top moves the way they travel. To their left that is a negative turn about Z.
+    const u = p.time, L = sk.leg, w = -p.rollWay, all = pose.rot.map((_, i) => i), low = 0.125;
     pose.rest(sk); pose.fist[0] = pose.fist[1] = 0.25; pose.point[0] = pose.point[1] = 0;
     pose.eyeX = pose.eyeY = 0;
     const flat = ease(0.5, DOWN - 0.05, u), kneel = ease(0.05, 0.5, u) * (1 - flat), turn = rolled(u) * Math.PI * 2 * w, before = rolled(u - 0.07) * Math.PI * 2 * w, going = clamp((turn - before) * 1.1, -0.55, 0.55);
