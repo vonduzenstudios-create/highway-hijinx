@@ -11,6 +11,8 @@ import { Glass, Vehicle, type GlassPane } from './vehicle';
 const P = new Vector3(), N = new Vector3(), L = new Vector3(), D = new Vector3();
 
 interface WreckFrame { panels: PanelFrame; fires: FireFrame }
+/** Highest fold in the player's own bonnet that still lets them see the road, metres. */
+const SEE_OVER = 0.05;
 
 /**
  * Turns raw contacts into car damage: dents, glass, lost wheels, dead engines. Also the one
@@ -155,7 +157,11 @@ export class DamageSystem implements System {
     const point = partCentre(v, p, new Vector3());
     // Sprung metal jumps away from the car.
     const kick = new Vector3(Math.sign(m.centre.x) * (Math.abs(m.centre.x) > 0.3 ? 1.5 + r() * 2 : 0), 1 + r() * 2.5, 0).transformDirection(v.matrix).multiplyScalar(1 + r() * 2);
+    // The wind carries the player's bonnet over the roof, not onto the windscreen they look through.
+    const over = p.name === 'hood' && v.pilot === 'player';
+    if (over) kick.copy(v.velocity).multiplyScalar(-0.3).addScaledVector(v.up, 6 + r());
     const panel = this.panels.detach(ctx, v, p, kick);
+    if (over) panel.body.spares = v.body;
     if (p.name.startsWith('door')) this.shatter(ctx, v, m.centre.x > 0 ? 'left' : 'right', point);
     if (p.name === 'trunk' && v.spec.id !== 'pickup' && v.spec.id !== 'sedan') this.shatter(ctx, v, 'rear', point);
     ctx.events.emit('partDetached', { vehicle: v, part: p.name, point, velocity: new Vector3().fromArray(panel.body.v as unknown as number[], 0) });
@@ -184,7 +190,7 @@ export class DamageSystem implements System {
           if (p.state === 'fixed' && Math.max(...push) > 0.16 * p.grit) this.loosen(ctx, v, p);
         } else {
           const e = strain(v, m), a = Math.abs(e);
-          if (p.name === 'hood') p.buckle = Math.max(p.buckle, tent(v, m, -e));
+          if (p.name === 'hood') p.buckle = Math.min(v.pilot === 'player' ? SEE_OVER : 1, Math.max(p.buckle, tent(v, m, -e)));
           if (p.name === 'doorFL') v.doorJammed = p.state === 'fixed' && a > 0.045;
           if (a > m.tearAt * p.grit) { this.tear(ctx, v, p); continue; }
           if (p.state === 'fixed' && a > m.lockAt * p.grit) this.loosen(ctx, v, p);
@@ -193,6 +199,8 @@ export class DamageSystem implements System {
       if (p.state === 'loose') {
         const torn = swing(v, p, dt);
         if (p.name.startsWith('bumper') && v.speed > 2) p.drag += dt;
+        // The player has to see the road: the wind takes a sprung bonnet clean off.
+        if (p.name === 'hood' && v.pilot === 'player' && v.speed > 7 && (p.drag += dt) > 0.35) { this.tear(ctx, v, p); continue; }
         if (p.name === 'hood' && p.angle > 1.5 && v.glassHole === 0 && !(v.crackedGlass & 1)) {
           // Thrown back over the windscreen.
           P.copy(partCentre(v, p, D)); v.glassHit.set(0.1, (v.spec.cowlY + v.spec.height) / 2, v.spec.cowl - 0.4);

@@ -1,6 +1,7 @@
 import { Matrix4, Vector3 } from 'three';
 import type { GameContext, System } from '../core/context';
 import type { DriveAct, Handover } from '../round/acts';
+import type { Runner } from '../round/runner';
 import { sit } from '../round/seat';
 import { smooth, type View } from '../round/shots';
 import { Stance } from '../round/stance';
@@ -28,6 +29,8 @@ export interface CarWindow {
   enter(ctx: GameContext, car: Vehicle): void;
   /** Each frame, once the camera is at the driver's eyes. May move it. */
   view(ctx: GameContext, dt: number): void;
+  /** Then, with him posed at the wheel: his throwing arm. Updates the runner. */
+  act(ctx: GameContext, stance: Stance, man: Runner, dt: number): void;
   leave(ctx: GameContext): void;
 }
 
@@ -44,7 +47,7 @@ const HEAD_START = 260, HESITATION = 22;
 /** Seconds of the last look at him driving off, or at the wreck. */
 const LAST_LOOK = 6;
 /** How much of a bend the player has to steer against. The rest comes for free. */
-const PULL = 0.6;
+const PULL = 0.3;
 /** From the hips to the eyes, in the car's frame. */
 const EYES = new Vector3(0, 0.665, 0.09);
 const FADE = 0.6;
@@ -191,7 +194,8 @@ export class Drive implements DriveAct, System {
     else if (look.idle > 0.9) { look.yaw -= look.yaw * ease; look.pitch -= look.pitch * ease; }
     from.figure.headless = !outside;
     from.runner.hold = sit(v, this.stance, clamp(look.yaw, -1.1, 1.1)); from.runner.held = 1;
-    from.runner.update(dt); from.figure.follow(from.runner); from.figure.group.visible = true;
+    if (!this.steering || !this.window) { from.runner.update(dt); from.figure.follow(from.runner); }
+    from.figure.group.visible = true;
     if (outside) this.lastLook(v, view); else this.eyes(ctx, v, dt, view);
     this.hud?.speed(v.velocity.dot(v.forward));
     this.hud?.police(this.chased && this.ending < 0 ? this.chase!.hold : 0, this.chased && this.ending < 0 ? this.chase!.lost : 0);
@@ -208,7 +212,13 @@ export class Drive implements DriveAct, System {
     this.done = this.ending > LAST_LOOK;
   }
 
-  draw(ctx: GameContext): void { if (this.steering) this.window?.view(ctx, this.dt); }
+  draw(ctx: GameContext): void {
+    if (!this.steering || !this.window) return;
+    const { runner, figure } = this.from!;
+    this.window.view(ctx, this.dt);
+    this.window.act(ctx, this.stance, runner, this.dt);
+    figure.follow(runner);
+  }
 
   /** From the driver's seat, with a head that sways against braking and turning. */
   private eyes(ctx: GameContext, v: Vehicle, dt: number, view: View): void {
@@ -222,8 +232,10 @@ export class Drive implements DriveAct, System {
     P.set(x + EYES.x + side, y + EYES.y + 0.04 * over, z + EYES.z - 0.3 * over).add(lean);
     P.y += buzz * (Math.sin(t * 61) + Math.sin(t * 97 + 1)); P.x += buzz * 0.6 * Math.sin(t * 71 + 2);
     v.deform(P.x, P.y, P.z, view.pos);
-    const cy = Math.cos(look.yaw), cp = Math.cos(look.pitch - 0.035);
-    view.look.set(Math.sin(look.yaw) * cp, Math.sin(look.pitch - 0.035), cy * cp).transformDirection(v.matrix).multiplyScalar(20).add(view.pos);
+    // Eyes stay on where the road goes while the car points across it to change lanes.
+    const off = Math.atan2(v.forward.x * v.dir, v.forward.z * v.dir), steady = off * 0.45 * smooth((v.speed - 8) / 10) * (1 - smooth((Math.abs(off) - 0.35) / 0.4)) * (1 - smooth(Math.abs(look.yaw) / 1.2));
+    const yaw = look.yaw - steady, cy = Math.cos(yaw), cp = Math.cos(look.pitch - 0.035);
+    view.look.set(Math.sin(yaw) * cp, Math.sin(look.pitch - 0.035), cy * cp).transformDirection(v.matrix).multiplyScalar(20).add(view.pos);
     view.up = (view.up ?? new Vector3()).copy(v.up);
     view.fov = 66 + 8 * smooth((v.speed - 15) / 45);
   }

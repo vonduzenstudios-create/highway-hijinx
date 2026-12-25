@@ -11,7 +11,9 @@ export const GRIPPY = 1.3;
 /** Sideways push the steering asks of the tyres, m/s². They slide at about 12. */
 const CORNER = 10.8;
 /** How fast a held key takes the car across the road, m/s. */
-const ACROSS = 8;
+const ACROSS = 6.5;
+/** Seconds without a key after which the car keeps to the line it is on, whatever the road does. */
+const SETTLED = 1.3;
 /** Between these speeds, m/s, the keys stop turning the wheel itself and set which way the car should point. */
 const SLOW = 2.5, QUICK = 7;
 /** Widest angle to the road a held key asks for, radians: pulling out must not end broadside across the lanes. */
@@ -29,27 +31,39 @@ export class Handling {
   private was = 0;
   /** Extra wheel against whatever pulls the car aside: a bent axle, a wall it rubs along. */
   private against = 0;
+  /** Where on the road the car belongs while no key is held, metres to the left of the middle. */
+  private line = 0;
+  /** Seconds since the last key was let go and the wheel came back to the middle. */
+  private calm = 0;
 
-  reset(): void { this.turn = this.foot = this.was = this.against = 0; }
+  reset(): void { this.turn = this.foot = this.was = this.against = this.calm = 0; }
 
   step(car: Vehicle, w: Wish, dt: number): void {
     const c = car.controls, f = car.forward, v = car.velocity.dot(f), fast = Math.abs(v), base = car.spec.frontAxle - car.spec.rearAxle;
     // Angle between car and road, positive to the left, and how fast it changes.
     const off = Math.atan2(f.x * car.dir, f.z * car.dir), turning = Math.abs(off - this.was) < 0.5 ? (off - this.was) / dt : 0;
     this.was = off;
-    const want = (w.left ? 1 : 0) - (w.right ? 1 : 0), rate = (want ? 5 : 7) * dt;
+    const want = (w.left ? 1 : 0) - (w.right ? 1 : 0), rate = (want ? 4 : 5) * dt;
     this.turn += clamp(want - this.turn, -rate, rate);
     const lock = Math.min(0.55, Math.atan((base * CORNER) / Math.max(9, fast * fast)));
     let steer = this.turn * lock;
     const spun = Math.abs(off) > 0.9 || v < 3 || w.handbrake, guide = spun ? 0 : clamp((v - SLOW) / (QUICK - SLOW), want ? 0 : 0.6, 1);
     if (guide > 0) {
-      const aim = this.turn * Math.min(SLANT, ACROSS / v), swing = clamp((aim - off) * 3.6, -CORNER / v, CORNER / v);
-      // A little more wheel than a steady bend needs, until the car has answered.
+      const place = car.position.x * car.dir, across = car.velocity.x * car.dir;
+      // Hands off, it straightens up, and from then on stays on that line through bends and bumps.
+      this.calm = want || Math.abs(place - this.line) > 1.6 ? 0 : this.calm + (Math.abs(this.turn) < 0.02 ? dt : 0);
+      if (this.calm < SETTLED && !(this.calm > 0 && Math.abs(across) < 0.3)) this.line = place; else this.calm = Math.max(this.calm, SETTLED);
+      const go = this.turn * Math.min(SLANT * v, ACROSS) + (want ? 0 : clamp((this.line - place) * 0.8, -1.2, 1.2));
+      const aim = clamp((go + (go - across) * 0.3) / v, -SLANT, SLANT), swing = clamp((aim - off) * 3, (-0.8 * CORNER) / v, (0.8 * CORNER) / v);
+      // A bent car pulls to one side. Lean against that, but only a car that has been hit: it makes a sound one weave.
       // Only ever to straighten up: leaning on a wall with the key held must not wind it up.
-      this.against = (aim - off) * off < 0 ? clamp(this.against + (swing - turning) * dt * 0.35, -0.09, 0.09) : this.against * Math.exp(-dt * 6);
-      steer += (clamp(((swing + (swing - turning) * 0.35) * base) / v, -1.25 * lock, 1.25 * lock) + this.against - steer) * guide;
+      this.against = car.crashed && (aim - off) * off < 0 ? clamp(this.against + (swing - turning) * dt * 0.2, -0.09, 0.09) : this.against * Math.exp(-dt * 6);
+      // More wheel than a steady bend needs, until the car has answered. Too little of it at speed, and the car swings to and fro.
+      const most = 1.25 * lock + 0.05;
+      steer += (clamp(((swing + (swing - turning) * (0.5 + v * 0.12)) * base) / v, -most, most) + this.against - steer) * guide;
     } else this.against = 0;
-    c.steer = clamp(steer, -0.55, 0.55);
+    const hands = (guide > 0 ? 1.4 : 6) * dt;
+    c.steer = clamp(c.steer + clamp(steer - c.steer, -hands, hands), -0.55, 0.55);
 
     const back = v < 0.8 && w.brake && !w.gas, push = w.gas && v > -1 ? 1 : back ? -0.55 : 0;
     this.foot += clamp(push - this.foot, -8 * dt, 4 * dt);
