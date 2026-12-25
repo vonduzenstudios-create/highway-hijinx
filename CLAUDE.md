@@ -6,7 +6,7 @@ Three.js + TypeScript + Vite, WebGL 2. The goal is photoreal looks, realistic cr
 - `npm run check` runs types, tests and the build. CI runs the same on every PR.
 - `npm run build && npm run shot shots close wall` saves pictures of named scenes (`SCENES` in `scripts/shot.mjs`), or pass your own code as the scene. It fails on shader errors, page errors or NaN positions. Look at the pictures after any visual change. `LEVEL=low` in front draws at that graphics level. It uses software rendering, so ignore its draw speed. `STRICT=1` in front finds maths that software rendering forgives and some graphics cards do not: run it after any shader change.
 - Every merge to `main` is checked and published to https://vonduzenstudios-create.github.io/highway-hijinx/ by `.github/workflows/pages.yml`. The site sits in a subfolder, so load files by relative path.
-- Page options: `?seed=7` replays the same traffic, `?pr=1` sets pixel ratio, `?manual` stops the clock so scripts step it, and turns rounds off unless you add `?rounds`. `?level=low` picks a graphics level; `?manual` and `?measure` use high unless told. `?drive` starts at the wheel of the getaway car, with the usual odds of police (`?busted&drive` makes them certain). `?weather=night-rain` picks the weather (names in `FORECASTS`); scripts have a clear day unless they ask. `window.game` is the running game.
+- Page options: `?seed=7` replays the same traffic, `?pr=1` sets pixel ratio, `?manual` stops the clock so scripts step it, and turns rounds off unless you add `?rounds`. `?level=low` picks a graphics level; `?manual` and `?measure` use high unless told. `?drive` starts at the wheel of the getaway car, with the usual odds of police (`?busted&drive` makes them certain). `?weather=night-rain` picks the weather (names in `FORECASTS`); scripts have a clear day unless they ask. `window.game` is the running game. Scripts have every item without end; `?manual&shop` gives them the store and what the player owns.
 
 ## Who owns what
 Work is split across parallel threads. Stay in your folders. If you need a change elsewhere, keep it small and additive.
@@ -20,6 +20,7 @@ Work is split across parallel threads. Stay in your folders. If you need a chang
 | Rounds, instant replay, getaway | `src/round` | `RoundSystem`, `rules.ts` (pacing, bust odds), `shots.ts` (camera moves), `Getaway`, `Hijack`, `Arrest`, `Vanish`, `Bust`, `Runner`, `Figure`, `Cop` |
 | Police chase | `src/police`, `src/vehicles/policeCar.ts` | `Pursuit`, `Officer` |
 | Driving the getaway car | `src/drive`, `src/world/bend.ts` | `Drive`, `Handling`, `DriveHud` |
+| Money, online store, saved progress | `src/shop` | `Shop`, `Bank` (money and things, saved), `Ledger` (what the damage costs) |
 | Menu, settings, main loop | `src/menu`, `src/main.ts` | `Menu`, `Settings`, `Pace` |
 | Weather: look, sound, who chooses | `src/weather`, `src/core/weather.ts` | `ctx.weather`, `Game.forecast` |
 | Shared | `src/core`, `src/game.ts`, `src/world/road.ts` | `GameContext`, `System`, `GameEvents` |
@@ -170,6 +171,14 @@ Work is split across parallel threads. Stay in your folders. If you need a chang
 - When he gets away, `Vanish` plays: in the dark it moves the car (`Vehicle.shift()`, bent or not) to the hard shoulder just past the nearest bridge, where no bushes grow, and he skips up the bank into the woods with the camera behind him. `exit()` picks the clearest way between the trunks.
 - `Bust` times the tackle and what follows with keys in seconds from the hit. `LAND` (0.35 s) must match the sound of the `tackle` event. Before the first fart the policeman says his `LINE` into the lens: `Bust.eye` is where the camera is, `stare()` turns chest, head and eyes to it.
 - `Cop` is one of the realistic people, loaded with `crowd.enlist()` and drawn with `crowd.append()` after the drivers. His cap, belt, tie and moustache are distance fields in `cop.ts`.
+
+## How money and the store work
+- A session is one round. `Ledger` hears the live events and adds up what the round cost other people; `bill()` lists it, and `RATE` turns it into pay. Events of the replay do not reach it. The car he drives himself does not count. Measure pay over whole rounds after changing traffic, crashes or prices: 18 simulated rounds of five well-aimed throws paid $510 on average, from $117 to $1,069, and dear items only a fifth more than the starters.
+- `Bank` holds money and how many of each item he owns, and saves every change in the browser (`highway-hijinx-save`). It runs without a DOM. A throw uses the thing up (`player.supplies`). `starter` in the catalog is what a new game begins with; with fewer things than throws, `scrounge()` gives him bottles for free.
+- `round.ts` asks its host: `settle` when a round is over, `supply` when he needs things, `visit` before the next round. `main.ts` ties these to the store (`stock()`), and stops the loop while he shops, so nothing is drawn. A bust costs the pay of that round, not the savings.
+- `Shop.open()` starts with the front page of the paper after a round, then the store, and calls `onDone` with what he bought. The page is laid out at 1024 x 576 and scaled as a whole to whatever box `root` is given. `film(g, t)` draws the same store on a canvas while he shops by himself (`film.ts`): keep both looking alike.
+- An item appears in the store by itself once it has a `price`, and on the shelf of its `kind`. The store is a parody with its own name (`BRAND`): use no real shop's name, logo or colours.
+- "Free play" in the menu switches all of this off.
 
 ## How the police chase works
 - `POLICE` (`spec.ts`) is the sedan with a bigger engine. `policeCar.ts` adds light bar, push bumper, paint and lettering to the finished sedan body. `vehicle.police` marks a patrol car and holds lights and siren; the sound and `DriverBrain.heed()`, which moves traffic over, read it.

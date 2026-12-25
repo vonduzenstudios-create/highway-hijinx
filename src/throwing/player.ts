@@ -65,6 +65,8 @@ export class Player implements System {
   onSelect?: (i: number) => void;
   onSlow?: () => void;
   onReset?: () => void;
+  /** What he has with him, by item id. Without it there is no end of anything. */
+  supplies: { count(id: string): number; use(id: string): void } | null = null;
 
   constructor(private items: ItemSystem) {}
 
@@ -88,11 +90,11 @@ export class Player implements System {
       this.yaw -= e.movementX * s;
       this.pitch = Math.max(-1.45, Math.min(1.2, this.pitch - e.movementY * s));
     });
-    addEventListener('wheel', (e) => { if (this.enabled) this.select(this.selected + Math.sign(e.deltaY)); }, { passive: true });
+    addEventListener('wheel', (e) => { if (this.enabled) this.step(Math.sign(e.deltaY)); }, { passive: true });
     addEventListener('keydown', (e) => {
       if (e.repeat) return;
       this.keys.add(e.code);
-      if (/^Digit[1-9]$/.test(e.code)) { const i = +e.code[5] - 1; if (i < CATALOG.length) this.select(i); }
+      if (/^Digit[1-9]$/.test(e.code)) { const d = CATALOG.filter((q) => this.has(q))[+e.code[5] - 1]; if (d) this.select(CATALOG.indexOf(d)); }
       if (e.code === 'Space') { this.charging = this.ready; e.preventDefault(); }
       if (e.code === 'KeyQ') this.onSlow?.();
       if (e.code === 'KeyR') this.onReset?.();
@@ -109,7 +111,21 @@ export class Player implements System {
     this.onSelect?.(this.selected);
   }
 
-  private get ready(): boolean { return this.enabled && this.armed; }
+  private has(d: ItemDef): boolean { return !this.supplies || this.supplies.count(d.id) > 0; }
+
+  /** On to the next thing he has, in that direction. */
+  step(way: number): void {
+    if (!way) return;
+    for (let k = 1; k <= CATALOG.length; k++) {
+      const i = (this.selected + way * k + CATALOG.length * k) % CATALOG.length;
+      if (this.has(CATALOG[i])) { this.select(i); return; }
+    }
+  }
+
+  /** Has something in his hands that he really has. Call when his supplies have changed. */
+  restock(): void { if (this.has(CATALOG[this.selected])) this.select(this.selected); else this.step(1); }
+
+  private get ready(): boolean { return this.enabled && this.armed && this.has(CATALOG[this.selected]); }
 
   release(ctx: GameContext): void {
     if (this.charging && this.ready) this.throw(ctx, Math.max(0.12, this.charge));
@@ -128,6 +144,7 @@ export class Player implements System {
     const item = this.items.spawn(ctx, def, p, new Quaternion().setFromAxisAngle(new Vector3(0, 1, 0), this.yaw), dir.multiplyScalar(throwSpeed(def.mass, power)), spin);
     this.hand.threw(power);
     ctx.events.emit('itemThrown', { item });
+    if (this.supplies) { this.supplies.use(def.id); this.restock(); }
   }
 
   /** Where he looks from, leaning included. */
@@ -158,6 +175,6 @@ export class Player implements System {
     c.rotation.set(this.pitch - this.hand.kick * 0.035 + this.charge * 0.02, this.yaw, 0, 'YXZ');
     const fov = c.fov + ((this.zooming ? ZOOM : FOV) - c.fov) * Math.min(1, dt * 11);
     if (Math.abs(fov - c.fov) > 0.01) { c.fov = fov; c.updateProjectionMatrix(); }
-    this.hand.render(c, CATALOG[this.selected], dt, this.charge, this.armed && !(this.zooming && !this.charging), Math.sin(this.bob * 0.5) * 0.012);
+    this.hand.render(c, CATALOG[this.selected], dt, this.charge, this.armed && this.has(CATALOG[this.selected]) && !(this.zooming && !this.charging), Math.sin(this.bob * 0.5) * 0.012);
   }
 }
