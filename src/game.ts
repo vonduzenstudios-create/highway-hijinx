@@ -16,6 +16,7 @@ import { LOOT } from './throwing/loot';
 import { Player } from './throwing/player';
 import { WindowThrower } from './throwing/window';
 import { DamageSystem } from './vehicles/damage';
+import { HAULS } from './vehicles/rig';
 import { POLICE } from './vehicles/spec';
 import { gps } from './vehicles/carMaterial';
 import { Mirrors } from './vehicles/mirrors';
@@ -55,6 +56,8 @@ export class Game {
   readonly gps = gps();
   readonly catalog = CATALOG;
   readonly police = POLICE;
+  /** Everything big that can come down the road. */
+  readonly hauls = HAULS;
   readonly loot = LOOT;
   /** Run order matters: drivers decide, traffic moves, then damage reads the contacts. */
   private systems: System[];

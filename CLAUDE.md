@@ -14,7 +14,7 @@ Work is split across parallel threads. Stay in your folders. If you need a chang
 | Area | Folders | Main entry points |
 |---|---|---|
 | Graphics and environment | `src/graphics`, `src/world`, `src/assets` | `Graphics`, `Post` (`post.ts`), `Environment`, `worldMaterial()` (`materials.ts`), `Woods` |
-| Vehicles, damage, crash physics | `src/physics`, `src/vehicles` | `PhysicsWorld`, `SoftBody`, `Vehicle`, `DamageSystem`, `shape.ts`, `carMaterial.ts` |
+| Vehicles, damage, crash physics | `src/physics`, `src/vehicles` | `PhysicsWorld`, `buildBig`, `HAULS`, `SoftBody`, `Vehicle`, `DamageSystem`, `shape.ts`, `carMaterial.ts` |
 | Drivers | `src/drivers` | `DriverBrain.think()`, `Person`, `DriverFigures`, `people/` |
 | Throwing, items, effects, sound, HUD | `src/throwing`, `src/fx`, `src/style.css` | `CATALOG`, `ItemSystem`, `Player`, `Effects`, `GameAudio` |
 | Rounds, instant replay, getaway | `src/round` | `RoundSystem`, `rules.ts` (pacing, bust odds), `shots.ts` (camera moves), `Getaway`, `Hijack`, `Arrest`, `Vanish`, `Bust`, `Runner`, `Figure`, `Cop` |
@@ -68,6 +68,16 @@ Work is split across parallel threads. Stay in your folders. If you need a chang
 - `DamageSystem.snapshot()` and `restore()` put torn panels and fires on the replay's tape. `vehicle.airbags` is false on older cars.
 - `Fires` burn for a minute or two and raise `vehicle.soot`. A crushed engine catches fire 3 times in 10.
 - To throw something on the paint, push to `vehicle.splats` (at most `MAX_SPLATS`, car frame).
+
+## Big vehicles and trailers
+- `BIG` in `spec.ts` holds the semi, its box trailer, coach, motorhome, camper, boat trailer (`cradle`) and boat. `HAULS` (`rig.ts`) says what drives on the road: one vehicle or a train of up to three, with its share. `HEAVY_SHARE` is how much of each lane is big traffic (none in the fast lane).
+- A train is separate vehicles held together by a `Joint` (`src/physics/joint.ts`): kingpin, ball hitch or straps. A joint holds up to `most` newtons, then breaks, so trailers tear off and boats leave their trailer. `v.tug` pulls `v`, `v.tows` hangs behind it, `wholeRig(v)` is all of them. Put, move and remove a train as a whole: `Traffic.haul()` and `Vehicle.place()` on the front one do.
+- `crewless` marks what has no driver and no engine. Never assume that a car has a driver, two axles, a bonnet or doors: ask `spec.crewless`, `axles`, `cuts.built`, `lacks`.
+- `buildBig()` (`big.ts`) builds the meshes. Curved bodies (semi cab, coach) are a `Shape` like cars, flat ones are put together from the pieces in `walls.ts`. The motorhome is the front of the van with a house behind it (`spec.front`). `curve()` overshoots between far-apart points: give long straight stretches extra points at their ends, or the side bulges out of the mesher's grid and gets a hole.
+- `livery.ts` holds paint schemes and lettering, all made-up names, on the same drawn sheet as the police lettering (`SHEET_ROWS`).
+- A body's strength grows with its mass, and that is too much for thin walls: `stiffness` brings coach, box, motorhome and camper back down, so that a semi at 27 m/s crushes a coach by 0.5 to 1 m. `tests/rig.test.ts` checks that every train stands, brakes straight, crushes and breaks.
+- Lorry drivers keep more distance and stay out of the fast lane (`big` in `brain.ts`). Check calm traffic over several seeds after changing them: 26 minutes without a crash is what it did. Pile-ups with big vehicles cost about a third more simulation time than without, almost all of it in `solveBeams()`.
+- `npm run shot shots semi semiBack coach motorhome boat camper` shows them. In your own scene code, `haul("boat", z, speed, lane, plate)` puts one on the road; set `v.pilot = "none"` to make it crash into something.
 
 ## How the picture is made
 - The scene is drawn in high range to `Post`, which adds corner shading, glow, optional depth of field (`gfx.post.focus` in metres, `null` for off), film response and grain. Materials must not tone map themselves.

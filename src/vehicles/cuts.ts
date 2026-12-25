@@ -1,6 +1,6 @@
 import { sat, smax, step01 } from './curves';
 import type { Cut, Pt } from './mesher';
-import type { Shape } from './shape';
+import type { PartName, Shape } from './shape';
 
 /** The lines a stylist would draw on one model: windows, lamps, doors, lids. Negative inside. */
 export function cuts(sh: Shape) {
@@ -8,20 +8,20 @@ export function cuts(sh: Shape) {
   const arch = (q: Pt) => sh.wheel(q.y, q.z) - sh.archR;
   const onSide = (q: Pt) => -Math.max(q.gs, q.side) - 0.045;
   const pillar = (q: Pt) => s.bPillar + (q.y - s.beltY) * -0.06;
-  const doorZ = Math.min(s.cowl - 0.08, s.frontAxle - sh.archR - 0.035);
+  const doorZ = s.doorZ ?? Math.min(s.cowl - 0.08, s.frontAxle - sh.archR - 0.035), built = (p: PartName) => !d.lacks?.includes(p), under = d.doorTop ?? Infinity;
   const zA = (q: Pt) => doorZ - 0.03 * Math.pow((q.y - 0.6) / 0.4, 2);
 
   const windowArea: Cut = (q) => {
-    let g = smax(sh.belt(q.z) + 0.022 - q.y, q.roof + 0.085, 0.05);
+    let g = smax(sh.belt(q.z) + 0.022 - q.y, d.doorTop ? Math.max(q.y - d.doorTop + 0.12, q.roof + (d.glassTop ?? 0.085)) : q.roof + 0.085, 0.05);
     g = smax(g, q.ws + 0.075, 0.03);
     g = smax(g, q.bk + (s.id === 'sedan' ? 0.075 : 0.13), 0.09);
     if (s.sideGlassEnd > -1 || s.id === 'pickup') g = smax(g, s.sideGlassEnd + 0.05 - q.z, 0.05);
     return Math.max(g, -q.gs - 0.035);
   };
-  const posts: Cut = (q) => Math.max(0.03 - Math.abs(q.z - pillar(q)), d.doorRear !== null && s.id !== 'pickup' ? 0.022 - Math.abs(q.z - d.doorRear - (q.y - s.beltY) * 0.25) : -1);
+  const posts: Cut = (q) => d.posts && q.z < s.bPillar - 0.03 ? 0.03 - Math.abs(((q.z - s.bPillar) / d.posts - Math.round((q.z - s.bPillar) / d.posts)) * d.posts) : Math.max(0.03 - Math.abs(q.z - pillar(q)), d.doorRear !== null && s.id !== 'pickup' ? 0.022 - Math.abs(q.z - d.doorRear - (q.y - s.beltY) * 0.25) : -1);
   const sideGlass: Cut = (q) => Math.max(windowArea(q), posts(q));
   const screen = (f: 'ws' | 'bk'): Cut => (q) => {
-    let g = smax(q.gs + 0.07, q.roof + (f === 'ws' ? (van ? 0.3 : 0.05) : van ? 0.42 : 0.06), 0.06);
+    let g = smax(q.gs + 0.07, q.roof + (f === 'ws' ? d.screenTop ?? (van ? 0.3 : 0.05) : van ? 0.42 : d.glassTop ?? 0.06), 0.06);
     g = smax(g, (f === 'ws' ? 0.03 : van ? 0.25 : 0.035) - q.low, 0.05);
     if (van && f === 'bk') g = Math.max(g, 0.05 - Math.abs(q.x));
     return Math.max(g, -q[f] - 0.05, f === 'ws' ? -q.z + s.bPillar : q.z - s.bPillar);
@@ -58,8 +58,8 @@ export function cuts(sh: Shape) {
   const doorF: Cut = (q) => {
     let g = smax(q.z - zA(q), pillar(q) - q.z, 0.03);
     g = smax(g, sh.sill(q.z) + 0.1 - q.y, 0.05);
-    g = smax(g, q.roof + 0.05, 0.04);
-    return Math.max(smax(g, q.ws + 0.028, 0.03), onSide(q));
+    g = smax(g, Math.max(q.roof + 0.05, q.y - under), 0.04);
+    return Math.max(smax(g, q.ws + 0.028, 0.03), onSide(q), built('doorFL') ? -1 : q.x);
   };
   const slide = van ? -0.72 : null;
   const doorR: Cut | null = d.doorRear === null && slide === null ? null : (q) => {
@@ -76,6 +76,12 @@ export function cuts(sh: Shape) {
   const sill: Cut = (q) => q.y - sh.sill(q.z) - 0.075;
   const clad: Cut = (q) => Math.max(arch(q) - 0.045, -q.side - 0.05);
   const split2: Cut = (q) => -q.x; // left half
-  return { arch, windowArea, sideGlass, screen, cowl, lampF, lampR, grille, intake, vent, hood, trunk, doorF, doorR, bumperF, bumperR, fender, sill, clad, split2, doorZ };
+  /** Long vehicles: lids of the luggage bays and the hatch of the engine, drawn as gaps. Metres to the nearest. */
+  const lids: Cut | null = d.posts ? (q) => {
+    const w = d.posts!, on = q.z < s.bPillar - 0.4 && q.z > -hl + 0.5 ? 0 : 1, y0 = sh.sill(q.z) + 0.1, y1 = s.beltY - 0.28;
+    const up = Math.abs((q.z - s.bPillar) / w - Math.round((q.z - s.bPillar) / w)) * w, inside = Math.max(y0 - q.y, q.y - y1);
+    return on ? 1 : Math.max(-inside < 0 ? inside : 0, Math.min(up, Math.abs(q.y - y0), Math.abs(q.y - y1)));
+  } : null;
+  return { built, lids, arch, windowArea, sideGlass, screen, cowl, lampF, lampR, grille, intake, vent, hood, trunk, doorF, doorR, bumperF, bumperR, fender, sill, clad, split2, doorZ };
 }
 

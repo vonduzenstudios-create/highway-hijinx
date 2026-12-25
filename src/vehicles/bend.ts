@@ -4,6 +4,7 @@ import { sat } from './curves';
 import { latticeCoords, nodeIndex } from './lattice';
 import type { Pt } from './mesher';
 import { shapeFor } from './shape';
+import { housePane } from './house';
 import type { GlassPane, Vehicle } from './vehicle';
 
 const at = [0, 0, 0];
@@ -88,12 +89,14 @@ export function bendVertex(v: Vehicle, p: ArrayLike<number>, n: ArrayLike<number
 const lines = new Map<string, ReturnType<typeof cuts>>();
 /** Which pane covers a point on the skin, in the car's rest frame. Uses the same lines the glass was cut along. */
 export function paneAt(v: Vehicle, p: Vector3): GlassPane | null {
-  const s = v.spec, sh = shapeFor(s);
-  if (p.y < s.beltY - 0.05) return null;
+  const from = v.spec, ahead = from.front ? from.front.z : 0;
+  if (p.y < from.beltY - 0.05) return null;
+  if (from.crewless || (from.front && p.z < from.bPillar - 0.1)) return housePane(from.id, p);
+  const s = from.front?.of ?? from, sh = shapeFor(s);
   let c = lines.get(s.id);
   if (!c) lines.set(s.id, (c = cuts(sh)));
   // Contacts sit a little off the skin. Slide onto it first.
-  const n = [0, 0, 0], q = [p.x, p.y, p.z];
+  const n = [0, 0, 0], q = [p.x, p.y, p.z - ahead];
   for (let i = 0; i < 4; i++) { const f = sh.normal(q[0], q[1], q[2], n); for (let a = 0; a < 3; a++) q[a] -= n[a] * f; }
   sh.at(q[0], q[1], q[2]);
   const t = { x: q[0], y: q[1], z: q[2], nx: n[0], ny: n[1], nz: n[2], side: sh.side, top: sh.top, nose: sh.nose, tail: sh.tail, low: sh.low, gs: sh.gSide, roof: sh.roof, ws: sh.ws, bk: sh.bk, cab: sh.cabin, u: sh.u, gen: 0, val: 0 } satisfies Pt;

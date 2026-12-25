@@ -20,7 +20,7 @@ export interface Place {
 const BENCH = 0.86, APART = 0.4;
 /** Models with room for more than the driver, and whether they have a rear bench. Any other model has a driver only. */
 const ROOM: Record<string, { bench: boolean; odds: number }> = {
-  sedan: { bench: true, odds: 0.44 }, suv: { bench: true, odds: 0.5 }, pickup: { bench: false, odds: 0.38 }, van: { bench: false, odds: 0.42 },
+  sedan: { bench: true, odds: 0.44 }, suv: { bench: true, odds: 0.5 }, pickup: { bench: false, odds: 0.38 }, van: { bench: false, odds: 0.42 }, motorhome: { bench: false, odds: 0.7 },
 };
 /** Chance for each seat behind, once somebody sits in front. */
 const BEHIND = 0.3;

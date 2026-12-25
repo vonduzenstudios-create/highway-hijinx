@@ -190,7 +190,8 @@ function ablaze(b: Burn, tape: Tape, people: Eyes, sun: Vector3, brief: boolean)
 export function planReplay(i: Incident, tape: Tape, people: Eyes, sun: Vector3): Angle[] {
   const { strike: s, smashes } = i, out: Angle[] = [];
   if (s.item && tape.spot(s.item, s.t - 0.1)) out.push(falling(s, tape));
-  out.push(driver(s, tape, people, i.flights.find((f) => f.car === s.car && !f.seat)), verge(s, tape));
+  if (!s.car.spec.crewless) out.push(driver(s, tape, people, i.flights.find((f) => f.car === s.car && !f.seat)));
+  out.push(verge(s, tape));
   const story = out.length;
   // One airbag is enough: the car that was hit if its bag fired, and rather someone with glasses to lose.
   const worth = (b: Bang) => (b.car === s.car ? 1.5 : 0) + (b.glasses ? 2 : 0) + (smashes.some((m) => m.car === b.car || m.other === b.car) ? 1 : 0) - (b.t - s.t) * 0.05;

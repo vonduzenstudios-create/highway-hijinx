@@ -6,7 +6,8 @@ import { canSimplify } from '../graphics/simple';
 import { latticeFor, NX, NY } from './lattice';
 import { Mat, PARTS } from './shape';
 import type { VehicleSpec } from './spec';
-import { letter, liveryGlsl, SHEET_ROWS } from './policeCar';
+import { bigGlsl, letterBig, liveryOf, SHEET_ROWS } from './livery';
+import { letter, liveryGlsl } from './policeCar';
 import { Gps } from './gps';
 import { dashSheet, DIAL, SHEET, type Rect } from './sheet';
 import { MAX_DENTS, MAX_SPLATS, type Splat } from './vehicle';
@@ -26,7 +27,7 @@ import { MAX_DENTS, MAX_SPLATS, type Splat } from './vehicle';
  */
 export const NODE_TEXELS = 216;
 export const ROW = 288;
-export const MAX_VEHICLES = 64;
+export const MAX_VEHICLES = 72;
 export const STATE = NODE_TEXELS;
 export const DENTS = STATE + 7;
 export const PARTS_AT = DENTS + MAX_DENTS * 2;
@@ -116,7 +117,7 @@ void hhDeform(in vec3 p, in vec3 n, out vec3 P, out vec3 N) {
     float squash = clamp(.985 - min(min(s.x, s.y), s.z), 0., .8), hard = aInfo.y > 8.5 && aInfo.y < 9.5 || aInfo.y > 16.5 && aInfo.y < 17.5 ? .15 : 1.;
     vec3 T = normalize(abs(n.z) < .8 ? cross(n, vec3(0., 0., 1.)) : cross(n, vec3(1., 0., 0.))), U = cross(n, T);
     // Trim and padding inside follow the frame but do not crease, or the pieces would poke through one another.
-    bool padded = part == 0 && (aInfo.y > 2.5 && aInfo.y < 4.5 || aInfo.y > 21.5) || aInfo.y > 24.5;
+    bool padded = part == 0 && (aInfo.y > 2.5 && aInfo.y < 4.5 || aInfo.y > 21.5 && aInfo.y < 33.5) || aInfo.y > 24.5 && aInfo.y < 33.5;
     float amp = padded ? 0. : squash * .19 * hard, h0 = 0.;
     vec3 q = p, nr = n;
     if (squash > 0.) {
@@ -255,7 +256,7 @@ uniform sampler2D uGps;
 uniform sampler2D uSheet; // what is written on the dashboard
 uniform vec4 uSize;    // half length, half width, wheel radius, clearance
 uniform vec3 uCab;     // height of the window sill, back and front end of the cabin
-uniform float uLivery; // 1 on police cars
+uniform float uLivery; // 0 on plain cars, 1 on police cars, the others are in livery.ts
 ${noise}
 float hhH(vec2 p) { return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }
 bool hhBit(float mask, float bit) { return mod(floor(mask / bit), 2.) > .5; }
@@ -293,6 +294,7 @@ vec4 hhSplatter(vec3 p, vec3 n, out float wet) {
   return c;
 }
 ${liveryGlsl}
+${bigGlsl}
 /** Two directions along a surface, for patterns on the soft parts inside. */
 vec2 hhFlat(vec3 p, vec3 n) { n = abs(n); return n.y > max(n.x, n.z) ? p.xz : n.x > n.z ? p.zy : p.xy; }
 /** Threads along a seam: x metres along it, y metres to it. Returns thread, and the dip it lies in. */
@@ -302,7 +304,7 @@ vec2 hhStitch(vec2 e) {
   return vec2(thread * seen, dip * hhSeen(60.));
 }
 /** The inside of a car comes in four schemes, by its number plate. */
-int hhScheme() { return uLivery > .5 ? 0 : int(mod(vState.w + .5, 4.)); }
+int hhScheme() { return abs(uLivery - 1.) < .5 ? 0 : int(mod(vState.w + .5, 4.)); }
 vec3 hhLeather() { int s = hhScheme(); return s == 0 ? vec3(.04, .041, .044) : s == 1 ? vec3(.145, .068, .034) : s == 2 ? vec3(.24, .235, .225) : vec3(.27, .2, .135); }
 float hhGrain(vec2 q) {
   #ifdef HH_SIMPLE
@@ -326,7 +328,7 @@ const fragmentShell = /* glsl */ `
   vec3 col = vec3(.02); hhRough = .8; hhMetal = 0.; hhCoat = 0.;
   bool skin = false;
   switch (kind) {
-    case ${m('paint')}: col = uLivery > .5 ? hhLivery(p, vRestN) : vPaint; hhMetal = .35; hhRough = .42; hhCoat = 1.; hhFlake = 1.; skin = true; break;
+    case ${m('paint')}: col = uLivery < .5 ? vPaint : uLivery < 1.5 ? hhLivery(p, vRestN) : hhBig(p, vRestN); hhMetal = .35 * (1. - hhMask); hhRough = .42; hhCoat = 1.; hhFlake = 1. - hhMask; skin = true; break;
     case ${m('rubber')}: col = vec3(.012); hhRough = .42; break;
     case ${m('plastic')}: col = vec3(.022) * (.9 + .2 * mix(.5, hhH(floor(p.zy * 700.)), hhSeen(700.))); hhRough = .72; break;
     case ${m('cabin')}: col = vec3(.035, .034, .034); hhRough = .82; break;
@@ -424,6 +426,10 @@ const fragmentShell = /* glsl */ `
       hhGlow = (red ? vec3(1., .02, .03) : vec3(.03, .16, 1.)) * max(-flash, 0.) * (5. + 22. * leds);
       break;
     }
+    case ${m('gel')}: { col = hhBig(p, vRestN); hhRough = .3; hhCoat = .8; float k = hhMarks(p, vRestN); col *= 1. - .85 * k; hhCoat *= 1. - k; skin = true; break; }
+    case ${m('sheet')}: { col = hhBig(p, vRestN); hhMetal = .1; hhRough = .4; hhCoat = .45; float k = hhMarks(p, vRestN); col *= 1. - k; hhCoat *= 1. - k; skin = true; break; }
+    case ${m('tape')}: { float at = abs(vRestN.x) > .5 ? p.z : p.x; col = mix(vec3(.72), vec3(.55, .012, .015), step(.38, fract(at / .46))); col *= .85 + .15 * mix(.5, step(.5, fract((at + p.y) * 90.)), hhSeen(90.)); hhRough = .3; hhCoat = .5; skin = true; break; }
+    case ${m('marker')}: { bool red = vRestN.z < -.5 || p.z < -uSize.x + .15; col = red ? vec3(.3, .005, .008) : vec3(.55, .16, .01); hhRough = .1; hhCoat = 1.; if (!dead) hhGlow = (red ? vec3(1., .015, .015) : vec3(1., .32, .02)) * (vLamps.w * 1.3 + (red ? vLamps.x : blink) * 2.5); break; }
     case ${m('under')}: {
       // Sprayed underseal over pressed sheet: beads across it, drain plugs, and rust where stones have been at it.
       col = vec3(.075, .074, .072); hhRough = .85;
@@ -457,7 +463,7 @@ const fragmentShell = /* glsl */ `
     case ${m('hidden')}: col = vec3(.012); hhRough = .95; break;
   }
   // Both sheets of a pillar look alike from the seat, so it does not matter which of them wins.
-  bool inside = kind == ${m('cabin')} || kind == ${m('seat')} || kind == ${m('dials')} || kind == ${m('screen')} || kind > ${m('beacon')} && kind < ${m('under')};
+  bool inside = kind == ${m('cabin')} || kind == ${m('seat')} || kind == ${m('dials')} || kind == ${m('screen')} || kind > ${m('beacon')} && kind < ${m('marker')};
   bool lining = (vKind.x < .5 || p.y > uCab.x + .1) && p.z > uCab.y && p.z < uCab.z && p.y > uCab.x - .12 && (kind == ${m('inner')} || back && kind == ${m('paint')});
   if (lining) { col = mix(vec3(.02), vec3(.3, .29, .275), smoothstep(uCab.x + .1, uCab.x + .14, p.y)); inside = true; hhBump = vec3(0.); hhRough = .88; hhMetal = 0.; hhCoat = 0.; hhGlow = vec3(0.); hhFlake = 0.; }
   if (inside) {
@@ -481,7 +487,7 @@ const fragmentShell = /* glsl */ `
       // Fine creases, then paint that has cracked along them down to primer and steel.
       float e = .006, a0 = hhFold(p * 2.6 + 9.);
       hhBump += vec3(hhFold((p + vec3(e, 0., 0.)) * 2.6 + 9.) - a0, hhFold((p + vec3(0., e, 0.)) * 2.6 + 9.) - a0, hhFold((p + vec3(0., 0., e)) * 2.6 + 9.) - a0) / e * .016 * hurt;
-      if (kind == ${m('paint')}) {
+      if (kind == ${m('paint')} || kind == ${m('gel')} || kind == ${m('sheet')}) {
         // Scratches run along the car, chips follow the creases.
         float line = smoothstep(.1 * hurt, .0, abs(a0 - .32)) * smoothstep(.15, .5, hurt) * step(.4, hhNoise(p * 21.));
         float rub = smoothstep(.74, .8, hhNoise(vec3(p.x * 7. + p.z * 1.5, p.y * 95., p.z * 5.)) * .72 + hhNoise(vec3(p.x * 30., p.y * 210., p.z * 18.)) * .28 + hurt * .16) * smoothstep(.08, .4, hurt);
@@ -523,7 +529,7 @@ hhRough = .02; hhMetal = 0.; hhCoat = 1.;
     float pane = vEdge.y;
     vec2 q = pane < 3. ? p.xy * vec2(1., 1.6) : p.zy;
     bool cracked = hhBit(vState.x, pane), broken = hhBit(vState.y, pane);
-    diffuseColor = pane < 1.5 ? vec4(.006, .012, .01, .16) : vec4(.004, .006, .006, .55);
+    diffuseColor = pane < 1.5 ? vec4(.006, .012, .01, .16) : vec4(.004, .006, .006, uLivery > 3.5 && uLivery < 4.5 ? .84 : .55);
     if (pane < 1.5 && (cracked || broken)) {
       // Laminated glass: spokes and rings around the blow, white where it is crushed, a hole if something went through.
       vec2 c = (p.xy - vImpact.xy) * vec2(1., 1.6); float r = length(c), a = atan(c.y, c.x);
@@ -606,7 +612,7 @@ export const gps = (): Gps => (screen ??= new Gps());
 
 const sizes = (s: VehicleSpec): Record<string, IUniform> => ({
   uSize: { value: new Vector4(s.length / 2, s.width / 2, s.wheelRadius, s.clearance) }, uPlates: { value: (plates ??= plateTexture()) }, uSheet: { value: dashSheet() }, uGps: { value: gps().picture },
-  uCab: { value: new Vector3(s.beltY, s.sideGlassEnd - 0.15, s.cowl + 0.25) }, uLivery: { value: s.look === 'police' ? 1 : 0 },
+  uCab: { value: new Vector3(s.beltY, s.sideGlassEnd - 0.15, s.cowl + 0.25) }, uLivery: { value: liveryOf(s) },
 });
 
 /** One set for cars that may be bent, burnt or splashed, one for cars nothing has happened to. */
@@ -657,7 +663,7 @@ export function makeLooseMaterial(s: VehicleSpec, paint: IUniform['value'], wear
   return mat;
 }
 
-/** 32 number plates on one sheet, and the lettering of police cars under them. */
+/** 32 number plates on one sheet, and all lettering under them. */
 function plateTexture(): CanvasTexture {
   const c = document.createElement('canvas'); c.width = 1024; c.height = 128 * SHEET_ROWS;
   const g = c.getContext('2d')!, L = 'ABCDEFGHJKLMNPRSTUVWXYZ';
@@ -673,6 +679,7 @@ function plateTexture(): CanvasTexture {
     const t = L[r(23)] + L[r(23)] + L[r(23)] + ' ' + (1000 + r(8999));
     g.font = '700 58px "Arial Narrow", "Liberation Sans Narrow", sans-serif'; g.fillStyle = '#18243f'; g.fillText(t, x + 128, y + 92, 226);
   }
+  letterBig(g, 128 * 8, 1024, 128);
   letter(g, 128 * (SHEET_ROWS - 1), 1024, 128);
   const t = new CanvasTexture(c); t.colorSpace = SRGBColorSpace; t.anisotropy = 8;
   return t;

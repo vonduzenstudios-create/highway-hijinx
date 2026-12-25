@@ -29,6 +29,8 @@ export const nodeIndex = (i: number, j: number, k: number) => i + NX * (j + NY *
 
 /** Strength of the first half metre at each end, relative to the structure behind it. */
 const TIP = 0.4;
+/** Most cross sections a frame may have. */
+const MOST = 18;
 
 const cache = new Map<string, Lattice>();
 
@@ -41,7 +43,9 @@ export function latticeFor(s: VehicleSpec): Lattice {
 function build(s: VehicleSpec): Lattice {
   const shape = shapeFor(s);
   const z0 = -s.length / 2 + INSET, z1 = s.length / 2 - INSET;
-  const nz = Math.round((z1 - z0) / 0.48) + 1;
+  // As many cross sections as a row of the node texture has room for, at most. Trailers are light: with too many nodes each of
+  // them would weigh so little that a pull on the hitch shakes the frame to pieces.
+  const nz = Math.min(MOST, Math.round((z1 - z0) / (s.crewless ? 0.8 : 0.48)) + 1);
   const stations = Array.from({ length: nz }, (_, k) => z0 + ((z1 - z0) * k) / (nz - 1));
   // Move the closest stations onto the corners of the silhouette so the roof keeps its shape.
   for (const c of [s.cowl, s.roofFront, s.roofRear, s.deck]) {
@@ -55,7 +59,7 @@ function build(s: VehicleSpec): Lattice {
   const levelShare = [0.46, 0.38, 0.16];
   let sum = 0;
   for (let k = 0; k < nz; k++) {
-    const z = stations[k], yLo = s.clearance + INSET, yHi = Math.max(shape.topY(z) - INSET, yLo + 0.2);
+    const z = stations[k], yLo = shape.floor(z) + INSET, yHi = Math.max(shape.topY(z) - INSET, yLo + 0.2);
     const yMid = Math.min((yLo + yHi) / 2, s.beltY - 0.12);
     [yLo, yMid, yHi].forEach((y, j) => {
       const w = Math.max(0.3, shape.halfAt(y, z) - INSET);
@@ -66,7 +70,7 @@ function build(s: VehicleSpec): Lattice {
         rest[q * 3 + 2] = z;
         let m = levelShare[j];
         // Engine block: heavy, low, between the front wheels.
-        if (Math.abs(z - s.frontAxle) < 0.5 && j < 2 && (i === 1 || i === 2)) m += 0.75;
+        if (!s.crewless && Math.abs(z - (s.rearEngine ? s.rearAxle - 1.6 : s.frontAxle)) < 0.5 && j < 2 && (i === 1 || i === 2)) m += 0.75;
         mass[q] = m;
         sum += m;
       }
@@ -84,7 +88,7 @@ function build(s: VehicleSpec): Lattice {
     // Above the belt a car is mostly glass and thin pillars.
     if (inCabin && upper) f = 1.3;
     // Bumper cover, grille and lamps give way first; the rails behind them take the real loads.
-    const tip = Math.min(a[2], b[2]) >= nz - 2 || Math.max(a[2], b[2]) <= 1;
+    const tip = Math.min(a[2], b[2]) >= nz - 2 || (Math.max(a[2], b[2]) <= 1 && !(s.truck && s.hitch));
     if (!inCabin) f *= tip ? TIP : 1.3;
     const inner = (i: number) => i > 0 && i < NX - 1;
     if (inCabin && a[1] !== b[1] && upper && (inner(a[0]) || inner(b[0]))) f = 0.12;
@@ -124,10 +128,10 @@ function build(s: VehicleSpec): Lattice {
   const near = (z: number) => stations.reduce((b, v, k) => (Math.abs(v - z) < Math.abs(stations[b] - z) ? k : b), 0);
   const kf = near(Math.min(s.cowl - 0.2, s.frontAxle - 0.7)), kr = near(s.rearAxle + 0.55);
   const frameNodes = [kf, kr].flatMap((k) => [0, 1].flatMap((j) => [nodeIndex(0, j, k), nodeIndex(NX - 1, j, k)]));
-  const flimsy = Array.from({ length: skin.length / 3 }, (_, t) => +[0, 1, 2].every((c) => {
+  const flimsy = Array.from({ length: skin.length / 3 }, (_, t) => +(!s.crewless && [0, 1, 2].every((c) => {
     const q = skin[t * 3 + c], i = q % NX;
     return rest[q * 3 + 2] > s.frontAxle - 0.75 && (Math.floor(q / NX) % NY < 2 || rest[q * 3 + 1] < 0.62) && (i < 2 ? skin[t * 3] % NX < 2 : skin[t * 3] % NX > 1);
-  }));
+  })));
   return { nz, stations, rest, mass, radius, beams, skin, flimsy, frameNodes };
 }
 
@@ -154,6 +158,6 @@ export function buildVehicleBody(s: VehicleSpec, owner: unknown): SoftBody {
   const l = latticeFor(s);
   return new SoftBody({
     kind: 'vehicle', rest: l.rest, mass: l.mass, radius: l.radius, beams: l.beams,
-    skin: l.skin, flimsy: l.flimsy, skinThickness: INSET, friction: 0.35, restitution: 0.03, owner,
+    skin: l.skin, flimsy: l.flimsy, skinThickness: INSET, friction: 0.35, restitution: 0.03, owner, broad: !!s.axles,
   });
 }

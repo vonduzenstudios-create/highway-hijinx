@@ -1,5 +1,6 @@
 import { Vector3 } from 'three';
 import type { GameContext } from '../core/context';
+import { pulledBy, tailOf, wholeRig } from '../vehicles/rig';
 import type { Vehicle } from '../vehicles/vehicle';
 import { INNER_EDGE, LANE_WIDTH, LANES, laneX, RAIL_X, SHOULDER, SHOULDER_X } from '../world/road';
 
@@ -116,6 +117,8 @@ export class DriverBrain {
       reaction: 0.45 + 1.1 * r() * r() + 0.15, headway: 0.35 + 1.0 * Math.pow(r(), 1.3), nerve: r(), attention: 0.3 + 0.7 * r(),
       impatience: r(), topSpeed: 33 - car.lane * 2.8 + (r() - 0.5) * 4,
     };
+    // Those who drive something long and heavy for a living, or pull a trailer, leave more room and take their time.
+    if (this.big) { const T = this.traits; T.headway = Math.max(T.headway, 1.05); T.topSpeed = Math.min(T.topSpeed, car.spec.cruise ?? 28); T.nerve *= 0.75; T.impatience *= 0.4; T.attention = Math.max(T.attention, 0.4); }
     const f = r();
     this.after = f < 0.62 ? 'pull over' : f < 0.82 ? 'drive on' : 'stay';
     this.line = car.lane;
@@ -138,6 +141,15 @@ export class DriverBrain {
     this.stunUntil = Math.max(this.stunUntil, ctx.time + Math.min(5, 0.35 + severity * 0.3));
     ctx.events.emit('driverReacted', { vehicle: this.car, kind: 'brace' });
   }
+
+  private get big(): boolean { return !!this.car.spec.truck || !!this.car.tows; }
+  /** How far it reaches back from its middle, with what it pulls. */
+  private get tail(): number {
+    if (this.towed !== this.car.tows) { this.towed = this.car.tows; this.reach = this.towed ? tailOf(wholeRig(this.car).map((v) => v.spec)) : this.car.spec.length / 2; }
+    return this.reach;
+  }
+  private towed: Vehicle | null = null;
+  private reach = 0;
 
   /** Seconds stopped in a jam. */
   get waiting(): number { return this.stuck; }
@@ -328,7 +340,8 @@ export class DriverBrain {
   private fireAt = -1; private screamAt = 0;
 
   /** How fast they are willing to cross the road, m/s. */
-  private get sideways(): number { return this.mood === 'calm' ? UNHURRIED : this.plan === 'none' ? HURRIED : 9; }
+  private get sideways(): number { return (this.big ? 0.7 : 1) * this.pace; }
+  private get pace(): number { return this.mood === 'calm' ? UNHURRIED : this.plan === 'none' ? HURRIED : 9; }
 
   private drift(t: number): number { return Math.sin(t * 0.5 + this.wobble) * 0.14; }
 
@@ -383,6 +396,8 @@ export class DriverBrain {
     for (const l of this.stuck > 1.5 ? THREAD : LINES) {
       const x = lineX(l, v.dir), move = Math.abs(x - v.position.x);
       if (l === this.line || move > LANE_WIDTH * (v.speed > 12 ? 1.3 : 2.1)) continue;
+      // The fast lane is not for them.
+      if (l < 1 && v.spec.truck && v.speed > 12) continue;
       let cost = move * 1.5;
       // Lines and shoulder are for getting past a blockage, once patience runs out.
       if (l === 3) { if (this.stuck < 1 + 9 * (1 - T.impatience) && !(leadSpeed < 3 && T.impatience > 0.6)) continue; cost += 25; }
@@ -438,12 +453,12 @@ export class DriverBrain {
 
   /** Free distance ahead if the car moves over to `x`, and whether anyone is alongside there. */
   private probe(ctx: GameContext, x: number, out: Path): Path {
-    const v = this.car, px = v.position.x, pz = v.position.z, dir = v.dir, half = v.spec.length / 2, hw = v.spec.width / 2;
+    const v = this.car, px = v.position.x, pz = v.position.z, dir = v.dir, half = v.spec.length / 2, hw = v.spec.width / 2, tail = this.tail;
     const reach = Math.max(7, v.speed * Math.max(1.5, Math.abs(x - px) / this.sideways)), margin = v.speed < 12 ? 0.12 : 0.22;
     out.gap = 160; out.speed = v.speed; out.clear = true;
     const see = (ox: number, oz: number, vx: number, vz: number, along: number, across: number) => {
-      const ahead = (oz - pz) * dir, near = ahead - along - half, far = ahead + along + half;
-      if (near > out.gap || ahead < -45) return;
+      const ahead = (oz - pz) * dir, near = ahead - along - half, far = ahead + along + tail;
+      if (near > out.gap || ahead < -45 - tail) return;
       const other = vz * dir, wide = hw + across + margin;
       const eta = Math.min(2, Math.max(0, near) / Math.max(4, v.speed));
       const at = ox + vx * eta * 0.5;
@@ -459,7 +474,7 @@ export class DriverBrain {
       out.gap = near; out.speed = other;
     };
     for (const o of ctx.vehicles) {
-      if (o === v) continue;
+      if (o === v || (o.tug && pulledBy(o, v))) continue;
       const fx = Math.abs(o.forward.x), fz = Math.abs(o.forward.z), L = o.spec.length / 2, W = o.spec.width / 2;
       see(o.position.x, o.position.z, o.velocity.x, o.velocity.z, fz * L + fx * W, fx * L + fz * W);
     }
