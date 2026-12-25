@@ -16,6 +16,7 @@ import { RoundSystem } from './round/round';
 import { CATALOG } from './throwing/catalog';
 import { ItemSystem } from './throwing/items';
 import { LOOT } from './throwing/loot';
+import { Tricks } from './throwing/tricks';
 import { Player } from './throwing/player';
 import { WindowThrower } from './throwing/window';
 import { DamageSystem } from './vehicles/damage';
@@ -53,6 +54,8 @@ export class Game {
   readonly round: RoundSystem;
   /** The player at the wheel, the last part of a round. */
   readonly drive: Drive;
+  /** Oil, spikes and splashes. After everything has moved. */
+  readonly tricks = new Tricks();
   /** Burning petrol. After everyone has moved and the camera is placed; before effects and sound, which read it. */
   readonly burning = new Burning();
   readonly effects = new Effects(this.items, this.burning);
@@ -86,7 +89,7 @@ export class Game {
     const seed = opts.seed ?? (Math.random() * 1e9) | 0;
     this.dice = mulberry(seed ^ 0x5eed); this.wanted = opts.forecast ?? null; this.outside = this.wanted ?? nextForecast(this.dice, null);
     this.gfx = new Graphics(canvas, opts);
-    this.drivers.fires = this.burning.hearths; this.burning.torches = () => this.drivers.torches(); this.burning.lamps = this.damage.fires;
+    this.drivers.fires = this.burning.hearths; this.drivers.slicks = this.tricks.slicks; this.burning.torches = () => this.drivers.torches(); this.burning.lamps = this.damage.fires;
     type Wreck = ReturnType<DamageSystem['snapshot']>;
     const { damage, burning } = this, wreckage = {
       snapshot: (): [Wreck, BurningFrame] => [damage.snapshot(), burning.snapshot()],
@@ -103,7 +106,7 @@ export class Game {
     this.drive = this.round.drive = new Drive({ environment: this.environment, traffic: this.traffic });
     this.drive.window = this.window; this.drive.chase = this.pursuit;
     this.gfx.mirrors = this.mirrors = new Mirrors(this.gfx.scene, [this.environment, this.effects]);
-    this.systems = [this.environment, this.drivers, this.drive, this.traffic, this.damage, this.items, this.player, this.window, this.round, this.burning, this.effects, this.audio];
+    this.systems = [this.environment, this.drivers, this.drive, this.traffic, this.damage, this.items, this.player, this.window, this.round, this.tricks, this.burning, this.effects, this.audio];
     this.ctx = {
       scene: this.gfx.scene, camera: this.gfx.camera, renderer: this.gfx.renderer, events: new EventBus(), physics: new PhysicsWorld(),
       vehicles: [], items: [], time: 0, timeScale: 1, random: mulberry(seed),
@@ -197,6 +200,7 @@ export class Game {
     this.traffic.restart(this.ctx);
     this.damage.clear(this.ctx);
     this.burning.clear();
+    this.tricks.clear(this.ctx);
     this.effects.clear();
     this.audio.clear();
   }

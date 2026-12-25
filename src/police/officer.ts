@@ -1,6 +1,7 @@
 import { Vector3 } from 'three';
 import type { GameContext } from '../core/context';
 import type { Vehicle } from '../vehicles/vehicle';
+import { covered, wipe } from '../vehicles/screen';
 import { INNER_EDGE, RAIL_X } from '../world/road';
 
 /** What an officer is trying to do to the car they are after. */
@@ -139,13 +140,11 @@ export class Officer {
     this.wrecked = wreck ? this.wrecked + dt : 0;
     if (this.wrecked > 0.6) this.out = true;
     // Wipers: food smears, then goes. What they clear is gone from the paint too.
-    let cover = 0;
-    for (const s of v.splats) if (onScreen(v, s)) cover += s.radius * s.radius * 9;
+    const cover = covered(v);
     this.blind = clamp(cover, 0, 1);
     if (cover > 0.02) {
       this.wipe += dt;
-      if (this.wipe > 0.5) for (const s of v.splats) if (onScreen(v, s)) { s.radius *= Math.exp(-dt * 0.42); s.wet = Math.max(0, s.wet - dt * 0.1); }
-      if (v.splats.some((s) => onScreen(v, s) && s.radius < 0.09)) v.splats = v.splats.filter((s) => !(onScreen(v, s) && s.radius < 0.09));
+      if (this.wipe > 0.5) wipe(v, dt);
     } else this.wipe = 0;
   }
 
@@ -286,7 +285,3 @@ export class Officer {
   /** Turned round, wedged or left standing: no longer part of the chase. */
   get stranded(): boolean { return this.stillFor > 4 && this.move !== 'stop'; }
 }
-
-/** Is this splash in front of the driver's eyes? */
-const onScreen = (v: Vehicle, s: { y: number; z: number; radius: number }): boolean =>
-  s.y > v.spec.beltY - 0.12 && s.z > v.spec.roofFront - 0.15 && s.z < v.spec.cowl + 0.25;

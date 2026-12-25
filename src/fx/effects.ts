@@ -117,6 +117,16 @@ export class Effects implements System {
       for (let i = 0; i < 34; i++) this.sparks.add(p.x + rnd(0.2), p.y + 0.1, p.z + rnd(0.2), vx * 0.6 + rnd(4.5), 1 + r() * 4, vz * 0.6 + rnd(4.5), 0.3 + r() * 0.6);
       if (!v) this.marks.dry.add(p.x, p.z, radius * 2.3, 0x0b0908);
     });
+    on.on('oilSpilt', ({ point: p, radius }) => {
+      // A pool has a dark middle and a thin edge, so it takes a few splashes on top of one another.
+      this.marks.wet.add(p.x, p.z, radius * 0.9, 0x0a0805, radius * 2.7, 1.2);
+      for (let i = 0; i < 3; i++) { const a = r() * 6.28; this.marks.wet.add(p.x + Math.cos(a) * radius * 0.55, p.z + Math.sin(a) * radius * 0.55, radius * 0.4, 0x0a0805, radius * (1.2 + r() * 0.6), 1.6); }
+    });
+    on.on('tyreBurst', ({ vehicle: v, point: p }) => {
+      const vx = v.velocity.x, vz = v.velocity.z;
+      for (let i = 0; i < 7; i++) this.smoke.add({ x: p.x + rnd(0.1), y: 0.15, z: p.z + rnd(0.1), vx: vx * 0.6 + rnd(2.4), vy: 0.5 + r(), vz: vz * 0.6 + rnd(2.4), size: 0.14, grow: 1.6, life: 0.6 + r() * 0.7, color: 0xb9b6b0, alpha: 0.3 }, r);
+      for (let i = 0; i < 12; i++) this.bits.add(p.x + rnd(0.1), 0.12, p.z + rnd(0.1), vx * 0.8 + rnd(3.5), 0.8 + r() * 3.5, vz * 0.8 + rnd(3.5), 0.012 + r() * r() * 0.07, 60, 0x0d0d0e, r);
+    });
     on.on('fart', ({ position, seconds }) => { this.wind.at.copy(position); this.wind.t = 0; this.wind.seconds = seconds; });
   }
 
@@ -144,7 +154,7 @@ export class Effects implements System {
     // A replay sends the same blow again.
     if (v.splats.some((q) => q.color === s.color && Math.hypot(q.x - x, q.y - y, q.z - z) < 0.2)) return;
     if (v.splats.length >= MAX_SPLATS) v.splats.shift();
-    v.splats.push({ x, y, z, radius, color: s.color, wet: s.kind === 'powder' ? 0 : s.kind === 'paint' ? 1 : 0.7 });
+    v.splats.push({ x, y, z, radius, color: s.color, wet: s.kind === 'powder' ? 0 : s.kind === 'paint' || s.kind === 'oil' ? 1 : 0.7 });
   }
 
   /** A container gives way. */

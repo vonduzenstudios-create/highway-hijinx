@@ -39,6 +39,10 @@ export interface GameEvents {
   engineDied: { vehicle: Vehicle };
   /** Petrol goes up in flames, on the road or, with `vehicle`, on a car. */
   petrolLit: { point: Vector3; radius: number; vehicle: Vehicle | null };
+  /** Oil spreads over the road here, as wide as it will get. */
+  oilSpilt: { point: Vector3; radius: number };
+  /** A tyre bursts. */
+  tyreBurst: { vehicle: Vehicle; point: Vector3 };
   /** Someone from this car catches fire, throws themselves down to roll, or has put the flames out. */
   personBurns: { vehicle: Vehicle; seat?: number; stage: 'alight' | 'drop' | 'out'; position: Vector3 };
   airbagFired: { vehicle: Vehicle; position: Vector3 };

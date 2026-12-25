@@ -2,6 +2,7 @@ import { Vector3 } from 'three';
 import type { GameContext } from '../core/context';
 import { pulledBy, tailOf, wholeRig } from '../vehicles/rig';
 import type { ItemDef } from '../throwing/catalog';
+import { covered, wipe } from '../vehicles/screen';
 import type { Vehicle } from '../vehicles/vehicle';
 import { appraise, heft, Threat } from './appraise';
 import { INNER_EDGE, LANE_WIDTH, LANES, laneX, RAIL_X, SHOULDER, SHOULDER_X } from '../world/road';
@@ -36,6 +37,9 @@ const SETTLE = 2.5;
 /** Finer steps, tried by drivers who are stuck and hunting for a gap between wrecks. */
 const THREAD = [...LINES, -0.2, 0.25, 0.75, 1.25, 1.75, 2.25, 2.75];
 const lineX = (line: number, dir: 1 | -1) => (line === 3 ? -dir * SHOULDER_X : -dir * (INNER_EDGE + (line + 0.5) * LANE_WIDTH));
+
+/** Share of the windscreen that has to be covered before they cannot see where they are going. */
+const BLIND = 0.45;
 
 /** Seconds a car takes to answer the wheel, for each m/s it is going. */
 const LAG = 0.016;
@@ -220,7 +224,7 @@ export class DriverBrain {
    * `seconds` from now. What they do depends on how close they think it will land and what it is. A second look
    * at the same thing only matters if it has got worse. Returns what they take it for.
    */
-  see(ctx: GameContext, thing: object, what: Pick<ItemDef, 'mass' | 'size' | 'petrol'>, at: Vector3, off: number, seconds: number): Threat {
+  see(ctx: GameContext, thing: object, what: Pick<ItemDef, 'mass' | 'size' | 'petrol' | 'alarm'>, at: Vector3, off: number, seconds: number): Threat {
     if (this.fright || this.car.crashed || this.absent) return Threat.none;
     const T = this.traits, bad = heft(what);
     // Nobody can tell to the inch where it will land, least of all while it is still far away.
@@ -304,6 +308,7 @@ export class DriverBrain {
     if (this.absent) { c.throttle = 0; c.brake = 0.9; c.horn = false; c.hazards = true; return; }
     if (this.ablaze(ctx, dt)) return;
     if (v.crashed) { this.afterCrash(ctx, dt); return; }
+    if (this.groping(ctx, dt) || this.blownTyre(ctx, dt)) return;
     const f = this.fright;
     if (f) {
       if (t < f.hit + 0.15) (this.gaze ??= new Vector3()).copy(f.at);
@@ -382,6 +387,60 @@ export class DriverBrain {
     return true;
   }
   private fireAt = -1; private screamAt = 0;
+
+  /**
+   * Something covers the windscreen. A moment of not believing it, then most stand on the brakes and some creep on,
+   * all of them steering from memory, which goes wrong a little more every second. The wipers clear it in the end.
+   */
+  private groping(ctx: GameContext, dt: number): boolean {
+    const v = this.car, t = ctx.time, cover = v.splats.length ? covered(v) : 0, T = this.traits;
+    if (cover < 0.02) { this.blindAt = -1; return false; }
+    if (this.blindAt < 0) { if (cover < BLIND) { wipe(v, dt); return false; } this.blindAt = t; this.astray = (ctx.random() - 0.5) * 2; }
+    const since = t - this.blindAt;
+    if (since > 0.7 + 0.5 * T.reaction) wipe(v, dt);
+    if (cover < BLIND) {
+      if (this.blinded) { this.blinded = false; this.fright = null; this.plan = 'none'; this.mood = 'alert'; this.wary = 4; this.seenTrouble = -1; this.actAt = Infinity; }
+      return false;
+    }
+    if (since < 0.25 + 0.3 * T.reaction) return true;
+    if (!this.blinded) {
+      this.blinded = true; this.fright = null; this.lapseUntil = 0; this.mood = 'panic'; this.plan = 'brake'; this.gaze = null;
+      this.hornUntil = T.impatience > 0.5 ? t + 1.5 : 0;
+      this.cry?.('panic', 1); ctx.events.emit('driverReacted', { vehicle: v, kind: 'brake' });
+    }
+    this.drive(v.speed < 0.4 ? -4 : T.nerve > 0.72 ? (v.speed > 14 ? -2 : -0.4) : -3.5 - 5.5 * T.attention, dt);
+    v.controls.horn = t < this.hornUntil; v.controls.hazards = true;
+    if (v.speed > 2) this.steerTo(this.targetX + this.astray * Math.min(4.5, 1.1 * since * since), 0.9, dt);
+    return true;
+  }
+  private blindAt = -1; private blinded = false;
+  /** Which way they go wrong when they cannot see, -1..1. */
+  private astray = 0;
+
+  /** A tyre has gone, and it still is a moment ago that they were driving happily: the car pulls, they fight it. Then they limp to the side. */
+  private blownTyre(ctx: GameContext, dt: number): boolean {
+    if (!this.lame) return false;
+    const v = this.car, c = v.controls, t = ctx.time, T = this.traits;
+    if (this.burstAt < 0) {
+      this.burstAt = t; this.fright = null; this.lapseUntil = 0; this.wary = 5;
+      this.mood = 'panic'; this.gaze = null;
+      this.cry?.(T.nerve < 0.5 ? 'scream' : 'gasp', 0.8); ctx.events.emit('driverReacted', { vehicle: v, kind: 'panic' });
+    }
+    const since = t - this.burstAt, act = 0.2 + 0.25 * T.reaction;
+    if (since < act) return true;
+    if (since < act + 1.1 + 0.8 * (1 - T.nerve)) {
+      // Braking hard is the wrong thing to do on a flat tyre, and the first thing most people do.
+      this.plan = 'brake'; this.drive(-9 * (1 - 0.75 * T.nerve), dt); c.hazards = false; c.horn = false;
+      this.steerTo(this.targetX + Math.sin((since - act) * 4.5 + this.wobble) * (2.2 - 1.6 * T.attention), 0.6, dt);
+      return true;
+    }
+    this.plan = 'none';
+    this.afterCrash(ctx, dt);
+    return true;
+  }
+  private burstAt = -1;
+  /** On a flat tyre: no car to drive on with. */
+  get lame(): boolean { return this.car.wheels.some((w) => w.flat > 0); }
 
   /** How fast they are willing to cross the road, m/s. */
   private get sideways(): number { return (this.big ? 0.7 : 1) * this.pace; }

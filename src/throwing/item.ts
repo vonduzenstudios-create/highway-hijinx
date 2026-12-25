@@ -48,6 +48,7 @@ export class Item {
       kind: 'item', rest, mass: new Array(n).fill(def.mass / n), radius: def.spheres.map((s) => s[3]), beams,
       rigid: true, round: def.round, hull: def.hull, friction: def.friction, restitution: def.restitution, owner: this,
     });
+    if (def.air) this.body.applyForces = (h) => this.drag(def.air!, h);
     this.first = rest;
     this.cov = [0, 1, 2].map((a) => rest.reduce((s, v, i) => (i % 3 === a ? s + v * v : s), 0) || 1);
     this.object = def.id === 'piece' ? def.build() : model(def);
@@ -57,6 +58,14 @@ export class Item {
     const e = this.r.makeRotationFromQuaternion(q).elements;
     this.body.setPose([e[0], e[1], e[2], e[4], e[5], e[6], e[8], e[9], e[10]], p.x, p.y, p.z, v.x, v.y, v.z, spin.x, spin.y, spin.z);
     this.sync();
+  }
+
+  /** What the air does to something big and light. `area` is its frontal area times how badly it cuts the wind, m². */
+  private drag(area: number, h: number): void {
+    const { body, c } = this, { v } = body;
+    body.centre(c);
+    const k = Math.min(1, (0.6 * area * Math.hypot(c[3], c[4], c[5]) * h) / this.def.mass);
+    for (let i = 0; i < v.length; i++) v[i] -= c[3 + (i % 3)] * k;
   }
 
   /** Reads position and rotation back from the spheres. */
