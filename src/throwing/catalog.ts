@@ -1,6 +1,6 @@
 import { Group, Mesh, MeshStandardMaterial, type Material, type Object3D } from 'three';
 import { rimGeometry, tyreGeometry } from '../vehicles/fleet';
-import type { Prism } from '../physics/prism';
+import { frustum, type Hull } from '../physics/hull';
 import * as M from './models';
 
 type Sphere = [number, number, number, number];
@@ -30,7 +30,7 @@ export interface ItemDef {
   /** Rolls under a bumper and up against a wheel, instead of being batted away. */
   round?: boolean;
   /** Flat faces that cars drive up, matching the model. The spheres then only carry it on the road. */
-  prism?: Prism;
+  hull?: Hull;
   /** Thrown flat, with hardly any tumble, and the long way ahead. */
   level?: boolean;
   /** Low and as grey as the road: drivers make it out only from this close, metres. */
@@ -78,17 +78,15 @@ export const wheelDef = (radius: number): ItemDef => ({
   },
 });
 
-/** Half width, half length and height of the skate ramp, metres: 21 degrees up, and the same down again. */
-export const RAMP = { half: 0.75, long: 1.1, high: 0.42 };
-/** Collision of a ramp with two slopes. Its spheres carry it on the road, its faces carry the cars. */
-function slopes({ half, long, high }: typeof RAMP): Pick<ItemDef, 'spheres' | 'prism'> {
-  const r = 0.03, rise = high - 2 * r, low = -rise / 3, top = low + rise, x = half - r;
-  const four = (a: number, y: number, z: number) => [-1, 1].flatMap((p) => [-1, 1].map((q) => [a * p, y, z * q, r] as Sphere));
-  return {
-    // The four in the middle only bring the weight closer to where a real one has it.
-    spheres: [...four(x, low, long - 0.1), [-x, top, 0, r], [x, top, 0, r], ...four(x * 0.45, 0, long * 0.3)],
-    prism: { half, grip: 0.4, line: [[-long, low - r], [long, low - r], [long, low - r + 0.012], [0.03, top + r], [-0.03, top + r], [-long, low - r + 0.012]] },
-  };
+/** The ramp: half width and half length of its floor and of its flat top, and its height. Metres. */
+export interface RampSize { floor: [number, number]; top: [number, number]; high: number }
+export const RAMP: RampSize = { floor: [1.6, 1.8], top: [0.9, 0.1], high: 0.5 };
+/** Collision of a ramp with slopes all round. Its spheres carry it on the road, its faces carry the cars. */
+function slopes({ floor, top, high }: RampSize): Pick<ItemDef, 'spheres' | 'hull'> {
+  const r = 0.03, rise = high - 2 * r, low = -rise / 3, up = low + rise;
+  const ring = ([x, z]: [number, number], y: number, inset: number) => [-1, 1].flatMap((p) => [-1, 1].map((q) => [p * (x - inset), y, q * (z - inset), r] as Sphere));
+  // Twice as many below as on top, so the weight sits a third of the way up. The inner four only bring it in from the corners.
+  return { spheres: [...ring(floor, low, 0.1), ...ring([floor[0] * 0.45, floor[1] * 0.45], low, 0), ...ring(top, up, 0.02)], hull: frustum(0.4, floor, top, low - r, up + r) };
 }
 
 export const CATALOG: ItemDef[] = [
@@ -134,7 +132,7 @@ export const CATALOG: ItemDef[] = [
     sheds: [{ part: 'door', mass: 16 }], build: M.safe,
   },
   {
-    id: 'ramp', name: 'Skate ramp', mass: 90, size: 0.5, held: 0.95, ...slopes(RAMP), level: true, seenFrom: 16, sharpness: 0.35, friction: 1.1, restitution: 0.04, sound: 'steel', build: () => M.skateRamp(RAMP),
+    id: 'ramp', name: 'Skate ramp', mass: 120, size: 0.5, held: 1.9, ...slopes(RAMP), level: true, seenFrom: 10, sharpness: 0.35, friction: 1.4, restitution: 0.04, sound: 'steel', build: () => M.skateRamp(RAMP),
   },
   {
     id: 'microwave', name: 'Microwave', mass: 14, size: 0.2, spheres: corners(0.25, 0.145, 0.19, 0.045).concat([[0, 0, 0, 0.109]]), crush: 11000, sharpness: 1.3, friction: 0.55, restitution: 0.03, sound: 'tin',

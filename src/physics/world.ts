@@ -32,7 +32,7 @@ interface Touch {
   a: SoftBody; i: number; b: SoftBody | null; ia: number; ib: number; ic: number; ba: number; bb: number; bc: number;
   nx: number; ny: number; nz: number; pen: number; mu: number; surface: string; floor: number;
   /** Speed along the normal to leave with, per substep; accumulated push. */
-  /** Set when b is a prism: where it is touched, as an arm from its middle. */
+  /** Set when b has a hull: where it is touched, as an arm from its middle. */
   arm: number[] | null;
   want: number; W: number; most: number; sum: number; close: number; slide: number; fx: number; fy: number; fz: number;
 }
@@ -193,7 +193,7 @@ export class PhysicsWorld {
     if (a.skin.length && !b.skin.length) { const t = a; a = b; b = t; }
     const skin = !a.skin.length && b.skin.length > 0;
     // What lies in a car's way is driven onto by its flat faces. What comes down on a car lands on its skin.
-    const ramp = skin && !!a.prism && a.mid[1] < (b.min[1] + b.max[1]) / 2;
+    const ramp = skin && !!a.hull && a.mid[1] < (b.min[1] + b.max[1]) / 2;
     let list = this.pool.pop() ?? new Int32Array(1024);
     let count = 0;
     const push = (i: number, j: number) => {
@@ -323,7 +323,7 @@ export class PhysicsWorld {
 
   /** The frame of a car against the flat faces of a ramp under it. */
   private solveRamp(car: SoftBody, o: SoftBody): void {
-    const { x, radius } = car, mu = Math.sqrt(car.friction * o.prism!.grip);
+    const { x, radius } = car, mu = Math.sqrt(car.friction * o.hull!.grip);
     for (let i = 0; i < car.n; i++) {
       const k = i * 3, pen = radius[i] - o.clearance(x[k], x[k + 1], x[k + 2], Q);
       if (pen > 0) this.touch(car, i, o, 0, 0, 0, 0, 0, 0, Q[3], Q[4], Q[5], pen, mu, 0, '', -1e9, Infinity, Q.slice(0, 3));

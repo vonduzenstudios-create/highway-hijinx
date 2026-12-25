@@ -483,7 +483,7 @@ export class Vehicle {
    */
   private runOver(w: Wheel, o: SoftBody, hub: Vector3, vx: number, vz: number, fx: number, fz: number, h: number): void {
     if (o.mass < 1) return;
-    if (o.prism) { this.climb(w, o, hub, vx, vz, fx, fz, h); return; }
+    if (o.hull) { this.climb(w, o, hub, vx, vz, fx, fz, h); return; }
     const R = this.spec.wheelRadius, cy = R + w.rise, { x, v } = o, soft = Math.min(1, o.mass / 8), most = o.kind === 'debris' ? SHEET : BLOW;
     let touched = false, jx = 0, jy = 0, jz = 0;
     // Tread meets tread across its full width, so a tyre that stands is squeezed, not tipped over.
