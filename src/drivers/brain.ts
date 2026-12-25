@@ -84,6 +84,8 @@ export class DriverBrain {
   private stuck = 0;
   /** People walking about, whom a driver should not run over. Set by the driver system. */
   onFoot: readonly { position: Vector3; velocity: Vector3 }[] = [];
+  /** Burning petrol, which nobody drives into if they can help it. Set by the driver system. */
+  fires: readonly { at: Vector3; radius: number; heat: number; car: Vehicle | null }[] = [];
   /** Something has been thrown or has crashed. Until then people drive well and nothing goes wrong. */
   unrest = false;
   /** Nobody in the driver's seat any more. */
@@ -246,6 +248,7 @@ export class DriverBrain {
     if (v.pilot !== 'traffic') return;
     if (this.thrown) { c.throttle = 0; c.brake = 0; c.horn = false; return; }
     if (this.absent) { c.throttle = 0; c.brake = 0.9; c.horn = false; c.hazards = true; return; }
+    if (this.ablaze(ctx, dt)) return;
     if (v.crashed) { this.afterCrash(ctx, dt); return; }
     const f = this.fright;
     if (f) {
@@ -303,6 +306,26 @@ export class DriverBrain {
     c.hazards = v.speed < 5 && this.mood !== 'calm';
     this.steerTo(this.targetX + this.drift(t), this.plan === 'swerve' ? 0.55 : 1.1, dt);
   }
+
+  /** Their own car is burning: a moment of disbelief, then hard on the brakes, seeing little. They get out once it stands. */
+  private ablaze(ctx: GameContext, dt: number): boolean {
+    const v = this.car, c = v.controls, t = ctx.time;
+    if (v.alight < 0.05) { this.fireAt = -1; return false; }
+    if (this.fireAt < 0) {
+      this.fireAt = t + 0.25 + 0.45 * this.traits.reaction; this.fright = null; this.lapseUntil = 0;
+      (this.gaze ??= new Vector3()).copy(v.toWorld(0, v.spec.cowlY, v.spec.cowl + 0.5));
+      this.cry?.('scream', 1.4); this.screamAt = t + 1.8;
+      ctx.events.emit('driverReacted', { vehicle: v, kind: 'panic', source: this.gaze });
+    }
+    if (t < this.stunUntil || this.injury >= 1 || t < this.fireAt) return false;
+    if (t > this.screamAt) { this.screamAt = t + 1.4 + ctx.random(); this.cry?.('scream', 0.9); }
+    this.mood = 'panic'; this.plan = 'brake';
+    this.drive(v.speed > 0.4 ? -6.5 - 2.5 * this.traits.attention : -4, dt);
+    c.throttle = 0; c.horn = false; c.hazards = true;
+    if (v.speed > 3) this.steerTo(this.targetX + this.drift(t) * 5, 0.9, dt);
+    return true;
+  }
+  private fireAt = -1; private screamAt = 0;
 
   /** How fast they are willing to cross the road, m/s. */
   private get sideways(): number { return this.mood === 'calm' ? UNHURRIED : this.plan === 'none' ? HURRIED : 9; }
@@ -441,6 +464,7 @@ export class DriverBrain {
       see(o.position.x, o.position.z, o.velocity.x, o.velocity.z, fz * L + fx * W, fx * L + fz * W);
     }
     for (const p of this.onFoot) see(p.position.x, p.position.z, p.velocity.x, p.velocity.z, 0.35, 0.45);
+    for (const f of this.fires) if (!f.car && f.heat > 0.3 && f.radius > 0.7) see(f.at.x, f.at.z, 0, 0, f.radius * 0.85, f.radius * 0.8);
     // Junk on the road is worth steering around if it is big enough to see.
     for (const i of ctx.items) if (!i.airborne && i.def.size > 0.16 && i.position.y < 1.2 && !(Math.abs(i.position.z - pz) > (i.def.seenFrom ?? Infinity)))
       see(i.position.x, i.position.z, i.velocity.x, i.velocity.z, i.def.size, i.def.size);

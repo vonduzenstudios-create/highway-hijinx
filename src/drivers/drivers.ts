@@ -1,5 +1,6 @@
 import { Vector3, type Quaternion } from 'three';
 import type { GameContext, System } from '../core/context';
+import type { Torch } from '../fx/burning';
 import type { Vehicle } from '../vehicles/vehicle';
 import { DriverBrain } from './brain';
 import { DriverFigures, type PeopleFrame } from './figures';
@@ -12,7 +13,7 @@ export class DriverSystem implements System {
   readonly people = new Map<Vehicle, Person>();
   /** Drawing needs a browser; the people themselves do not. */
   readonly figures = typeof document === 'undefined' ? null : new DriverFigures();
-  private scene: Scene = { culprit: null, falling: [], blocks: [], walls: [], ejectOdds: EJECT_ODDS };
+  private scene: Scene = { culprit: null, falling: [], blocks: [], walls: [], ejectOdds: EJECT_ODDS, fires: [] };
   private blocks = new Map<Vehicle, CarBlock>();
   private walkers: { position: Vector3; velocity: Vector3 }[] = [];
   private unrest = false;
@@ -25,7 +26,11 @@ export class DriverSystem implements System {
   get ejectOdds(): number { return this.scene.ejectOdds; }
   set ejectOdds(k: number) { this.scene.ejectOdds = k; }
 
+  /** Burning petrol to brake for, run from and catch fire in. The game hands over the list once. */
+  set fires(f: Scene['fires']) { this.scene.fires = f; }
+
   init(ctx: GameContext): Promise<void> | void {
+    ctx.events.on('petrolLit', (e) => { for (const b of this.brains.values()) if (b.car !== e.vehicle && b.car.position.distanceTo(e.point) < 60) b.startle(ctx, e.point, false); });
     ctx.events.on('itemThrown', (e) => { this.unrest = !this.calm; this.scene.culprit = (this.scene.culprit ?? new Vector3()).copy(e.item.position); });
     ctx.events.on('roundPhase', (e) => {
       this.calm = e.phase === 'drive';
@@ -87,7 +92,7 @@ export class DriverSystem implements System {
     for (const v of ctx.vehicles) S.blocks.push(this.blocks.get(v)!);
     for (const p of this.people.values()) if (p.out) this.walkers.push(p);
     this.walkers.push(...this.bystanders);
-    for (const b of this.brains.values()) { b.onFoot = this.walkers; b.unrest = this.unrest; b.think(ctx, dt); }
+    for (const b of this.brains.values()) { b.onFoot = this.walkers; b.fires = S.fires; b.unrest = this.unrest; b.think(ctx, dt); }
     for (const p of this.people.values()) p.step(ctx, S, dt);
   }
 
@@ -131,6 +136,9 @@ export class DriverSystem implements System {
 
   /** The chest of a driver who is outside their car, in world space, live or in a replay. False while they are in it. */
   body(car: Vehicle, position: Vector3): boolean { return this.figures?.body(car, !!this.replay, position) ?? false; }
+
+  /** Everyone who is on fire or still smoking, live or in a replay. */
+  torches(): Torch[] { return this.figures?.torches(!!this.replay) ?? []; }
 
   /** Hides this driver's head, for a camera that sits in it. */
   set pointOfView(car: Vehicle | null) { if (this.figures) this.figures.pointOfView = car; }

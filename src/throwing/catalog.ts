@@ -44,6 +44,8 @@ export interface ItemDef {
   spill?: Spill;
   /** Under pressure: goes off with a bang. */
   bursts?: boolean;
+  /** Litres of burning petrol that spread wherever it breaks. */
+  petrol?: number;
   build(): Object3D;
 }
 
@@ -159,6 +161,10 @@ export const CATALOG: ItemDef[] = [
   {
     id: 'bottle', name: 'Beer bottle', mass: 0.9, size: 0.06, spheres: corners(0.034, 0.12, 0.034, 0.026), sharpness: 2, friction: 0.35, restitution: 0.1, sound: 'glass',
     breakAt: 3, breaks: { how: 'shatter', count: 12, inside: M.greenGlass }, pieces: { color: 0x3b7a45, count: 50, size: 0.009 }, spill: { kind: 'juice', color: 0x8a6a2e, litres: 0.4 }, build: M.bottle,
+  },
+  {
+    id: 'molotov', name: 'Molotov cocktail', mass: 1.1, size: 0.08, spheres: corners(0.041, 0.15, 0.041, 0.03), sharpness: 1.2, friction: 0.35, restitution: 0.05, sound: 'glass', petrol: 0.7,
+    breakAt: 2.5, breaks: { how: 'shatter', count: 14, inside: M.petrolGlass }, pieces: { color: 0xb9cfc2, count: 50, size: 0.008 }, build: M.molotov,
   },
   { id: 'cone', name: 'Traffic cone', mass: 3.4, size: 0.2, spheres: [...corners(0.19, 0.04, 0.19, 0.035).map(([x, y, z, r]) => [x, y - 0.13, z, r] as Sphere), [0, 0.5, 0, 0.03], [0.02, 0.54, 0, 0.03]], sharpness: 0.4, friction: 0.8, restitution: 0.3, sound: 'rubber', build: M.cone },
 ];

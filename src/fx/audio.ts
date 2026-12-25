@@ -2,6 +2,7 @@ import { Vector3 } from 'three';
 import { mulberry, type GameContext, type System } from '../core/context';
 import type { ItemDef } from '../throwing/catalog';
 import type { Vehicle } from '../vehicles/vehicle';
+import type { Burning } from './burning';
 import * as S from './synth';
 import { Voices } from './voices';
 
@@ -24,6 +25,7 @@ const RECIPES: Record<string, [number, (b: S.Bank, r: () => number) => Float32Ar
   wood: [2, (b, r) => S.woodHit(b, r, false)], woodBreak: [2, (b, r) => S.woodHit(b, r, true)],
   soft: [2, (_b, r) => S.soft(r, false)], softBreak: [2, (_b, r) => S.soft(r, true)], pop: [2, S.pop], tackle: [2, S.tackle],
   bodyFall: [3, (_b, r) => S.bodyFall(r)], faceSlap: [3, (_b, r) => S.faceSlap(r)], glassesFall: [2, (_b, r) => S.glassesFall(r)],
+  whoomp: [3, (_b, r) => S.whoomp(r)], flames: [2, (_b, r) => S.flames(r)],
 };
 
 const keep = (x: Float32Array) => { const b = new AudioBuffer({ length: x.length, numberOfChannels: 1, sampleRate: S.RATE }); b.getChannelData(0).set(x); return b; };
@@ -81,11 +83,13 @@ export class GameAudio implements System {
   private shots = new Set<Shot>();
   private rnd = mulberry(99);
   private heat = new Map<object, { level: number; t: number }>();
-  private loops?: { roar: Loops; engine: Loops; skid: Loops; scrape: Loops; hiss: Loops; horn: Loops[]; siren: Loops[] };
+  private loops?: { roar: Loops; engine: Loops; skid: Loops; scrape: Loops; hiss: Loops; flames: Loops; horn: Loops[]; siren: Loops[] };
   private grind = new Map<Vehicle, { at: Vector3; force: number }>();
   private bed!: GainNode;
   private pace = 1;
   private voices = new Voices();
+
+  constructor(private fires?: Burning) {}
 
   start(): void {
     if (!this.ac) {
@@ -109,7 +113,7 @@ export class GameAudio implements System {
     const ac = this.ac, k = this.takes;
     if (!ac || !this.ready || this.loops) return;
     const L = (name: string, n: number, tone?: number) => new Loops(ac, this.out, k[name], n, tone);
-    this.loops = { roar: L('roar', 10), engine: L('engine', 6, 1400), skid: L('squeal', 4), scrape: L('scrape', 3), hiss: L('hiss', 2), horn: ['hornA', 'hornB', 'hornC'].map((h) => L(h, 2)), siren: ['wail', 'yelp'].map((h) => L(h, 3, 7000)) };
+    this.loops = { roar: L('roar', 10), engine: L('engine', 6, 1400), skid: L('squeal', 4), scrape: L('scrape', 3), hiss: L('hiss', 2), flames: L('flames', 4), horn: ['hornA', 'hornB', 'hornC'].map((h) => L(h, 2)), siren: ['wail', 'yelp'].map((h) => L(h, 3, 7000)) };
     const s = ac.createBufferSource(); this.bed = ac.createGain();
     s.buffer = k.distance[0]; s.loop = true; this.bed.gain.value = 0; s.connect(this.bed).connect(this.out); s.start();
   }
@@ -179,6 +183,8 @@ export class GameAudio implements System {
     e.on('airbagFired', ({ position }) => say('pop', position, 0.9, 1.15));
     e.on('airbagHitFace', ({ position, glasses }) => { say('faceSlap', position, 1.2); if (glasses) say('glassesFall', position, 0.45); });
     e.on('fireStarted', ({ point }) => say('softBreak', point, 1.2, 0.5));
+    e.on('petrolLit', ({ point, radius }) => say('whoomp', point, 0.7 + 0.35 * radius, 1.15 - 0.12 * radius));
+    e.on('personBurns', ({ position, stage }) => { if (stage === 'alight') say('whoomp', position, 0.55, 1.5); else if (stage === 'drop') say('bodyFall', position, 0.7); });
     e.on('bodyLanded', ({ position, speed }) => say('bodyFall', position, 0.45 + Math.min(1, speed / 12) * 0.9, 1.1 - Math.min(0.2, speed / 60)));
     e.on('tackle', ({ position }) => { if (this.ac && this.takes.tackle?.length) this.send(ctx, this.takes.tackle[Math.floor(Math.random() * this.takes.tackle.length)], position, 1.3, 1); });
     // Made on the spot, so it is exactly as long as asked and never the same twice.
@@ -274,6 +280,7 @@ export class GameAudio implements System {
       if (g.force < 40) this.grind.delete(v);
     }
     L.roar.update(roar); L.engine.update(engine); L.skid.update(skid); L.scrape.update(scrape); L.hiss.update(hiss);
+    L.flames.update((this.fires?.shown ?? []).map((f) => ({ key: f.key, at: f.at, gain: 1.1 * f.heat * Math.min(1.2, 0.45 + 0.4 * f.radius) / (1 + f.at.distanceTo(pos) / 50), rate: pace * (1.25 - 0.18 * Math.min(2, f.radius)) })));
     L.horn.forEach((h, i) => h.update(horn[i])); L.siren.forEach((h, i) => h.update(siren[i]));
     this.bed.gain.setTargetAtTime(0.09 * pace, t, 0.4);
   }

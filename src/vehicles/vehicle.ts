@@ -118,6 +118,8 @@ export class Vehicle {
   leak = Infinity;
   /** Size of the engine fire, 0..1. */
   fire = 0;
+  /** Burning petrol on the body, 0..1. Set by `Burning` each step. */
+  alight = 0;
   /** 0 clean .. 1 burnt out. */
   soot = 0;
   /** Road film, 0..1. Looks only. */

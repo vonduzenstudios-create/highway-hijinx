@@ -28,7 +28,8 @@ export type Act =
   | 'film' // hold up a phone
   | 'call' // phone to the ear
   | 'refuge' // get to the edge of the road
-  | 'cower'; // crouch with arms over the head
+  | 'cower' // crouch with arms over the head
+  | 'blaze'; // on fire: run anywhere, arms flailing
 
 const clamp = (x: number, a: number, b: number) => (x < a ? a : x > b ? b : x);
 const angle = (a: number) => Math.atan2(Math.sin(a), Math.cos(a));
@@ -46,6 +47,27 @@ export interface Scene {
   walls: Block[];
   /** Share of people a hard crash can throw out of the car. */
   ejectOdds: number;
+  /** Burning petrol, on the road and on cars. */
+  fires: readonly Blaze[];
+}
+
+/** Burning petrol: where, how wide, and how hot, 0..1. `car` is the one it burns on, if any. */
+export interface Blaze { at: Vector3; radius: number; heat: number; car: Vehicle | null }
+
+/** Someone on fire stops, drops and rolls: seconds from the stop until they are down flat, and until they lie still. */
+export const DOWN = 1.05, ROLLED = 5.3;
+/** Turns about the long way of the body since going down, as `[seconds, turns]`: one way over, then back past where they began. */
+const ROLL = [[DOWN + 0.1, 0], [2.35, 1.15], [4.3, -0.85], [ROLLED, 0]] as const;
+/** Metres along the ground for one turn. */
+const GIRTH = 0.98;
+/** How far they have rolled at a time, in turns, and how fast. */
+export function rolled(t: number): number {
+  for (let i = 1; i < ROLL.length; i++) if (t < ROLL[i][0]) {
+    const [a, x] = ROLL[i - 1], [b, y] = ROLL[i], u = Math.max(0, (t - a) / (b - a));
+    // Shoved off, carried round, and braked: even in the middle.
+    return x + (y - x) * (u + (u * u * (3 - 2 * u) - u) * 0.75);
+  }
+  return 0;
 }
 
 /** Something solid that stands still. */
@@ -100,7 +122,19 @@ export class CarBlock implements Block {
  * do; the figure renderer decides what that looks like.
  */
 export class Person {
-  state: 'seat' | 'exit' | 'foot' | 'fallen' | 'rise' = 'seat';
+  state: 'seat' | 'exit' | 'foot' | 'fallen' | 'rise' | 'douse' = 'seat';
+  /** Flames on their clothes, 0..1. */
+  fire = 0;
+  /** Soot on clothes, hair and skin, 0..1. It stays. */
+  char = 0;
+  /** Smoke still rising from them once the fire is out, 0..1. */
+  fume = 0;
+  /** Alight and not yet out. */
+  burning = false;
+  /** Which way they roll first, 1 is to their left. */
+  rollWay: 1 | -1 = 1;
+  /** Whether climbing out through the flames sets them alight. Drawn once. */
+  private singed: boolean | null = null;
   /** Seconds in the current state. */
   time = 0;
   /** On the ground, when out of the car. */
@@ -168,6 +202,7 @@ export class Person {
 
   step(ctx: GameContext, scene: Scene, dt: number): void {
     this.time += dt;
+    this.smoulder(ctx, scene, dt);
     this.brain.cry ??= (kind, seconds) => {
       if (!this.conscious) return;
       this.say(ctx, kind, seconds);
@@ -178,9 +213,72 @@ export class Person {
       case 'exit': this.exiting(ctx, scene); break;
       case 'foot': this.onFoot(ctx, scene, dt); break;
       case 'fallen': this.lying(ctx, scene, dt); break;
+      case 'douse': this.rolling(ctx, scene, dt); break;
       case 'rise': if (this.time > this.riseTime) { this.position.x += Math.sin(this.yaw) * this.riseShift; this.position.z += Math.cos(this.yaw) * this.riseShift; this.enter('foot'); this.begin(ctx, scene, 'gather'); } break;
     }
   }
+
+  // ---- on fire
+
+  /** Catches fire. Nobody comes to lasting harm: clothes burn, they put it out, and get up sooty. */
+  ignite(ctx: GameContext): void {
+    if (this.burning || this.fume > 0 || !this.out) return;
+    this.burning = true; this.look = 'fear';
+    ctx.events.emit('personBurns', { vehicle: this.car, stage: 'alight', position: this.position });
+    if (this.conscious) { this.say(ctx, 'panic', 0.8); this.shoutAt = ctx.time + 1.1; }
+  }
+
+  private smoulder(ctx: GameContext, scene: Scene, dt: number): void {
+    if (!this.burning) {
+      this.fume = Math.max(0, this.fume - dt / 16);
+      if (this.state === 'foot' || this.state === 'fallen' && !this.flying) for (const f of scene.fires)
+        if (!f.car && f.heat > 0.35 && Math.hypot(f.at.x - this.position.x, f.at.z - this.position.z) < f.radius * 0.8) this.ignite(ctx);
+      return;
+    }
+    this.char = Math.min(0.9, this.char + this.fire * dt * 0.17);
+    // Rolling smothers it bit by bit, and so does lying on the ground, more slowly.
+    const down = this.state === 'fallen' ? 0.24 : this.state === 'douse' && this.time > DOWN ? 0.3 : 0;
+    this.fire = down ? this.fire - down * dt : Math.min(1, this.fire + dt * 1.5);
+    if (this.fire > 0) return;
+    this.fire = 0; this.burning = false; this.fume = 1;
+    ctx.events.emit('personBurns', { vehicle: this.car, stage: 'out', position: this.position });
+  }
+
+  /** Room to lie down and roll: no car, no fire and nothing coming. */
+  private space(ctx: GameContext, scene: Scene): boolean {
+    const p = this.position, sx = Math.cos(this.yaw), sz = -Math.sin(this.yaw), free = (way: number) => {
+      for (const a of [0, 0.7, 1.4]) for (const f of [-0.6, 0.5, 1.3]) {
+        e.set(p.x + sx * a * way + Math.sin(this.yaw) * f, 0.4, p.z + sz * a * way + Math.cos(this.yaw) * f);
+        if (Math.abs(e.x) < 0.7 || Math.abs(e.x) > RAIL_X - 0.35 || scene.blocks.some((b) => b.inside(e, 0.2, hit)) || scene.fires.some((q) => !q.car && Math.hypot(q.at.x - e.x, q.at.z - e.z) < q.radius)) return false;
+      }
+      return true;
+    };
+    if (this.threat(ctx, p, 1.6, 3)) return false;
+    const first = this.quirk > 0.5 ? 1 : -1;
+    for (const w of [first, -first] as (1 | -1)[]) if (free(w) && free(-w * 0.75)) { this.rollWay = w; return true; }
+    // Nowhere is good enough? Then here, before long.
+    return ctx.time > this.actUntil + 4;
+  }
+
+  /** Stop, drop and roll. */
+  private rolling(ctx: GameContext, scene: Scene, dt: number): void {
+    if (this.struck(ctx, scene)) return;
+    const p = this.position, t = this.time, was = t - dt;
+    this.look = t < ROLLED - 0.6 ? 'brace' : 'pain';
+    // Falls forward with what is left of the run, then goes round sideways.
+    const ahead = t < DOWN ? 1.9 * Math.max(0, 1 - t / DOWN) * dt : 0, side = (rolled(t) - rolled(was)) * GIRTH * this.rollWay, s = Math.sin(this.yaw), c = Math.cos(this.yaw);
+    p.x += s * ahead + c * side; p.z += c * ahead - s * side;
+    for (const b of scene.blocks) if (b.inside(e.copy(p).setY(0.3), 0.3, hit)) { p.x += hit.x; p.z += hit.z; }
+    p.x = (Math.sign(p.x) || 1) * clamp(Math.abs(p.x), 0.6, RAIL_X - 0.42); p.y = groundHeight(p.x, p.z);
+    this.velocity.set(0, 0, 0); this.gait = 'stand';
+    if (was < DOWN && t >= DOWN) ctx.events.emit('personBurns', { vehicle: this.car, stage: 'drop', position: p });
+    this.voice = t < 1.4 ? 1 : 0;
+    if (t > this.groanAt && t < ROLLED - 1) { this.groanAt = t + 1.5; this.say(ctx, t < 2 ? 'scream' : 'groan', 0.8); }
+    if (t < ROLLED + 0.5 + this.quirk) return;
+    this.done = Math.max(this.done, 1); this.riseUp = false; this.riseTime = 4.4 + 0.8 * this.quirk; this.groanAt = 0;
+    this.enter('rise'); this.say(ctx, 'groan', 1);
+  }
+  private groanAt = 0;
 
   // ---- in the car
 
@@ -233,15 +331,15 @@ export class Person {
   private seated(ctx: GameContext, scene: Scene): void {
     const v = this.car, t = ctx.time;
     this.car.toWorld(v.spec.seat[0], v.spec.seat[1] + 0.7, v.spec.seat[2], this.position);
-    const stuck = v.crashed ? v.speed < 0.4 : this.brain.waiting > 14 + 20 * this.quirk && this.quirk < 0.45;
+    const hot = v.alight > 0.2, stuck = hot ? v.speed < 0.7 : v.crashed ? v.speed < 0.4 : this.brain.waiting > 14 + 20 * this.quirk && this.quirk < 0.45;
     // Officers stay in as long as the car can still chase somebody.
     if (!stuck || (v.pilot === 'police' && v.engineAlive) || !this.conscious || this.brain.dazed(ctx)) { this.leaveAt = Infinity; return; }
     if (this.leaveAt === Infinity) { this.leaveAt = t + 0.9 + 3.2 * this.quirk + this.brain.injury * 5; return; }
-    if (v.fire > 0) this.leaveAt = Math.min(this.leaveAt, t + 0.6);
+    if (v.fire > 0 || hot) this.leaveAt = Math.min(this.leaveAt, t + 0.6 * (hot ? this.quirk : 1));
     if (t < this.leaveAt) return;
-    this.leaveAt = t + 0.8;
+    this.leaveAt = t + (hot ? 0.3 : 0.8);
     if (v.up.y < 0.8 || v.doorJammed || !this.doorway(ctx, scene)) return;
-    this.exitTime = 2.1 + 0.8 * this.quirk + 1.6 * this.brain.injury;
+    this.exitTime = (2.1 + 0.8 * this.quirk) * (hot ? 0.62 : 1) + 1.6 * this.brain.injury;
     this.brain.absent = true;
     this.enter('exit');
   }
@@ -266,8 +364,19 @@ export class Person {
     this.yaw = Math.atan2(v.forward.x, v.forward.z) + Math.PI / 2;
     this.look = this.brain.injury > 0.35 ? 'pain' : 'worried';
     if (v.speed > 2.5 && u > 0.5) { this.knock(ctx, e.copy(v.velocity).multiplyScalar(0.8), 0.9); return; }
+    if (u > 0.45) this.throughFire(ctx, scene);
     if (by) { this.look = 'fear'; if (u >= 0.86) { this.hauled = null; this.knock(ctx, by, 1.2); } return; }
     if (u >= 1) { this.enter('foot'); this.begin(ctx, scene, 'gather'); }
+  }
+
+  /** Climbing out past burning petrol: the closer it is to the door, the likelier it catches them. */
+  private throughFire(ctx: GameContext, scene: Scene): void {
+    if (this.singed !== null) return;
+    let near = Infinity;
+    for (const f of scene.fires) if (f.heat > 0.3) near = Math.min(near, Math.hypot(f.at.x - this.position.x, f.at.z - this.position.z) - f.radius * 0.5);
+    if (near > 3.2) return;
+    this.singed = ctx.random() < clamp(1.15 - 0.3 * near, 0.3, 0.92);
+    if (this.singed) this.ignite(ctx);
   }
 
   /**
@@ -310,6 +419,7 @@ export class Person {
       case 'call': this.facing = null; this.actUntil = t + 9 + r() * 9; this.look = 'worried'; break;
       case 'refuge': this.goal = new Vector3(Math.sign(this.position.x || 1) * (RAIL_X - 0.7), 0, this.position.z + (r() - 0.5) * 10); this.actUntil = t + 14; this.look = 'worried'; break;
       case 'cower': this.actUntil = t + 2.5 + r() * 3; this.look = 'brace'; break;
+      case 'blaze': this.actUntil = t + 2.6 + 2.4 * r(); this.look = 'fear'; this.voice = 1; break;
     }
   }
 
@@ -324,7 +434,9 @@ export class Person {
   /** What to do next, given temper and what has already been done. */
   private next(ctx: GameContext, scene: Scene): void {
     const n = this.done++, T = this.brain.traits, r = ctx.random();
-    if (n === 0) this.begin(ctx, scene, T.nerve < 0.2 || this.car.fire > 0 ? 'refuge' : 'inspect');
+    if (n === 0) this.begin(ctx, scene, T.nerve < 0.2 || this.car.fire > 0 || this.car.alight > 0 ? 'refuge' : 'inspect');
+    // Nobody who has just been on fire is short of something to say about it.
+    else if (this.char > 0 && scene.culprit && n === 1) this.begin(ctx, scene, 'rant');
     else if (scene.culprit && (n === 1 || r < 0.35) && T.nerve > 0.25) this.begin(ctx, scene, 'rant');
     else if (r < 0.45) this.begin(ctx, scene, 'call');
     else if (r < 0.7) this.begin(ctx, scene, 'film');
@@ -333,12 +445,14 @@ export class Person {
 
   /** The player ran: people nearby shout and point. */
   alarm(ctx: GameContext, scene: Scene): void {
-    if (this.state === 'foot' && this.act !== 'cower' && scene.culprit && this.brain.traits.nerve > 0.15) this.begin(ctx, scene, 'rant');
+    if (this.state === 'foot' && this.act !== 'cower' && this.act !== 'blaze' && scene.culprit && this.brain.traits.nerve > 0.15) this.begin(ctx, scene, 'rant');
   }
 
   private onFoot(ctx: GameContext, scene: Scene, dt: number): void {
     const p = this.position, t = ctx.time, hurt = this.brain.injury > 0.35;
     if (this.struck(ctx, scene)) return;
+    const mad = this.burning;
+    if (mad && this.act !== 'blaze') { this.begin(ctx, scene, 'blaze'); this.dodge = 0; }
 
     // Danger first: a car coming, or something falling.
     if (this.dodge <= 0) {
@@ -350,16 +464,27 @@ export class Person {
         this.say(ctx, this.brain.traits.nerve < 0.5 ? 'scream' : 'gasp', 0.7);
       } else for (const f of scene.falling) {
         const x = p.x - f.land.x, z = p.z - f.land.z, s = Math.hypot(x, z);
-        if (s > 4.5 || f.seconds > 1.6) continue;
+        if (s > 4.5 || f.seconds > 1.6 || mad) continue;
         this.gazeStore.copy(f.at);
         if (this.brain.traits.nerve < 0.3 && s > 1.6) { if (this.act !== 'cower') { this.begin(ctx, scene, 'cower'); this.say(ctx, 'scream', 1); } } else { this.flee(x / (s || 1), z / (s || 1), 0.9); this.say(ctx, 'gasp', 0.4); }
         break;
       }
     } else this.dodge -= dt;
+    if (mad && t > this.actUntil && this.dodge <= 0 && (t > this.lookAt)) {
+      this.lookAt = t + 0.12;
+      if (this.space(ctx, scene)) { this.goal = null; this.enter('douse'); return; }
+    }
 
     let wantX = 0, wantZ = 0, face = this.yaw, top = hurt ? 0.62 : 1.35;
     this.gaze = null;
-    if (this.dodge > 0) { wantX = this.dodgeX; wantZ = this.dodgeZ; top = hurt ? 2.4 : 4.4; this.look = 'fear'; this.voice = 0; } else {
+    if (this.dodge > 0) { wantX = this.dodgeX; wantZ = this.dodgeZ; top = hurt ? 2.4 : 4.4; this.look = 'fear'; this.voice = 0; } else if (mad) {
+      top = hurt ? 3 : 4.1; this.look = 'fear';
+      if (t > this.shoutAt) { const s = 0.7 + ctx.random() * 0.6; this.say(ctx, 'scream', s); this.shoutAt = t + s + 0.15 + ctx.random() * 0.4; this.quiet = t + s; }
+      this.voice = t < this.quiet ? 1 : 0.4;
+      if (!this.goal || this.blocked > 0.35 || Math.hypot(this.goal.x - p.x, this.goal.z - p.z) < 0.8) this.goal = this.anywhere(ctx, scene);
+      const x = this.goal.x - p.x, z = this.goal.z - p.z, s = Math.hypot(x, z) || 1;
+      wantX = x / s; wantZ = z / s;
+    } else {
       if (t > this.actUntil) this.next(ctx, scene);
       if (this.act === 'refuge') top = hurt ? 0.62 : 2.7;
       if (this.goal) {
@@ -377,6 +502,14 @@ export class Person {
 
     // Walk around cars: slide along whatever is in the way.
     if (wantX || wantZ) {
+      // And keep clear of fire, unless already past caring.
+      if (!mad) for (const f of scene.fires) {
+        if (f.car === this.car) continue;
+        const x = p.x + wantX * 0.8 - f.at.x, z = p.z + wantZ * 0.8 - f.at.z, s = Math.hypot(x, z) || 1, room = f.radius + 0.7;
+        if (s > room || f.heat < 0.15 || wantX * x + wantZ * z > 0) continue;
+        const way = Math.sign(-z * wantX + x * wantZ) || 1, k = 1.4 - s / room;
+        wantX += (x / s) * k + (-z / s) * way * 0.8; wantZ += (z / s) * k + (x / s) * way * 0.8;
+      }
       e.set(p.x + wantX * 0.75, 0.6, p.z + wantZ * 0.75);
       for (const b of scene.blocks) if (b.inside(e, 0.42, hit)) {
         const n = Math.hypot(hit.x, hit.z);
@@ -395,11 +528,11 @@ export class Person {
       face = Math.atan2(wantX, wantZ);
     }
     const speed = Math.hypot(this.velocity.x, this.velocity.z);
-    const turn = angle(face - this.yaw), rate = this.dodge > 0 ? 9 : 3.6;
+    const turn = angle(face - this.yaw), quick = this.dodge > 0 || mad, rate = quick ? 9 : 3.6;
     this.yaw += clamp(turn, -rate * dt, rate * dt);
     // People turn first, then set off.
-    const go = wantX || wantZ ? top * clamp(1.25 - Math.abs(turn) * 0.8, this.dodge > 0 ? 0.6 : 0.05, 1) : 0;
-    const k = Math.min(1, dt * (this.dodge > 0 ? 6 : 3.5)), now = speed + (go - speed) * k;
+    const go = wantX || wantZ ? top * clamp(1.25 - Math.abs(turn) * 0.8, quick ? 0.6 : 0.05, 1) : 0;
+    const k = Math.min(1, dt * (quick ? 6 : 3.5)), now = speed + (go - speed) * k;
     this.velocity.set(Math.sin(this.yaw) * now, 0, Math.cos(this.yaw) * now);
     const bx = p.x, bz = p.z;
     p.addScaledVector(this.velocity, dt);
@@ -410,6 +543,21 @@ export class Person {
     this.gait = now < 0.18 ? 'stand' : hurt && now < 1 ? 'limp' : now < 1.9 ? 'walk' : now < 3.1 ? 'jog' : now < 4 ? 'run' : 'sprint';
   }
   private quiet = 0;
+  private lookAt = 0;
+
+  /** Somewhere to run to without a thought: a few metres off, rather away from cars, turning wildly. */
+  private anywhere(ctx: GameContext, scene: Scene): Vector3 {
+    const p = this.position, best = new Vector3(); let top = -Infinity;
+    this.blocked = 0;
+    for (let i = 0; i < 7; i++) {
+      const a = this.yaw + (ctx.random() - 0.5) * 3.4, s = 3 + ctx.random() * 3.5, x = (Math.sign(p.x) || 1) * clamp(Math.abs(p.x + Math.sin(a) * s), 1.4, RAIL_X - 1), z = p.z + Math.cos(a) * s;
+      let worth = ctx.random() + Math.min(1, Math.hypot(x - p.x, z - p.z) / 3);
+      for (const b of scene.blocks) for (const k of [0.35, 0.7, 1]) if (b.inside(e.set(p.x + (x - p.x) * k, 0.6, p.z + (z - p.z) * k), 0.7, hit)) worth -= 1;
+      for (const f of scene.fires) if (Math.hypot(f.at.x - x, f.at.z - z) < f.radius + 1) worth -= 1;
+      if (worth > top) { top = worth; best.set(x, 0, z); }
+    }
+    return best;
+  }
 
   private flee(x: number, z: number, seconds: number): void { this.dodge = seconds; this.dodgeX = x; this.dodgeZ = z; this.goal = null; }
 

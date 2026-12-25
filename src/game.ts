@@ -3,6 +3,7 @@ import { mulberry, type GameContext, type System } from './core/context';
 import { Drive } from './drive/drive';
 import { DriverSystem } from './drivers/drivers';
 import { GameAudio } from './fx/audio';
+import { Burning, type BurningFrame } from './fx/burning';
 import { Effects } from './fx/effects';
 import { Graphics, type GraphicsOptions } from './graphics/graphics';
 import { quality } from './graphics/quality';
@@ -43,8 +44,10 @@ export class Game {
   readonly round: RoundSystem;
   /** The player at the wheel, the last part of a round. */
   readonly drive: Drive;
-  readonly effects = new Effects(this.items);
-  readonly audio = new GameAudio();
+  /** Burning petrol. After everyone has moved and the camera is placed; before effects and sound, which read it. */
+  readonly burning = new Burning();
+  readonly effects = new Effects(this.items, this.burning);
+  readonly audio = new GameAudio(this.burning);
   /** Mirrors of the car the player looks out of. */
   readonly mirrors: Mirrors;
   readonly catalog = CATALOG;
@@ -60,15 +63,24 @@ export class Game {
 
   constructor(canvas: HTMLCanvasElement, opts: GameOptions = {}) {
     this.gfx = new Graphics(canvas, opts);
+    this.drivers.fires = this.burning.hearths; this.burning.torches = () => this.drivers.torches(); this.burning.lamps = this.damage.fires;
+    type Wreck = ReturnType<DamageSystem['snapshot']>;
+    const { damage, burning } = this, wreckage = {
+      snapshot: (): [Wreck, BurningFrame] => [damage.snapshot(), burning.snapshot()],
+      restore: (c: GameContext, a: unknown, b: unknown, k: number) => {
+        const [w, f] = a as [Wreck, BurningFrame];
+        damage.restore(c, w, (b as [Wreck, BurningFrame])[0], k); burning.restore(f);
+      },
+    };
     this.round = new RoundSystem({
       player: this.player, environment: this.environment, gfx: this.gfx, restart: () => this.reset(),
-      traffic: this.traffic, fleet: this.traffic.fleet, items: this.items, drivers: this.drivers, wreckage: this.damage, stage: this.stage,
+      traffic: this.traffic, fleet: this.traffic.fleet, items: this.items, drivers: this.drivers, wreckage, stage: this.stage,
       wipe: () => { this.effects.clear(); this.audio.clear(); }, settle: (dt) => this.effects.render(this.ctx, dt),
     });
     this.drive = this.round.drive = new Drive({ environment: this.environment, traffic: this.traffic });
     this.drive.window = this.window; this.drive.chase = this.pursuit;
     this.gfx.mirrors = this.mirrors = new Mirrors(this.gfx.scene, [this.environment, this.effects]);
-    this.systems = [this.environment, this.drivers, this.drive, this.traffic, this.damage, this.items, this.player, this.window, this.round, this.effects, this.audio];
+    this.systems = [this.environment, this.drivers, this.drive, this.traffic, this.damage, this.items, this.player, this.window, this.round, this.burning, this.effects, this.audio];
     this.ctx = {
       scene: this.gfx.scene, camera: this.gfx.camera, renderer: this.gfx.renderer, events: new EventBus(), physics: new PhysicsWorld(),
       vehicles: [], items: [], time: 0, timeScale: 1, random: mulberry(opts.seed ?? (Math.random() * 1e9) | 0),
@@ -122,6 +134,7 @@ export class Game {
     this.drive.reset(this.ctx);
     this.traffic.restart(this.ctx);
     this.damage.clear(this.ctx);
+    this.burning.clear();
     this.effects.clear();
     this.audio.clear();
   }
