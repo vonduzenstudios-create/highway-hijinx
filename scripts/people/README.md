@@ -7,7 +7,10 @@ Builds everything in `src/drivers/people/assets`. Only needed to change a person
    - `makehuman/data/targets.npz`: from the PyPI package `makehuman` 1.3.2 (body and face shapes, CC0).
    - `cmu.h5`: https://storage.googleapis.com/dm_control/cmu_2020_dfe3e9e0.h5 (CMU motion capture).
 2. In an empty folder with `npm i meshoptimizer` and Python with numpy, scipy, pillow and h5py, run
-   `people.py`, `topack.py`, `node lod.mjs`, then `retarget.py`. Results land in `out/`.
+   `people.py`, `topack.py`, `node lod.mjs`, `hair.py out`, then `retarget.py`. Results land in `out/`.
+
+`hair.py` seats the hair: it sinks skin that hair covers, and tells each hair vertex how loosely it hangs and how far it
+can move before it meets the head. It changes the files in place, once, and prints how much scalp still shows at each level.
 
 `PEOPLE` in `people.py` lists everyone: body, clothes, hair, eyes and which parts of the shirt can be dyed.
 The policeman (`people.py cop`) is not a driver: move his three files to `src/round/cop`, not to the drivers' assets.

@@ -108,6 +108,7 @@ Work is split across parallel threads. Stay in your folders. If you need a chang
 - `eject.ts` throws people out of the car: through the windscreen when the car has no airbag, or the window beside them when it rolls or is struck. It needs a hard crash and someone who sits loosely (`drivers.ejectOdds`, 0.08; set it to 1 to see it in nearly every pile-up). `Cabin` is the inside of the car around them until they are clear, then the `Ragdoll` flies, hits cars and `Wall`s and lies still. Events: `driverEjected` at the glass, `bodyLanded`. `drivers.body(car, position)` gives the chest of anyone outside their car, live or in a replay.
 - `people/glasses.ts` holds the glasses and their flight. `airbagHitFace` tells when the bag lands and whether glasses came off; `drivers.hasGlasses(car)` who set out with some.
 - For 0.9 s after an airbag fires, `capture()` also keeps steps of 5 ms (`fine`), and playback uses `ctx.time` to find them, so very slow motion stays smooth.
+- Hair swings in a crash (`hhFlesh` in `crowd.ts`) only where it hangs free, and stops at the head and clothes. The limits are in the fourth numbers of position and normal, and skin under hair is sunk; both come from `scripts/people/hair.py`. A person without that step does not load.
 - `scripts/people` builds the assets; read its README first.
 
 ## How a round works
