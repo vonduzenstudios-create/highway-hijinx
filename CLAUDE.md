@@ -6,7 +6,7 @@ Three.js + TypeScript + Vite, WebGL 2. The goal is photoreal looks, realistic cr
 - `npm run check` runs types, tests and the build. CI runs the same on every PR.
 - `npm run build && npm run shot shots close wall` saves pictures of named scenes (`SCENES` in `scripts/shot.mjs`), or pass your own code as the scene. It fails on shader errors, page errors or NaN positions. Look at the pictures after any visual change. `LEVEL=low` in front draws at that graphics level. It uses software rendering, so ignore its draw speed. `STRICT=1` in front finds maths that software rendering forgives and some graphics cards do not: run it after any shader change.
 - Every merge to `main` is checked and published to https://vonduzenstudios-create.github.io/highway-hijinx/ by `.github/workflows/pages.yml`. The site sits in a subfolder, so load files by relative path.
-- Page options: `?seed=7` replays the same traffic, `?pr=1` sets pixel ratio, `?manual` stops the clock so scripts step it, and turns rounds off unless you add `?rounds`. `?level=low` picks a graphics level; `?manual` and `?measure` use high unless told. `?drive` starts at the wheel of the getaway car, with the usual odds of police (`?busted&drive` makes them certain). `window.game` is the running game.
+- Page options: `?seed=7` replays the same traffic, `?pr=1` sets pixel ratio, `?manual` stops the clock so scripts step it, and turns rounds off unless you add `?rounds`. `?level=low` picks a graphics level; `?manual` and `?measure` use high unless told. `?drive` starts at the wheel of the getaway car, with the usual odds of police (`?busted&drive` makes them certain). `?weather=night-rain` picks the weather (names in `FORECASTS`); scripts have a clear day unless they ask. `window.game` is the running game.
 
 ## Who owns what
 Work is split across parallel threads. Stay in your folders. If you need a change elsewhere, keep it small and additive.
@@ -21,6 +21,7 @@ Work is split across parallel threads. Stay in your folders. If you need a chang
 | Police chase | `src/police`, `src/vehicles/policeCar.ts` | `Pursuit`, `Officer` |
 | Driving the getaway car | `src/drive`, `src/world/bend.ts` | `Drive`, `Handling`, `DriveHud` |
 | Menu, settings, main loop | `src/menu`, `src/main.ts` | `Menu`, `Settings`, `Pace` |
+| Weather: look, sound, who chooses | `src/weather`, `src/core/weather.ts` | `ctx.weather`, `Game.forecast` |
 | Shared | `src/core`, `src/game.ts`, `src/world/road.ts` | `GameContext`, `System`, `GameEvents` |
 
 ## How modules talk
@@ -37,6 +38,11 @@ Work is split across parallel threads. Stay in your folders. If you need a chang
 - Use `ctx.random()`, not `Math.random()`, for anything that affects play, so seeds replay.
 - Lane and bridge numbers come from `src/world/road.ts`. Visuals and physics both read it.
 - `src/physics` and all driving logic must run without a DOM, so tests can use them.
+
+## How the weather works
+- `ctx.weather` (`src/core/weather.ts`, no DOM) is one object that everybody reads: `kind`, `night`, how hard it falls, `wet`, `cover`, `sight`, `wind`. It holds still during a round. `Game.reset()` changes it before traffic is refilled, the menu at any moment through `game.forecast`. `weatherChanged` tells.
+- Round 1 is a clear day, then `nextForecast()` draws one, never the same twice in a row. It has dice of its own, so a seed gives the same traffic in any weather.
+- `coverAt(weather, x)` says how white the road is at `x`. Tyres and the road's shader both follow it.
 
 ## How crashes work
 - Untouched cars are `driven`: a cheap tyre model moves them. First contact hands the body to the solver (`soft`), with the same tyre model, so an injured car can still brake and steer.

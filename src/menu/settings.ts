@@ -1,3 +1,4 @@
+import { isForecast, type Forecast } from '../core/weather';
 import type { Level } from '../graphics/quality';
 
 export interface Settings {
@@ -6,6 +7,8 @@ export interface Settings {
   fps: number;
   /** Show the frame rate in a corner. */
   meter: boolean;
+  /** The weather to play in, or a new one each round. */
+  weather: Forecast | 'any';
 }
 
 export const RATES = [30, 60, 0];
@@ -22,6 +25,7 @@ export function parse(text: string | null): Partial<Settings> {
   if (LEVEL_NAMES.includes(o.level as string)) out.level = o.level as Level;
   if (RATES.includes(o.fps as number)) out.fps = o.fps as number;
   if (typeof o.meter === 'boolean') out.meter = o.meter;
+  if (o.weather === 'any' || isForecast(o.weather)) out.weather = o.weather;
   return out;
 }
 

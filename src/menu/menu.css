@@ -11,6 +11,10 @@
 .mn-row { display: grid; grid-auto-flow: column; grid-auto-columns: 1fr; border: 2px solid var(--paint); border-radius: 8px; overflow: hidden; }
 .mn-row label { position: relative; cursor: pointer; text-align: center; }
 .mn-row label + label { border-left: 2px solid var(--paint); }
+.mn-many { grid-auto-flow: row; grid-template-columns: repeat(4, 1fr); }
+.mn-many label:nth-child(4n + 1) { border-left: 0; }
+.mn-many label:nth-child(n + 5) { border-top: 2px solid var(--paint); }
+.mn-many span { font-size: 14px; padding: 7px 3px; }
 .mn-row input { position: absolute; inset: 0; opacity: 0; margin: 0; cursor: pointer; }
 .mn-row span { display: block; padding: 8px 6px; font-size: 16px; font-weight: 600; }
 .mn-row label:hover span { background: #ffffff1f; }
@@ -29,7 +33,7 @@
   .mn-sign { width: min(800px, 100%); display: grid; grid-template-columns: 1fr 1fr; column-gap: 34px; align-content: start; }
   .mn-sign > * { grid-column: 1; }
   .mn-sign > h1 { grid-column: 1 / -1; }
-  .mn-sign > dl { grid-column: 2; grid-row: 2 / span 6; align-content: start; margin: 0; padding: 0 0 0 28px; border-top: 0; border-left: 2px solid #eef3ee66; grid-template-columns: 1fr; gap: 0; }
+  .mn-sign > dl { grid-column: 2; grid-row: 2 / span 7; align-content: start; margin: 0; padding: 0 0 0 28px; border-top: 0; border-left: 2px solid #eef3ee66; grid-template-columns: 1fr; gap: 0; }
   .mn-sign dd { margin-bottom: 7px; }
 }
 .paused #dot, .paused #bar, .paused #items, .paused #slow, .paused .rd-top, .paused .rd-hint, .paused .rd-tally, .paused .rd-skip, .paused .rd-tag { visibility: hidden; }

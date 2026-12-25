@@ -7,6 +7,9 @@ const LEVELS: [Level, string, string][] = [
   ['medium', 'Medium', 'Sharper, with softer shadows. Works a laptop harder.'],
   ['high', 'High', 'Everything on. Needs a real graphics card, and will heat up a weak laptop.'],
 ];
+const WEATHER: [Settings['weather'], string][] = [
+  ['any', 'Surprise me'], ['clear', 'Clear'], ['night', 'Night'], ['rain', 'Rain'], ['night-rain', 'Night rain'], ['hail', 'Hail'], ['snow', 'Light snow'], ['blizzard', 'Blizzard'],
+];
 const RATES: [number, string][] = [[30, '30 fps'], [60, '60 fps'], [0, 'No limit']];
 const HELP: [string, string][] = [
   ['Left mouse', 'Hold to wind up, let go to throw. Five a round'], ['Right mouse', 'Zoom'], ['Scroll', 'Pick what to throw'], ['W A S D', 'Walk the bridge'],
@@ -38,6 +41,8 @@ export class Menu {
     this.note.setAttribute('aria-live', 'polite');
     this.rates = this.choice('Frame rate', 'fps', RATES, () => this.settings.fps, (fps) => this.change({ fps }));
     const levels = this.choice('Graphics', 'level', LEVELS, () => this.settings.level, (level) => this.change({ level, fps: rateFor(level) }));
+    // Joins the sign once every weather can be seen.
+    void this.choice('Weather', 'weather', WEATHER, () => this.settings.weather, (w) => this.change({ weather: w }));
     const meter = el('input'); meter.type = 'checkbox'; meter.checked = this.settings.meter;
     meter.addEventListener('change', () => this.change({ meter: meter.checked }));
     const help = el('dl');
@@ -78,7 +83,7 @@ export class Menu {
 
   /** A row of choices, one of them picked. */
   private choice<T extends string | number>(name: string, key: string, list: [T, string, string?][], now: () => T, pick: (v: T) => void): HTMLElement {
-    const row = el('div', 'mn-row');
+    const row = el('div', list.length > 4 ? 'mn-row mn-many' : 'mn-row');
     for (const [v, text] of list) {
       const i = el('input'); i.type = 'radio'; i.name = key; i.value = String(v); i.checked = now() === v;
       i.addEventListener('change', () => pick(v));

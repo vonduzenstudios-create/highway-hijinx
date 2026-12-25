@@ -3,6 +3,7 @@ import type { PhysicsWorld } from '../physics/world';
 import type { Item } from '../throwing/item';
 import type { Vehicle } from '../vehicles/vehicle';
 import type { EventBus } from './events';
+import type { Weather } from './weather';
 
 /** Shared state handed to every system. */
 export interface GameContext {
@@ -15,6 +16,8 @@ export interface GameContext {
   readonly vehicles: Vehicle[];
   /** Everything loose in the world, owned by ItemSystem. */
   readonly items: Item[];
+  /** The same all through a round. */
+  readonly weather: Weather;
   /** Game seconds since start. */
   time: number;
   /** 1 is real time, 0.15 is slow motion. */
