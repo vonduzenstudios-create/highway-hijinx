@@ -48,6 +48,13 @@ const SCENES = {
   officer: 'const q = chase(); go(3.4); const o = game.pursuit.officers[0].car; follow(o, 1.0, 1.45, 2.3, 0.3, 1.05, 0)',
   // A car takes off from the skate ramp with its left wheels.
   ramp: 'go(1); const v = pick(); const r = game.items.spawn(ctx, game.catalog.find((d) => d.id === "ramp"), v.toWorld(0.85, 0.16, 9), ctx.camera.quaternion.clone().identity(), new V(), new V()); r.airborne = false; go(0.62); follow(v, 6.2, 0.9, 4.6)',
+  // Big traffic, one by one, and a semi that runs into the back of a queue.
+  semi: 'go(0.2); const v = haul("semi"); go(0.3); follow(v, -6.5, 2.4, 9.5, 0, 1.6, -3)',
+  semiBack: 'go(0.2); const v = haul("semi", -40, 25, 1, 1).tows; go(0.3); follow(v, -5.5, 2.4, -14, 0, 1.9, -3)',
+  coach: 'go(0.2); const v = haul("coach", -40, 25, 1, 5); go(0.3); follow(v, -6.5, 2.4, 11, 0, 1.6, 0)',
+  motorhome: 'go(0.2); const v = haul("motorhome"); go(0.3); follow(v, 5.5, 2.2, 7.5, 0, 1.5, 0)',
+  boat: 'go(0.2); const v = haul("boat"); go(0.3); follow(v, 7, 2.4, 2, 0, 1.1, -5)',
+  camper: 'go(0.2); const v = haul("camper", -40, 25, 1, 1); go(0.3); follow(v, -7, 2.4, 0, 0, 1.2, -5)',
   // Petrol bombs: in the hand, on the road, on a car; then its driver on fire, on the ground, and up again.
   bottle: 'game.player.select(game.catalog.findIndex((d) => d.id === "molotov")); go(1.5)',
   petrol: 'const i = game.items.spawn(ctx, game.catalog.find((d) => d.id === "molotov"), new V(-7, 1, -16), ctx.camera.quaternion.clone().identity(), new V(0, -9, -9), new V(3, 0, 0)); ctx.events.emit("itemThrown", { item: i }); go(1.6); still(new V(-13.6, 1.7, -9.5), new V(-7.4, 0.7, -17))',
@@ -121,6 +128,12 @@ for (const name of want.length ? want : ['view']) {
     };
     const watch = (p, x, y, z) => { const c = p.position.clone(); still(new V(c.x + (c.x < -6 ? x : -x), y, c.z + z), new V(c.x, p.state === 'douse' ? 0.3 : 0.95, c.z)); };
     const patrol = () => { const o = pick(), v = new o.constructor(game.police, game.police.colors[0]); v.police = { lights: true, siren: 1 }; v.dir = 1; v.lane = 1; v.place(o.position.x - 3.7 * (o.lane === 2 ? -1 : 1), o.position.z, 0, 28); game.traffic.add(ctx, v); return v; };
+    /** One of the big ones, by what it is made of ('semi', 'coach', 'motorhome', 'boat', 'camper'), in place of the traffic near the bridge. */
+    const haul = (id, z = -40, speed = 25, lane = 1, plate = 0, x = 0) => {
+      const h = game.hauls.find((q) => q.units.some((s) => s.id === id));
+      for (const v of [...ctx.vehicles]) if (v.slot >= 0 && v.dir > 0 && Math.abs(v.position.z - z) < 60) game.traffic.remove(ctx, v);
+      const v = game.traffic.haul(ctx, h.units, x || -(1.6 + 3.7 * (lane + 0.5)), z, 1, speed, lane); for (let t = v; t; t = t.tows) { t.plate = plate; t.dirt = 0.1; } return v;
+    };
     const chase = () => {
       go(1); const q = pick(); q.pilot = 'player'; q.place(q.position.x, -320, 0, 36); game.pursuit.start(ctx, q);
       const step = game.traffic.preStep.bind(game.traffic);

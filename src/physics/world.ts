@@ -1,3 +1,4 @@
+import { apart, holdJoint, type Joint } from './joint';
 import type { SoftBody } from './softbody';
 
 /** Axis-aligned immovable box (barriers, piers). */
@@ -52,9 +53,21 @@ const FLOOR = 4000;
 /** Overlap left alone between hard objects and car bodies, so a wedged object does not saw at the metal. */
 const SLOP = 0.01;
 
+const MEAN = [0, 0, 0];
+/** Mean velocity of a body's nodes, into MEAN, and how much any of them differs from it, m/s. */
+function spread({ v, n }: SoftBody): number {
+  MEAN[0] = MEAN[1] = MEAN[2] = 0;
+  for (let k = 0; k < n * 3; k++) MEAN[k % 3] += v[k] / n;
+  let most = 0;
+  for (let k = 0; k < n * 3; k += 3) most = Math.max(most, (v[k] - MEAN[0]) ** 2 + (v[k + 1] - MEAN[1]) ** 2 + (v[k + 2] - MEAN[2]) ** 2);
+  return Math.sqrt(most);
+}
+
 export class PhysicsWorld {
   readonly bodies: SoftBody[] = [];
   readonly statics: StaticBox[] = [];
+  /** Hitches and straps between bodies. One that gives way is taken off the list and says so through `onBreak`. */
+  readonly joints: Joint[] = [];
   /** Terrain lookup. `out` is reused. */
   ground: (x: number, z: number, out: GroundSample) => void = (_x, _z, o) => {
     o.height = 0; o.friction = 0.7; o.material = 'asphalt';
@@ -84,6 +97,10 @@ export class PhysicsWorld {
     this.map.clear();
     for (const b of this.bodies) b.updateBounds(dt);
     this.buildPairs(dt);
+    for (let i = this.joints.length - 1; i >= 0; i--) if (this.joints[i].a.body.removed || this.joints[i].b.body.removed) this.joints.splice(i, 1);
+    // What hangs together wakes together.
+    for (const { a: { body: a }, b: { body: b } } of this.joints) if ((a.mode === 'asleep') !== (b.mode === 'asleep')) { a.wake(); b.wake(); }
+    const held = this.joints.filter((j) => j.a.body.mode === 'soft' && j.b.body.mode === 'soft');
     const live = this.bodies.filter((b) => b.mode === 'soft');
     for (let s = 0; s < n; s++) {
       this.now = s;
@@ -98,6 +115,8 @@ export class PhysicsWorld {
         b.solveBeams(H);
         if (b.rigid) b.readPose();
       }
+      // Several straps over one load share it only after a few rounds.
+      for (let i = 0; i < 4; i++) for (const j of held) if (!i || j.fixed) holdJoint(j, H, !i);
       for (const p of this.pairs) if (p.ramp) this.solveRamp(p.b, p.a); else if (p.skin) this.solveSkinPair(p); else this.solveNodePair(p);
       for (const b of live) {
         this.solveStatic(b);
@@ -106,6 +125,7 @@ export class PhysicsWorld {
         if (b.rigid) b.rigidify();
       }
     }
+    for (const j of held) if (apart(j) > j.slack) { this.joints.splice(this.joints.indexOf(j), 1); j.onBreak?.(); }
     this.settle(live, dt);
     this.contacts.length = 0;
     const c6 = [0, 0, 0, 0, 0, 0];
@@ -133,6 +153,7 @@ export class PhysicsWorld {
     for (let again = ready.size > 0; again;) {
       again = false;
       for (const { a, b } of this.pairs) if (ready.has(a) !== ready.has(b)) { ready.delete(a); ready.delete(b); again = true; }
+      for (const { a: { body: a }, b: { body: b } } of this.joints) if (ready.has(a) !== ready.has(b)) { ready.delete(a); ready.delete(b); again = true; }
     }
     for (const b of ready) { b.mode = 'asleep'; b.v.fill(0); }
   }
@@ -169,10 +190,16 @@ export class PhysicsWorld {
       for (let j = i + 1; j < bs.length && bs[j].min[2] < a.max[2]; j++) {
         const b = bs[j];
         if (a.mode === 'asleep' && b.mode === 'asleep') continue;
-        if (!PhysicsWorld.overlap(a, b) || a.spares === b || b.spares === a) continue;
+        if (!PhysicsWorld.overlap(a, b) || a.spares === b || b.spares === a || this.together(a, b)) continue;
         this.addPair(a, b, dt);
       }
     }
+  }
+
+  /** A trailer cannot run into the truck that pulls it as long as both just follow the road, nor a load into what it is strapped to. */
+  private together(a: SoftBody, b: SoftBody): boolean {
+    for (const j of this.joints) if ((j.a.body === a && j.b.body === b) || (j.a.body === b && j.b.body === a)) return j.fixed || (a.mode === 'driven' && b.mode === 'driven');
+    return false;
   }
 
   private touchesBox(b: SoftBody, boxes: StaticBox[], dt: number): boolean {
@@ -207,26 +234,31 @@ export class PhysicsWorld {
         const k = i * 3, rv = Math.hypot(a.v[0] - b.v[k], a.v[1] - b.v[k + 1], a.v[2] - b.v[k + 2]);
         if (a.clearance(y[k], y[k + 1], y[k + 2], Q) < b.radius[i] + 0.1 + rv * dt) count++;
       }
-    } else for (let i = 0; i < a.n; i++) {
+    } else for (let i = 0, wild = spread(b); i < a.n; i++) {
       const k = i * 3, ra = a.radius[i];
       const x0 = x[k], x1 = x[k + 1], x2 = x[k + 2];
       const reach = ra + b.maxRadius + b.skinThickness + 0.5;
       if (x0 < b.min[0] - reach || x0 > b.max[0] + reach || x1 < b.min[1] - reach ||
         x1 > b.max[1] + reach || x2 < b.min[2] - reach || x2 > b.max[2] + reach) continue;
+      // No node of `b` comes nearer than this fast, so what is further off needs no closer look.
+      const fast = (Math.hypot(a.v[k] - MEAN[0], a.v[k + 1] - MEAN[1], a.v[k + 2] - MEAN[2]) + wild) * dt;
       if (skin) {
-        const t = b.skin;
+        const t = b.skin, most = (ra + b.skinThickness + Math.max(0.75, b.skinReach) + fast) ** 2;
         for (let q = 0; q < t.length; q += 3) {
           const p = t[q] * 3, p2 = t[q + 1] * 3, p3 = t[q + 2] * 3;
           const cx = (y[p] + y[p2] + y[p3]) / 3 - x0, cy = (y[p + 1] + y[p2 + 1] + y[p3 + 1]) / 3 - x1,
             cz = (y[p + 2] + y[p2 + 2] + y[p3 + 2]) / 3 - x2;
+          if (cx * cx + cy * cy + cz * cz > most) continue;
           const rv = Math.hypot(a.v[k] - b.v[p], a.v[k + 1] - b.v[p + 1], a.v[k + 2] - b.v[p + 2]);
-          const lim = ra + b.skinThickness + 0.75 + rv * dt;
+          const lim = ra + b.skinThickness + Math.max(0.75, b.skinReach) + rv * dt;
           if (cx * cx + cy * cy + cz * cz < lim * lim) push(i, q);
         }
       } else {
+        const most = (ra + b.maxRadius + 0.02 + fast) ** 2;
         for (let j = 0; j < b.n; j++) {
           const m = j * 3;
           const dx = y[m] - x0, dy = y[m + 1] - x1, dz = y[m + 2] - x2;
+          if (dx * dx + dy * dy + dz * dz > most) continue;
           const rv = Math.hypot(a.v[k] - b.v[m], a.v[k + 1] - b.v[m + 1], a.v[k + 2] - b.v[m + 2]);
           const lim = ra + b.radius[j] + 0.02 + rv * dt;
           if (dx * dx + dy * dy + dz * dz < lim * lim) push(i, j);
@@ -234,12 +266,44 @@ export class PhysicsWorld {
       }
     }
     if (skin && a.rigid) b.near.push(a);
-    if (!count) { this.pool.push(list); return; }
+    const wide = !skin && (a.broad || b.broad) ? [...this.across(a, b, dt), ...this.across(b, a, dt)] : [];
+    if (!count && !wide.some((w) => w.near) && (a.mode === 'driven' || b.mode === 'driven')) wide.length = 0;
+    if (!count && !wide.length) { this.pool.push(list); return; }
     // Lying next to something still is no reason to stay awake.
     const stirA = a.mode === 'asleep' || !b.stillTime, stirB = b.mode === 'asleep' || !a.stillTime;
     if (a.mode === 'driven') this.release(a, dt); else if (stirA) a.wake();
     if (b.mode === 'driven') this.release(b, dt); else if (stirB) b.wake();
-    this.pairs.push({ a, b, list, count, skin, ramp });
+    if (count) this.pairs.push({ a, b, list, count, skin, ramp }); else this.pool.push(list);
+    for (const w of wide) this.pairs.push({ a: w.a, b: w.b, list: w.list, count: w.count, skin: true, ramp: false });
+  }
+
+  /**
+   * Nodes of one car near the skin of a big vehicle, whose own nodes are too far apart to stop them.
+   * `near` says that one of them could touch it during this step.
+   */
+  private across(a: SoftBody, b: SoftBody, dt: number): { a: SoftBody; b: SoftBody; list: Int32Array; count: number; near: boolean }[] {
+    if (!b.broad) return [];
+    const x = a.x, y = b.x, t = b.skin, out: number[] = [];
+    const wild = spread(b);
+    let near = false;
+    for (let i = 0; i < a.n; i++) {
+      const k = i * 3, r = a.radius[i] + b.skinThickness, far = r + 0.3;
+      if (x[k] < b.min[0] - far || x[k] > b.max[0] + far || x[k + 1] < b.min[1] - far || x[k + 1] > b.max[1] + far || x[k + 2] < b.min[2] - far || x[k + 2] > b.max[2] + far) continue;
+      const most = (r + b.skinReach + 0.05 + (Math.hypot(a.v[k] - MEAN[0], a.v[k + 1] - MEAN[1], a.v[k + 2] - MEAN[2]) + wild) * dt) ** 2;
+      for (let q = 0; q < t.length; q += 3) {
+        const p = t[q] * 3, p2 = t[q + 1] * 3, p3 = t[q + 2] * 3;
+        const cx = (y[p] + y[p2] + y[p3]) / 3 - x[k], cy = (y[p + 1] + y[p2 + 1] + y[p3 + 1]) / 3 - x[k + 1], cz = (y[p + 2] + y[p2 + 2] + y[p3 + 2]) / 3 - x[k + 2];
+        if (cx * cx + cy * cy + cz * cz > most) continue;
+        const go = Math.hypot(a.v[k] - b.v[p], a.v[k + 1] - b.v[p + 1], a.v[k + 2] - b.v[p + 2]) * dt, lim = r + b.skinReach + 0.05 + go;
+        if (cx * cx + cy * cy + cz * cz > lim * lim) continue;
+        const ux = y[p2] - y[p], uy = y[p2 + 1] - y[p + 1], uz = y[p2 + 2] - y[p + 2], wx = y[p3] - y[p], wy = y[p3 + 1] - y[p + 1], wz = y[p3 + 2] - y[p + 2];
+        const nx = uy * wz - uz * wy, ny = uz * wx - ux * wz, nz = ux * wy - uy * wx, d = -(cx * nx + cy * ny + cz * nz) / (Math.hypot(nx, ny, nz) || 1);
+        if (d > r + 0.05 + go || d < -0.3 - go) continue;
+        out.push(i, q);
+        near ||= d < r + 0.02 + go && d > -0.05;
+      }
+    }
+    return out.length ? [{ a, b, list: Int32Array.from(out), count: out.length / 2, near }] : [];
   }
 
   private record(
@@ -247,7 +311,9 @@ export class PhysicsWorld {
     nx: number, ny: number, nz: number, impulse: number, speed: number, slide: number,
   ): void {
     const key = a.id * 100003 + (b ? b.id : surface.length + 90000);
-    const c = this.map.get(key);
+    let c = this.map.get(key);
+    // Big vehicles are met by nodes and by skin, from either side. It is one contact all the same.
+    if (!c && b && (a.broad || b.broad) && (c = this.map.get(b.id * 100003 + a.id))) { nx = -nx; ny = -ny; nz = -nz; }
     if (!c) { this.map.set(key, { a, b, surface, x, y, z, at: this.now, nx, ny, nz, impulse, speed, slide }); return; }
     c.impulse += impulse;
     if (slide > c.slide) c.slide = slide;

@@ -164,7 +164,7 @@ export class GameAudio implements System {
     e.on('itemHitVehicle', ({ item, vehicle, impulse, speed, point }) => {
       if (speed < 1.5 || !this.fresh(ctx, item, impulse)) return;
       const k = Math.min(1, impulse / 320);
-      say(k > 0.5 ? 'panelBig' : 'panel', point, 0.25 + 1.1 * k, 1.15 - 0.2 * k - (vehicle.spec.mass - 1500) / 9000);
+      say(k > 0.5 ? 'panelBig' : 'panel', point, 0.25 + 1.1 * k, Math.max(0.55, 1.15 - 0.2 * k - (vehicle.spec.mass - 1500) / 9000));
       this.knock(ctx, item.def, point, impulse, 0.8);
     });
     e.on('itemHitWorld', ({ item, impulse, speed, point }) => { if (speed > 0.8 && this.fresh(ctx, item, impulse)) this.knock(ctx, item.def, point, impulse, 1); });
@@ -266,13 +266,14 @@ export class GameAudio implements System {
       const doppler = Math.max(0.7, Math.min(1.45, SOUND / (SOUND + R.dot(v.velocity) / d))) * pace, near = 1 / (1 + d / 60);
       const at = v.position;
       roar.push({ key: v, at, gain: Math.min(1, (v.speed / 30) ** 2) * 1.15 * near * 1.6, rate: doppler * (0.7 + v.speed / 100) });
-      if (v.engineAlive) engine.push({ key: v, at, gain: (0.09 + 0.3 * v.controls.throttle) * near, rate: doppler * (0.75 + v.speed / 34) });
+      const heavy = !!v.spec.truck;
+      if (v.spec.crewless) { /* no engine, only tyres */ } else if (v.engineAlive) engine.push({ key: v, at, gain: (heavy ? 0.24 + 0.4 * v.controls.throttle : 0.09 + 0.3 * v.controls.throttle) * near, rate: doppler * (heavy ? 0.42 + v.speed / 110 : 0.75 + v.speed / 34) });
       else if (v.speed < 15) hiss.push({ key: v, at, gain: 0.16 * near, rate: pace });
       let slip = 0;
       for (const w of v.wheels) if (w.attached && w.slip > 2.5) slip = Math.max(slip, w.slip);
       if (slip) skid.push({ key: v, at, gain: Math.min(0.7, slip / 16) * near * 1.5, rate: doppler * (0.82 + Math.min(0.3, slip / 70)) });
       if (wail) siren[wail - 1].push({ key: v, at, gain: 0.6 / (1 + d / 90) + 0.05, rate: doppler });
-      if (v.controls.horn) horn[Math.floor(v.spec.mass + v.color.r * 97) % 3].push({ key: v, at, gain: 0.75 * near + 0.05, rate: doppler });
+      if (v.controls.horn) horn[Math.floor(v.spec.mass + v.color.r * 97) % 3].push({ key: v, at, gain: (v.spec.truck ? 1.1 : 0.75) * near + 0.05, rate: doppler * (v.spec.truck ? 0.62 : 1) });
     }
     const scrape: Want[] = [];
     for (const [v, g] of this.grind) {

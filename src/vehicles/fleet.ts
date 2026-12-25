@@ -8,11 +8,16 @@ import { quality } from '../graphics/quality';
 import { DENTS, makeCarMaterials, makeNodeTexture, MAX_VEHICLES, PARTS_AT, ROW, SPLATS, STATE, type CarMaterials } from './carMaterial';
 import { shiftX, shiftY } from '../world/bend';
 import { fitted, fittedShade, strobe } from './policeCar';
-import { lookOf, POLICE, SPECS, type VehicleSpec } from './spec';
+import { buildBig } from './big';
+import { HEAVY, lookOf, POLICE, SPECS, type VehicleSpec } from './spec';
 import { MAX_DENTS, MAX_SPLATS, type Vehicle } from './vehicle';
 
 /** Cars drawn in full detail at once, at most. */
 const CLOSE_UPS = 3;
+/** Most wheels of one kind in one picture. */
+const WHEELS = MAX_VEHICLES * 6;
+/** Where the tyres of a wheel stand, in wheel radii from its middle: one, or two side by side. */
+const ONLY = [0], TWIN = [0.33, -0.33];
 /** Metres beyond which a car casts no shadow. */
 const SHADE_REACH = 130;
 
@@ -39,7 +44,7 @@ export class FleetRenderer {
   private looks = new Map<string, { clean: Look; worn: Look }>();
   private all: Batch[] = [];
   private free = Array.from({ length: MAX_VEHICLES }, (_, i) => MAX_VEHICLES - 1 - i);
-  /** Tyres and rims near by, the same far away, and the shadow of a wheel. */
+  /** Tyres and rims near by, the same far away, the shadow of a wheel, and near by again, for trucks. */
   private wheels: InstancedMesh[][] = [];
   private cars: Vehicle[] = [];
   private time = 0;
@@ -48,17 +53,18 @@ export class FleetRenderer {
 
   /** Makes the meshes. Not in the constructor, so tests can run traffic without a screen. */
   build(scene: Scene): void {
-    for (const s of [...SPECS, POLICE]) {
-      const m = makeCarMaterials(s, this.nodes), shade = s.look ? fittedShade(buildShade(s), s) : buildShade(s);
+    for (const s of [...SPECS, POLICE, ...HEAVY]) {
+      const m = makeCarMaterials(s, this.nodes), shade = s.look ? fittedShade(buildShade(s), s) : HEAVY.includes(s) ? buildShade(s, buildBig(s, 3).shell) : buildShade(s);
       const look = (k: 'clean' | 'worn'): Look => ({
         bodies: LODS.map((_, lod) => { const b = bodyFor(s, lod); return this.batch([b.shell, b.glass], m[k], k === 'clean' ? [0, b.covered] : [b.belly, Infinity]); }), shade: this.batch([shade], m[k]),
       });
       this.looks.set(lookOf(s), { clean: look('clean'), worn: look('worn') });
     }
     const rubber = new MeshStandardMaterial({ color: 0x121213, roughness: 0.92 }), alloy = new MeshStandardMaterial({ color: 0xa9adb2, roughness: 0.32, metalness: 0.9 });
-    const wheel = (g: BufferGeometry, m: MeshStandardMaterial) => { const w = new InstancedMesh(g, m, MAX_VEHICLES * 4); w.frustumCulled = false; w.receiveShadow = true; w.count = 0; this.group.add(w); return w; };
+    const wheel = (g: BufferGeometry, m: MeshStandardMaterial) => { const w = new InstancedMesh(g, m, WHEELS); w.frustumCulled = false; w.receiveShadow = true; w.count = 0; this.group.add(w); return w; };
     const plain = tyreGeometry(14, true);
-    this.wheels = [[wheel(tyreGeometry(), rubber), wheel(rimGeometry(), alloy)], [wheel(plain, rubber), wheel(new CylinderGeometry(0.66, 0.66, 0.4, 12).rotateZ(-Math.PI / 2), alloy)], [wheel(new CylinderGeometry(0.98, 0.98, 0.6, 14).rotateZ(-Math.PI / 2), rubber)]];
+    this.wheels = [[wheel(tyreGeometry(), rubber), wheel(rimGeometry(), alloy)], [wheel(plain, rubber), wheel(new CylinderGeometry(0.66, 0.66, 0.4, 12).rotateZ(-Math.PI / 2), alloy)], [wheel(new CylinderGeometry(0.98, 0.98, 0.6, 14).rotateZ(-Math.PI / 2), rubber)],
+      [wheel(tyreGeometry(32, false, 5), rubber), wheel(truckRim(), alloy)]];
     const w = this.wheels[2][0];
     let n = 0;
     w.castShadow = true; w.onBeforeShadow = () => { w.count = n; }; w.onAfterShadow = () => { w.count = 0; };
@@ -69,7 +75,9 @@ export class FleetRenderer {
   }
   private shadeWheels: (n: number) => void = () => {};
 
-  get full(): boolean { return this.free.length === 0; }
+  /** How many more there is room for. */
+  get room(): number { return this.free.length; }
+  get full(): boolean { return this.room === 0; }
 
   add(v: Vehicle): void { v.slot = this.free.pop() ?? -1; }
   remove(v: Vehicle): void { if (v.slot >= 0) this.free.push(v.slot); v.slot = -1; }
@@ -164,14 +172,14 @@ export class FleetRenderer {
     for (const b of this.all) b.count = 0;
     view.setFromProjectionMatrix(M.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse));
     const eye = S.setFromMatrixPosition(camera.matrixWorld), zoom = camera instanceof PerspectiveCamera ? Math.tan((camera.fov * Math.PI) / 360) / 0.637 : 1;
-    const seen = this.cars.map((v) => ({ v, away: v.position.distanceTo(eye) })).sort((a, b) => a.away - b.away), turned = [0, 0, 0];
+    const seen = this.cars.map((v) => ({ v, away: v.position.distanceTo(eye) })).sort((a, b) => a.away - b.away), turned = [0, 0, 0, 0];
     let close = 0;
     for (const { v, away } of seen) {
-      const reach = v.spec.length * 0.6;
+      const reach = Math.hypot(v.spec.length / 2, v.spec.height / 2) + 0.4;
       const { x, y, z } = v.position;
-      ball.center.set(x + shiftX(z), y + 0.7 + shiftY(z), z);
+      ball.center.set(x + shiftX(z), y + v.spec.height / 2 + shiftY(z), z);
       // A shadow reaches a little further than the car that casts it.
-      ball.radius = reach + 4;
+      ball.radius = reach + 2.3 * v.spec.height;
       if (!view.intersectsSphere(ball)) continue;
       const hurt = worn(v), look = this.looks.get(lookOf(v.spec))![hurt ? 'worn' : 'clean'], shade = away < SHADE_REACH;
       if (shade) this.put(look.shade, v);
@@ -187,8 +195,13 @@ export class FleetRenderer {
       for (const wh of v.wheels) {
         if (!wh.attached) continue;
         wheelMatrix(v, wh.x > 0, wh.steered ? v.controls.steer : 0, wh.spin, wh.pos, M);
-        if (drawn) { for (const m of this.wheels[far]) m.setMatrixAt(turned[far], M); turned[far]++; }
-        if (shade) this.wheels[2][0].setMatrixAt(turned[2]++, M);
+        const kind = far || !v.spec.truck ? far : 3;
+        // Twin tyres stand either side of the middle.
+        for (const by of wh.twin ? TWIN : ONLY) {
+          if (by) { const e = v.matrix.elements, s = by * v.spec.wheelRadius; M.elements[12] = wh.pos.x + e[0] * s; M.elements[13] = wh.pos.y + e[1] * s; M.elements[14] = wh.pos.z + e[2] * s; }
+          if (drawn && turned[kind] < WHEELS) { for (const m of this.wheels[kind]) m.setMatrixAt(turned[kind], M); turned[kind]++; }
+          if (shade && turned[2] < WHEELS) this.wheels[2][0].setMatrixAt(turned[2]++, M);
+        }
       }
     }
     this.wheels.forEach((l, i) => { for (const m of l) { m.count = turned[i]; m.instanceMatrix.needsUpdate = true; } });
@@ -213,7 +226,7 @@ export function bodyFor(s: VehicleSpec, lod: number): BodyGeometry {
   if (!b) {
     // Shares the hard work with the model it is based on.
     const plain = s.look ? bodyFor({ ...s, look: undefined }, lod) : null;
-    bodies.set(k, (b = plain ? { ...plain, ...fitted(plain, s, lod) } : buildBody(s, LODS[lod])));
+    bodies.set(k, (b = plain ? { ...plain, ...fitted(plain, s, lod) } : HEAVY.includes(s) ? buildBig(s, lod) : buildBody(s, LODS[lod])));
   }
   return b;
 }
@@ -227,11 +240,27 @@ export function wheelMatrix(v: Vehicle, left: boolean, steer: number, spin: numb
   return out.compose(pos, q0, ONE.setScalar(v.spec.wheelRadius));
 }
 
-export function tyreGeometry(sides = 36, plain = false): BufferGeometry {
+/** `ribs` gives a tyre that many plain ribs instead of a car's tread. */
+export function tyreGeometry(sides = 36, plain = false, ribs = 0): BufferGeometry {
   const p = plain ? [[0.66, -0.3], [0.95, -0.33], [1, 0], [0.95, 0.33], [0.66, 0.3]]
+    : ribs ? [[0.6, -0.27], [0.8, -0.32], [0.95, -0.3], ...Array.from({ length: ribs }, (_, i) => { const a = -0.27 + (i * 0.54) / ribs, w = 0.54 / ribs; return [[0.97, a], [1, a + 0.012], [1, a + w - 0.02], [0.97, a + w - 0.008]]; }).flat(), [0.95, 0.3], [0.8, 0.32], [0.6, 0.27]]
     : [[0.66, -0.3], [0.9, -0.33], [0.975, -0.29], [1, -0.22], [1, -0.1], [0.985, -0.09], [0.985, -0.07], [1, -0.06], [1, 0.06],
       [0.985, 0.07], [0.985, 0.09], [1, 0.1], [1, 0.22], [0.975, 0.29], [0.9, 0.33], [0.66, 0.3]];
   return new LatheGeometry(p.map(([r, y]) => new Vector2(r, y)), sides).rotateZ(-Math.PI / 2);
+}
+
+/** Pressed steel wheel of a truck: a deep dish with hand holes, ten nuts and a hub that stands out. */
+function truckRim(): BufferGeometry {
+  const turn = (p: number[][], n: number) => new LatheGeometry(p.map(([r, y]) => new Vector2(r, y)), n), parts: BufferGeometry[] = [
+    turn([[0.55, -0.27], [0.55, 0.16], [0.61, 0.25], [0.64, 0.25], [0.62, 0.18], [0.6, -0.27]], 32),
+    turn([[0, 0.3], [0.14, 0.29], [0.17, 0.25], [0.17, 0.11], [0.36, 0.1], [0.4, 0.06], [0.44, 0.03], [0.44, -0.02], [0, -0.02]], 28),
+  ];
+  for (let i = 0; i < 10; i++) {
+    const a = (i * Math.PI) / 5;
+    parts.push(new CylinderGeometry(0.026, 0.03, 0.09, 6).translate(0.27, 0.14, 0).rotateY(a));
+    parts.push(new BoxGeometry(0.16, 0.04, 0.24).translate(0.49, 0, 0).rotateY(a + 0.3));
+  }
+  return mergeGeometries(parts.map((g) => { const n = g.toNonIndexed(); n.deleteAttribute('uv'); return n; }))!.rotateZ(-Math.PI / 2);
 }
 
 export function rimGeometry(): BufferGeometry {

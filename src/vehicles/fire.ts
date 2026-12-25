@@ -85,14 +85,14 @@ export class Fires {
       this.due.delete(v);
       this.burning.push({ v, age: 0, life: 60 + ctx.random() * 50 });
       v.fire = 0.02;
-      ctx.events.emit('fireStarted', { vehicle: v, point: v.deform(0, v.spec.noseY, v.spec.frontAxle, new Vector3()) });
+      ctx.events.emit('fireStarted', { vehicle: v, point: v.deform(0, v.spec.noseY, v.spec.rearEngine ? -v.spec.length / 2 + 0.8 : v.spec.frontAxle, new Vector3()) });
     }
     for (const b of [...this.burning]) {
       b.age += dt;
       b.v.fire = Math.max(0, Math.min(1, b.age / 14) * Math.min(1, (b.life - b.age) / 18));
       b.v.soot = Math.min(1, b.v.soot + b.v.fire * dt * 0.022);
       if (b.v.fire > 0.5 && b.v.brokenGlass !== 15 && ctx.random() < dt * 0.12) {
-        const pane = (['windshield', 'left', 'right', 'rear'] as const).find((_, i) => !(b.v.brokenGlass & [1, 4, 8, 2][i]));
+        const pane = (['windshield', 'left', 'right', 'rear'] as const).find((_, i) => !(b.v.brokenGlass & [1, 4, 8, 2][i]) && (b.v.spec.panes ?? 15) & [1, 4, 8, 2][i]);
         if (pane) { b.v.brokenGlass |= { windshield: 1, rear: 2, left: 4, right: 8 }[pane]; ctx.events.emit('glassBroke', { vehicle: b.v, pane, point: b.v.toWorld(0, b.v.spec.beltY + 0.2, 0.3) }); }
       }
       if (b.v.body.removed || b.age > b.life) { b.v.fire = 0; this.burning.splice(this.burning.indexOf(b), 1); }
@@ -117,7 +117,7 @@ export class Fires {
     this.owed += dt * 16;
     const spawn = Math.floor(this.owed); this.owed -= spawn;
     this.burning.forEach(({ v }, k) => {
-      const s = v.spec, f = v.fire, z0 = s.cowl - f * 0.5, z1 = s.length / 2 - 0.25;
+      const s = v.spec, f = v.fire, back = s.rearEngine, z0 = back ? -s.length / 2 + 0.1 : s.cowl - f * 0.5, z1 = back ? -s.length / 2 + 1.5 : s.length / 2 - 0.25;
       for (let i = 0; i < TONGUES; i++) {
         const a = Math.abs(Math.sin(i * 12.9898 + k * 4.1) * 43758.5) % 1, b = Math.abs(Math.sin(i * 78.233 + k) * 12543.1) % 1, cyc = (t * (0.7 + a * 0.6) + b * 7) % 1;
         if (i / TONGUES > (0.25 + f * 0.75) * part) continue;

@@ -4,7 +4,7 @@ import { H } from '../physics/world';
 import { buildVehicleBody, latticeFor, nodeIndex, NX, type Lattice } from './lattice';
 import { makeParts, type Part } from './parts';
 import { deform } from './bend';
-import type { VehicleSpec } from './spec';
+import type { Axle, VehicleSpec } from './spec';
 
 /** What a driver can do. The driver module writes this; the vehicle reads it. */
 export interface VehicleControls {
@@ -43,6 +43,10 @@ export interface Wheel {
   offset: [number, number, number];
   /** Weight it carries at rest, N. */
   load: number;
+  /** How much stiffer its tyre and heavier its hub is than on a car. */
+  heft: number;
+  /** Two tyres side by side. */
+  twin: boolean;
 }
 
 /** Panes that can crack and shatter. Values are bits in Vehicle.brokenGlass / crackedGlass. */
@@ -55,8 +59,8 @@ export interface Splat { x: number; y: number; z: number; radius: number; color:
 
 export const MAX_DENTS = 12;
 export const MAX_SPLATS = 6;
-/** Matrix, velocity, acceleration, speed and pedals, then six numbers a wheel. */
-const FRAME = 26 + 4 * 6;
+/** Matrix, velocity, acceleration, speed and pedals. Six numbers a wheel come after them. */
+const FRAME = 26;
 /** A car's looks at one moment. */
 export interface VehicleFrame {
   f: Float32Array | Float64Array;
@@ -76,6 +80,8 @@ const SHEET = 6000;
 const UNSPRUNG = 34;
 /** Past this speed, m/s, a strong engine runs out of breath: it delivers the same power, not the same push. */
 const FULL = 17;
+/** What one wheel of a car carries, N. Bigger wheels are built for their share. */
+const CAR_LOAD = 4000;
 const SAG = 0.075, DAMPER = 4200, GRIP = 0.95, SLIDE_GRIP = 0.72, GRAVITY = 9.81;
 
 /** Steering the player's hands do not show, radians at the wheels. */
@@ -145,11 +151,16 @@ export class Vehicle {
   tune = 1;
   /** How well its tyres hold, against everyday ones. */
   grip = 1;
+  /** What pulls this trailer, and the trailer or load that hangs on this one. Written by `rig.ts`. */
+  tug: Vehicle | null = null;
+  tows: Vehicle | null = null;
   /** Lane bookkeeping, owned by traffic. */
   lane = 0;
   dir: 1 | -1 = 1;
 
   private yaw = 0;
+  /** How many times its own weight the engine has to move. */
+  private push = 1;
   private yawRate = 0;
   private pitch = 0;
   private pitchV = 0;
@@ -161,6 +172,8 @@ export class Vehicle {
   private restBasis: number[][];
   private yLow: number;
   private lift: number;
+  /** Mass one wheel has to move, kg. */
+  private share: number;
 
   constructor(spec: VehicleSpec, color: number) {
     this.spec = spec;
@@ -169,7 +182,12 @@ export class Vehicle {
     this.body.applyForces = (h) => this.softForces(h);
     this.color = new Color(color);
     this.parts = makeParts(spec);
-    const track = spec.width / 2 - 0.13;
+    this.grip = spec.grip ?? 1;
+    // Without a door beside the driver, the only way out is through the glass.
+    this.doorJammed = !this.parts.some((p) => p.name === 'doorFL' && p.mount);
+    const axles: readonly Axle[] = spec.axles ?? [{ z: spec.frontAxle, steered: true }, { z: spec.rearAxle }];
+    this.share = spec.mass / Math.max(4, axles.length * 2);
+    this.mix = new Float64Array(FRAME + axles.length * 12);
     const rest = this.lattice.rest;
     this.yLow = rest[1];
     // Tyre forces act at the road, below the floor nodes. Pulling back on the row above fakes the lever arm.
@@ -178,8 +196,10 @@ export class Vehicle {
     // Share the weight between the axles by where the mass sits, so the car stands level.
     let mz = 0;
     for (let q = 0; q < this.body.n; q++) mz += (rest[q * 3 + 2] * this.lattice.mass[q]) / spec.mass;
-    const front = (mz - spec.rearAxle) / (spec.frontAxle - spec.rearAxle);
-    this.wheels = [[1, spec.frontAxle], [-1, spec.frontAxle], [1, spec.rearAxle], [-1, spec.rearAxle]].map(([side, z]) => {
+    // A trailer leans on its hitch instead of a front axle.
+    const front = (mz - spec.rearAxle) / (spec.frontAxle - spec.rearAxle), behind = axles.filter((a) => !a.steered).length;
+    this.wheels = axles.flatMap((a) => [1, -1].map((side) => ({ a, side }))).map(({ a, side }) => {
+      const { z } = a, track = (a.steered && spec.front ? spec.front.of : spec).width / 2 - (a.twin ? 0.31 : spec.truck ? 0.19 : 0.13);
       const S = this.lattice.stations;
       let k = 0;
       while (k < S.length - 2 && z > S[k + 1]) k++;
@@ -189,13 +209,14 @@ export class Vehicle {
       const weights = [0.8 * (1 - f), 0.8 * f, 0.2 * (1 - f), 0.2 * f];
       const c = [0, 0, 0];
       nodes.forEach((q, i) => { for (let a = 0; a < 3; a++) c[a] += rest[q * 3 + a] * weights[i]; });
-      const x = side * track, y = spec.wheelRadius;
+      const x = side * track, y = spec.wheelRadius, load = (spec.mass * GRAVITY * (a.steered ? front : (1 - front) / behind)) / 2;
       return {
-        x, y, z, steered: z > 0, attached: true, spin: Math.random() * 6, spinRate: 0, comp: 0, slip: 0, rise: 0, riseV: 0,
-        load: (spec.mass * GRAVITY * (z > 0 ? front : 1 - front)) / 2,
+        x, y, z, steered: !!a.steered, attached: true, spin: Math.random() * 6, spinRate: 0, comp: 0, slip: 0, rise: 0, riseV: 0,
+        load, heft: spec.axles ? Math.max(1, load / CAR_LOAD) : 1, twin: !!a.twin,
         pos: new Vector3(), nodes, weights, offset: [x - c[0], y - c[1], z - c[2]] as [number, number, number],
       };
     });
+    this.leans = spec.mass * GRAVITY - this.wheels.reduce((a, w) => a + w.load, 0);
   }
 
   /** Puts the car on the road, moving forward. */
@@ -206,6 +227,40 @@ export class Vehicle {
     this.prevVel.copy(this.velocity);
     this.speed = speed;
     this.body.mode = 'driven';
+    this.writePose();
+    for (let t = this.tows; t; t = t.tows) {
+      t.yaw = yaw; t.velocity.copy(this.velocity); t.prevVel.copy(this.velocity); t.body.mode = 'driven';
+      t.trail(0);
+    }
+  }
+
+  /** Weight that this trailer or load rests on the hitch in front of it, N. */
+  leans: number;
+  /** Puts weight on this one's hitch, N. A trailer passes part of it on. Negative takes it off again. */
+  carry(load: number): void {
+    const s = this.spec, front = (load * (s.hitch![2] - s.rearAxle)) / (s.frontAxle - s.rearAxle), behind = this.wheels.filter((w) => !w.steered).length;
+    for (const w of this.wheels) w.load += w.steered ? front / 2 : (load - front) / behind;
+    if (s.crewless) { this.leans += front; this.tug?.carry(front); }
+  }
+
+  /** Rolls along behind what pulls it: the hitch leads, the wheels follow without sliding sideways. A load just goes where its trailer goes. */
+  private trail(dt: number): void {
+    const by = this.tug!, s = this.spec, c = s.coupling!, h = by.spec.hitch!, p = by.toWorld(h[0], h[1], h[2], tmp), before = tmp2.copy(this.position), was = this.yaw;
+    if (this.wheels.length) {
+      const back = s.rearAxle, ax = before.x + Math.sin(was) * back, az = before.z + Math.cos(was) * back;
+      if (dt) this.yaw = Math.atan2(p.x - ax, p.z - az);
+    } else this.yaw = by.yaw;
+    const sy = Math.sin(this.yaw), cy = Math.cos(this.yaw);
+    this.position.set(p.x - sy * c[2], 0, p.z - cy * c[2]);
+    if (dt) {
+      let turn = this.yaw - was; turn -= 2 * Math.PI * Math.round(turn / (2 * Math.PI));
+      this.yawRate = turn / dt;
+      this.velocity.subVectors(this.position, before).divideScalar(dt);
+    }
+    this.speed = Math.hypot(this.velocity.x, this.velocity.z);
+    const roll = by.roll * 0.5, sway = (this.velocity.x * sy + this.velocity.z * cy) / s.wheelRadius;
+    this.pitch = 0; this.roll = this.wheels.length ? roll : by.roll;
+    for (const w of this.wheels) w.spinRate = sway;
     this.writePose();
   }
 
@@ -263,10 +318,10 @@ export class Vehicle {
    * `exact` keeps full precision, for handing the car back to the solver.
    */
   snapshot(before?: VehicleFrame, exact = false): VehicleFrame {
-    const c = this.controls, f = exact ? new Float64Array(FRAME) : new Float32Array(FRAME), m = this.matrix.elements, { x } = this.body;
+    const c = this.controls, size = this.mix.length, f = exact ? new Float64Array(size) : new Float32Array(size), m = this.matrix.elements, { x } = this.body;
     f.set(m); this.velocity.toArray(f, 16); this.accel.toArray(f, 19);
     f.set([this.speed, c.throttle, c.brake, c.steer], 22);
-    this.wheels.forEach((w, i) => f.set([w.pos.x, w.pos.y, w.pos.z, w.spin, w.spinRate, w.slip], 26 + i * 6));
+    this.wheels.forEach((w, i) => f.set([w.pos.x, w.pos.y, w.pos.z, w.spin, w.spinRate, w.slip], FRAME + i * 6));
     const depth = this.dents.reduce((s, d) => s + d.depth + d.radius, 0);
     const still = before && this.body.mode === 'asleep' && before.nodes && before.nodes[0] === Math.fround(x[0]) && before.nodes[1] === Math.fround(x[1]);
     return {
@@ -283,12 +338,12 @@ export class Vehicle {
   /** Shows the car as it was between two copies, `k` 0..1. For drawing only: the solver's own state is not touched. */
   restore(a: VehicleFrame, b: VehicleFrame, k: number): void {
     const f = this.mix, c = this.controls, { x, rest, n } = this.body, near = k < 0.5 ? a : b;
-    for (let i = 0; i < FRAME; i++) f[i] = a.f[i] + (b.f[i] - a.f[i]) * k;
+    for (let i = 0; i < f.length; i++) f[i] = a.f[i] + (b.f[i] - a.f[i]) * k;
     this.matrix.fromArray(f); this.position.set(f[12], f[13], f[14]);
     this.up.set(f[4], f[5], f[6]); this.forward.set(f[8], f[9], f[10]);
     this.velocity.fromArray(f, 16); this.accel.fromArray(f, 19);
     [this.speed, c.throttle, c.brake, c.steer] = [f[22], f[23], f[24], f[25]];
-    this.wheels.forEach((w, i) => { const o = 26 + i * 6; w.pos.fromArray(f, o); w.spin = f[o + 3]; w.spinRate = f[o + 4]; w.slip = f[o + 5]; w.attached = !near.off[i]; });
+    this.wheels.forEach((w, i) => { const o = FRAME + i * 6; w.pos.fromArray(f, o); w.spin = f[o + 3]; w.spinRate = f[o + 4]; w.slip = f[o + 5]; w.attached = !near.off[i]; });
     if (a.nodes && b.nodes) for (let i = 0; i < x.length; i++) x[i] = a.nodes[i] + (b.nodes[i] - a.nodes[i]) * k;
     else if (near.nodes) x.set(near.nodes);
     else for (let i = 0; i < n * 3; i += 3) for (let r = 0; r < 3; r++) x[i + r] = f[r] * rest[i] + f[4 + r] * rest[i + 1] + f[8 + r] * rest[i + 2] + f[12 + r];
@@ -304,7 +359,7 @@ export class Vehicle {
       if (u && w && u.state === w.state) { p.pivot.lerpVectors(u.pivot, w.pivot, k); p.angle = u.angle + (w.angle - u.angle) * k; }
     });
   }
-  private mix = new Float64Array(FRAME);
+  private mix: Float64Array;
 
   /**
    * Turns the car and the way it is going, all at once, by an angle to the left. The road is straight for physics;
@@ -324,7 +379,15 @@ export class Vehicle {
 
   /** Runs before the physics step. Moves the car while nothing has touched it. */
   preStep(dt: number): void {
-    if (this.driven) this.drive(dt);
+    const by = this.tug;
+    // Once one of them has been hit, all that hang together are left to the solver.
+    if (this.driven && ((by && !by.driven) || (this.tows && !this.tows.driven))) this.body.mode = 'soft';
+    if (by) {
+      // One wire runs through: brakes and lamps do what those in front do.
+      const c = this.controls, b = by.controls;
+      c.brake = b.brake; c.hazards = b.hazards;
+    }
+    if (this.driven) { if (by) this.trail(dt); else this.drive(dt); }
     else if (this.body.mode === 'asleep' && this.engineAlive && Math.abs(this.controls.throttle) > 0.1) this.body.wake();
   }
 
@@ -384,18 +447,18 @@ export class Vehicle {
   }
 
   /**
-   * Tyre force on the road plane. Returns [fx, fz] in tyreOut. `share` is the mass this wheel
+   * Tyre force on the road plane. Returns [fx, fz] in tyreOut. `toStop` is the mass this wheel
    * has to stop; it caps forces so a parked car stays parked.
    */
-  private tyre(w: Wheel, vx: number, vz: number, fx: number, fz: number, load: number, share: number, h: number): void {
-    const c = this.controls, hold = GRIP * this.grip;
+  private tyre(w: Wheel, vx: number, vz: number, fx: number, fz: number, load: number, toStop: number, h: number): void {
+    const share = this.share, c = this.controls, hold = GRIP * this.grip;
     const vl = vx * fx + vz * fz, vt = vx * fz - vz * fx; // forward, leftward
     const v = Math.hypot(vl, vt);
-    const cap = share / h;
+    const cap = toStop / h;
     const locked = c.handbrake && !w.steered;
     let brake = (locked ? 1 : c.brake) * load * 1.15;
     if (!this.engineAlive) brake = Math.max(brake, load * 0.04);
-    const drive = this.engineAlive ? c.throttle * this.spec.power * this.tune * this.spec.mass * 0.25 * (this.tune > 1 ? Math.min(1, FULL / Math.max(1, v)) : 1) : 0;
+    const drive = this.engineAlive ? c.throttle * this.spec.power * this.tune * this.push * share * (this.tune > 1 ? Math.min(1, FULL / Math.max(1, v)) : 1) : 0;
     let along = drive - Math.sign(vl) * Math.min(brake + load * 0.012, Math.abs(vl) * cap * 0.5);
     const slipAngle = Math.atan2(vt, Math.abs(vl) + 0.4);
     let across = -Math.sign(vt) * Math.min(load * hold * Math.min(1, Math.abs(slipAngle) * 9), Math.abs(vt) * cap * 0.5);
@@ -415,7 +478,7 @@ export class Vehicle {
 
   private drive(dt: number): void {
     const s = this.spec, m = s.mass, inertia = m * (s.length * s.length + s.width * s.width) / 13;
-    const n = Math.max(1, Math.round(dt * 240)), h = dt / n, share = m / 4;
+    const n = Math.max(1, Math.round(dt * 240)), h = dt / n, share = this.share;
     for (let q = 0; q < n; q++) {
       const sy = Math.sin(this.yaw), cy = Math.cos(this.yaw), v = this.velocity;
       let fx = 0, fz = 0, tq = 0;
@@ -502,7 +565,7 @@ export class Vehicle {
   private runOver(w: Wheel, o: SoftBody, hub: Vector3, vx: number, vz: number, fx: number, fz: number, h: number): void {
     if (o.mass < 1) return;
     if (o.hull) { this.climb(w, o, hub, vx, vz, fx, fz, h); return; }
-    const R = this.spec.wheelRadius, cy = R + w.rise, { x, v } = o, soft = Math.min(1, o.mass / 8), most = o.kind === 'debris' ? SHEET : BLOW;
+    const R = this.spec.wheelRadius, cy = R + w.rise, { x, v } = o, soft = Math.min(1, o.mass / 8), most = (o.kind === 'debris' ? SHEET : BLOW) * w.heft;
     let touched = false, jx = 0, jy = 0, jz = 0;
     // Tread meets tread across its full width, so a tyre that stands is squeezed, not tipped over.
     const stands = o.round && standing(o);
@@ -517,7 +580,7 @@ export class Vehicle {
       const nf = -f / d, ny = -dy / d, tf = -ny, ty = nf;
       const of = v[k] * fx + v[k + 2] * fz, vf = vx * fx + vz * fz - of, vu = w.riseV - v[k + 1];
       const squeeze = Math.min(pen, 0.07) * TYRE + Math.max(0, pen - 0.07) * RIM;
-      const N = Math.max(0, Math.min(most, (squeeze - (vf * nf + vu * ny) * 2600) * soft));
+      const N = Math.max(0, Math.min(most, (squeeze - (vf * nf + vu * ny) * 2600) * w.heft * soft));
       if (!N) continue;
       // The tread runs past the object at the speed the wheel turns, and drags the car up and over it.
       const slide = vf * tf + vu * ty + w.spinRate * R;
@@ -551,7 +614,7 @@ export class Vehicle {
     const nf = (s * f) / d, ny = (s * dy) / d, tf = -ny, ty = nf;
     o.sample(face[0], face[1], face[2], o.v, null, felt);
     const vf = (vx - felt[0]) * fx + (vz - felt[2]) * fz, vu = w.riseV - felt[1];
-    const squeeze = Math.min(pen, 0.07) * TYRE + Math.max(0, pen - 0.07) * RIM, N = Math.max(0, Math.min(BLOW, squeeze - (vf * nf + vu * ny) * 2600));
+    const squeeze = Math.min(pen, 0.07) * TYRE + Math.max(0, pen - 0.07) * RIM, N = Math.max(0, Math.min(BLOW, squeeze - (vf * nf + vu * ny) * 2600) * w.heft);
     if (!N) return;
     const slide = vf * tf + vu * ty + w.spinRate * R, T = -Math.sign(slide) * Math.min(BITE * N, Math.abs(slide) * 5000);
     const Ff = N * nf + T * tf, Fy = N * ny + T * ty;
@@ -564,7 +627,9 @@ export class Vehicle {
   /** Suspension and tyres once the body is simulated. */
   private softForces(h: number): void {
     if (this.sub++ % 4 === 0) this.readFrame();
-    const r = this.r, { v, invMass } = this.body, share = this.spec.mass / 4;
+    const r = this.r, { v, invMass } = this.body, share = this.share;
+    // The engine pulls whatever hangs on the hitch as well.
+    this.push = 1; for (let t = this.tows; t; t = t.tows) this.push += t.spec.mass / this.spec.mass;
     if (r[4] < 0.35) { for (const w of this.wheels) { w.slip = 0; w.spinRate *= 0.9995; } return; }
     for (const w of this.wheels) {
       if (!w.attached) continue;
@@ -582,12 +647,12 @@ export class Vehicle {
       for (const o of this.body.near) this.runOver(w, o, p, vx, vz, fx, fz, h);
       w.comp = R + w.rise - p.y;
       const squash = w.comp + SAG, clear = w.rise > 0.004 || bump[1] > 0;
-      let load = squash <= 0 ? 0 : (w.load / SAG) * squash - DAMPER * (vy - Math.max(-1.5, Math.min(1.5, w.riseV)));
-      if (w.comp > 0.14) load += (w.comp - 0.14) * 260000;
+      let load = squash <= 0 ? 0 : (w.load / SAG) * squash - DAMPER * w.heft * (vy - Math.max(-1.5, Math.min(1.5, w.riseV)));
+      if (w.comp > 0.14) load += (w.comp - 0.14) * 260000 * w.heft;
       load = Math.max(0, Math.min(load, w.load * (clear ? 7 : 6)));
       if (clear) {
         // Carried by what it runs over, or by nothing.
-        w.riseV += ((bump[1] - load) / UNSPRUNG - GRAVITY) * h;
+        w.riseV += ((bump[1] - load) / (UNSPRUNG * w.heft) - GRAVITY) * h;
         w.rise += w.riseV * h;
         if (w.rise <= 0) { w.rise = 0; w.riseV = 0; }
       } else { w.rise = 0; w.riseV = 0; }
@@ -618,7 +683,7 @@ const tyreOut = [0, 0];
 /** Push of whatever lies in a wheel's way, N. */
 const bump = [0, 0, 0];
 const face = [0, 0, 0, 0, 0, 0], felt = [0, 0, 0];
-const tmp = new Vector3();
+const tmp = new Vector3(), tmp2 = new Vector3();
 function norm(a: number[]): void {
   const l = Math.hypot(a[0], a[1], a[2]) || 1;
   a[0] /= l; a[1] /= l; a[2] /= l;

@@ -122,12 +122,12 @@ export class Effects implements System {
 
   private shatter(ctx: GameContext, v: Vehicle, pane: 'windshield' | 'rear' | 'left' | 'right', point: Vector3): void {
     const r = ctx.random, rnd = (s: number) => (r() - 0.5) * 2 * s, s = v.spec, w = s.width * 0.4, side = pane === 'left' ? 1 : pane === 'right' ? -1 : 0;
-    const [z0, z1] = pane === 'windshield' ? [s.roofFront, s.cowl] : pane === 'rear' ? [s.deck, s.roofRear] : [s.sideGlassEnd, s.cowl - 0.3];
+    const [z0, z1] = pane === 'windshield' ? [s.roofFront, s.cowl] : pane === 'rear' ? [s.deck, s.roofRear] : [s.sideGlassEnd, s.cowl - 0.3], lid = Math.min(s.height, s.beltY + 1.4);
     // Windscreens are laminated: a plastic layer holds most of it, and only slivers fly.
     const count = pane === 'windshield' ? 260 : 620, e = v.matrix.elements;
     for (let i = 0; i < count; i++) {
       const u = r(), x = side ? side * w : rnd(w * 0.85), z = z0 + (z1 - z0) * u;
-      const y = side ? s.beltY + r() * (s.height - s.beltY - 0.1) : s.beltY + (s.height - s.beltY) * (pane === 'windshield' ? 1 - u : u);
+      const y = side ? s.beltY + r() * (lid - s.beltY - 0.1) : s.beltY + (lid - s.beltY) * (pane === 'windshield' ? 1 - u : u);
       const p = v.toWorld(x, y, z, v3), push = 1.7 / (0.3 + p.distanceTo(point)), out = side * (0.6 + r() * 2.4);
       const size = pane === 'windshield' ? 0.002 + r() * r() * 0.012 : 0.0055 + r() * 0.007;
       this.glass.add(p.x, p.y, p.z, v.velocity.x + rnd(1.3) + e[0] * out + (p.x - point.x) * push, v.velocity.y + 0.2 + r() * 2.2, v.velocity.z + rnd(1.3) + e[2] * out + (p.z - point.z) * push, size, 70 + r() * 30, 0xffffff, r);
@@ -216,13 +216,13 @@ export class Effects implements System {
       for (const w of v.wheels) if (w.attached && w.slip > 3.5 && w.pos.y < v.spec.wheelRadius + 0.15 && r() < Math.min(1, w.slip / 14))
         this.smoke.add({ x: w.pos.x + rnd(0.1), y: 0.14, z: w.pos.z + rnd(0.1), vx: vx * 0.3 + rnd(0.7), vy: 0.35 + r() * 0.5, vz: vz * 0.3 + rnd(0.7), size: 0.18 + r() * 0.12, grow: 1.35, life: 1.1 + r() * 2.2, color: 0xd6d7d9, alpha: Math.min(0.34, 0.05 + w.slip * 0.014), rise: 0.35 }, r);
       if (v.speed > 4 && r() < 0.5) for (const c of [this.glass, this.bits]) c.stir(v.position.x, v.position.z, v.spec.width * 0.5, vx, vz, r);
-      if (v.engineAlive) continue;
+      if (v.engineAlive || v.spec.crewless) continue;
       const age = (this.leaking.get(v) ?? 0) + 1 / 40;
       this.leaking.set(v, age);
       // Coolant boils off hard at first, then dribbles away.
       const steam = Math.exp(-age / 25);
       if (!v.fire && r() < 0.55 * steam) {
-        v.toWorld(rnd(0.5), v.spec.noseY + 0.05, v.spec.frontAxle + 0.2, v3);
+        v.toWorld(rnd(0.5), v.spec.noseY + 0.05, v.spec.rearEngine ? -v.spec.length / 2 : v.spec.frontAxle + 0.2, v3);
         this.smoke.add({ x: v3.x, y: v3.y, z: v3.z, vx: vx * 0.6 + rnd(0.4), vy: 0.9 + r() * 1.3 * steam, vz: vz * 0.6 + rnd(0.4), size: 0.13, grow: 0.95, life: 1.6 + r() * 2.6, color: 0xeef0f2, alpha: 0.3, rise: 0.75 }, r);
       }
       if (age > 1 && age < 1.03 + 1 / 40 && v.speed < 6) { v.toWorld(rnd(0.3), 0, v.spec.frontAxle + 0.3, v3); this.marks.wet.add(v3.x, v3.z, 0.2, r() < 0.5 ? 0x050505 : 0x16301a, 1.3 + r() * 1.1, 26); }

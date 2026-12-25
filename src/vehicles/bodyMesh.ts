@@ -6,7 +6,7 @@ import { cuts } from './cuts';
 import { border, skin, solid, split, type Cut, type Pt, type Tris } from './mesher';
 import { mirrorPlan } from './mirrorPlan';
 import { Mat, PARTS, partId, shapeFor, type PartName, type Shape } from './shape';
-import type { VehicleSpec } from './spec';
+import type { Axle, VehicleSpec } from './spec';
 import { floorCut, under } from './under';
 
 /**
@@ -35,6 +35,8 @@ export class Builder {
       this.idx.push(i);
     }
   }
+  /** Carries everything made so far forward by `z`. */
+  shift(z: number): void { for (let i = 2; i < this.pos.length; i += 3) this.pos[i] += z; }
   finish(s: VehicleSpec): BufferGeometry {
     const g = new BufferGeometry(), P = this.pos, L = new Float32Array(P.length), lat = latticeFor(s), o = [0, 0, 0];
     for (let i = 0; i < P.length; i += 3) { latticeCoords(lat, P[i], P[i + 1], P[i + 2], o); L.set(o, i); }
@@ -77,14 +79,14 @@ export function tube(path: number[][], r: number, seg = 8): Tris {
   }
   return out;
 }
-const moved = (t: Tris, by: number, flip: boolean): Tris => {
+export const moved = (t: Tris, by: number, flip: boolean): Tris => {
   const m = new Map<Pt, Pt>(), f = flip ? -1 : 1;
   const out = t.map((q) => { let r = m.get(q); if (!r) m.set(q, (r = { ...q, x: q.x - q.nx * by, y: q.y - q.ny * by, z: q.z - q.nz * by, nx: q.nx * f, ny: q.ny * f, nz: q.nz * f })); return r; });
   if (flip) for (let i = 0; i < out.length; i += 3) { const a = out[i]; out[i] = out[i + 1]; out[i + 1] = a; }
   return out;
 };
 /** The folded-in lip along the open edge of a patch. Faces away from the patch. */
-function lip(t: Tris, depth: number, inward = false): Tris {
+export function lip(t: Tris, depth: number, inward = false): Tris {
   const out: Tris = [];
   for (const [a, b] of border(t)) {
     const e = [b.x - a.x, b.y - a.y, b.z - a.z], l = Math.hypot(e[0], e[1], e[2]);
@@ -99,6 +101,8 @@ function lip(t: Tris, depth: number, inward = false): Tris {
 
 /** How much of a car a mesh holds. `fine` adds thickness, trim and engine; without `panels` it is one shell that cannot come apart. */
 export interface Detail { cell: number; fine: boolean; panels: boolean; cabin: boolean }
+/** What is built of a body that becomes part of a bigger one: everything where `keep` is negative. */
+export interface Share { keep?: Cut; cell?: number; /** Without a cabin. */ plain?: boolean; /** With a floor of its own, which cars that show their underside leave out. */ floor?: boolean }
 export const LODS: Detail[] = [
   { cell: 0.064, fine: true, panels: true, cabin: true },
   { cell: 0.115, fine: false, panels: true, cabin: true },
@@ -110,16 +114,25 @@ export const SHADE: Detail = { cell: 0.24, fine: false, panels: false, cabin: fa
 
 /** Builds a car body from its shape: separate panels with real gaps, glass, lamps, cabin and engine. */
 export function buildBody(s: VehicleSpec, lod: Detail): BodyGeometry {
-  const sh = shapeFor(s), d = sh.d, C = cuts(sh), hw = s.width / 2, van = s.id === 'van';
   const shell = new Builder(), glass = new Builder();
-  let rest = skin(sh, lod.cell);
+  const belly = fillBody(shell, glass, s, lod, { floor: true }), covered = shell.idx.length;
+  if (lod.fine) mechanics(shell, shapeFor(s));
+  if (lod.panels) under(shell, shapeFor(s), LODS.indexOf(lod));
+  return { shell: shell.finish(s), glass: glass.finish(s), belly, covered };
+}
+
+/** Everything but what lies under the bonnet and the floor. Returns how many indices the flat floor takes up, at the start. */
+export function fillBody(shell: Builder, glass: Builder, s: VehicleSpec, lod: Detail, share: Share = {}): number {
+  const sh = shapeFor(s), d = sh.d, C = cuts(sh), hw = s.width / 2, van = s.id === 'van';
+  let rest = skin(sh, share.cell ?? lod.cell);
   const take = (g: Cut) => { const [a, b] = split(sh, rest, g); rest = b; return a; };
+  if (share.keep) rest = take(share.keep);
 
   // Wheel openings.
   take((q) => Math.max(C.arch(q), hw - 0.36 - Math.abs(q.x)));
 
   // The flat floor comes first, so cars that show their real underside can leave it out.
-  if (lod.panels) shell.add(take(floorCut(sh)), 0, Mat.plastic);
+  if (lod.panels && share.floor) shell.add(take(floorCut(sh)), 0, Mat.plastic);
   const belly = shell.idx.length;
 
   // Materials first, so a panel cut later runs through whatever is on it.
@@ -138,10 +151,11 @@ export function buildBody(s: VehicleSpec, lod: Detail): BodyGeometry {
   cutOut(C.lampF, Mat.lampHouse, C.lampF, 0.05);
   cutOut(C.lampR, Mat.tail, C.lampR);
   cutOut(C.grille, Mat.grille, C.grille, 0.035);
-  cutOut((q) => C.grille(q) - 0.012, s.id === 'pickup' || s.id === 'suv' ? Mat.chrome : Mat.rubber);
+  cutOut((q) => C.grille(q) - 0.012, s.id === 'pickup' || s.id === 'suv' || s.id === 'semiCab' ? Mat.chrome : Mat.rubber);
   cutOut(C.intake, Mat.grille, C.intake, 0.045);
+  if (s.rearEngine) cutOut((q) => Math.max(smax(Math.abs(q.x) - 0.86, Math.abs(q.y - 1.12) - 0.24, 0.05), q.z + s.length / 2 - 0.3), Mat.grille, undefined, 0.03);
   if (s.id === 'sedan' || s.id === 'suv') cutOut(C.vent, Mat.plastic, C.vent, 0.02);
-  if (s.id === 'pickup') cutOut((q) => Math.max(q.y - d.bumperF, s.frontAxle + 0.3 - q.z), Mat.chrome);
+  if (s.id === 'pickup' || s.id === 'semiCab') cutOut((q) => Math.max(q.y - d.bumperF, s.frontAxle + (s.id === 'pickup' ? 0.3 : 0.55) - q.z), Mat.chrome);
   if (s.id === 'pickup') cutOut((q) => Math.max(q.y - d.bumperR, q.z - s.rearAxle + 0.45), Mat.chrome);
   if (s.id === 'pickup') cutOut((q) => Math.max(smax(q.side + 0.075, q.tail + 0.05, 0.05), -q.top - 0.04, q.z - s.deck + 0.03), Mat.cover);
   if (s.id === 'pickup') cutOut((q) => Math.max(Math.abs(q.z - s.deck + 0.015) - 0.012, q.y - 1.3), Mat.rubber);
@@ -153,7 +167,7 @@ export function buildBody(s: VehicleSpec, lod: Detail): BodyGeometry {
   pieces.push({ t: rest, mat: Mat.paint });
 
   // Then panels.
-  const plan: [Cut, (x: number) => PartName][] = [
+  const lines: [Cut, (x: number) => PartName][] = [
     [C.hood, () => 'hood'],
     [C.trunk, (x) => (d.tailgate === 'barn' && x < 0 ? 'barnR' : 'trunk')],
     [C.doorF, (x) => (x > 0 ? 'doorFL' : 'doorFR')],
@@ -161,10 +175,12 @@ export function buildBody(s: VehicleSpec, lod: Detail): BodyGeometry {
     [C.bumperF, () => 'bumperF'], [C.bumperR, () => 'bumperR'],
     [C.fender, (x) => (x > 0 ? 'fenderL' : 'fenderR')],
   ];
+  const plan = lines.filter(([, name]) => C.built(name(1)) || C.built(name(-1)));
   const barn: Cut = (q) => (C.trunk(q) < 0 ? Math.abs(q.x) : 1);
   const edge = (q: Pt) => {
     let e = 1;
     for (const [g] of plan) { const f = g(q); e = Math.min(e, Math.abs(f)); if (f < 0) break; }
+    if (C.lids) e = Math.min(e, C.lids(q));
     return d.tailgate === 'barn' ? Math.min(e, barn(q)) : e;
   };
   if (!lod.panels) plan.length = 0;
@@ -217,12 +233,9 @@ export function buildBody(s: VehicleSpec, lod: Detail): BodyGeometry {
     }
   }
   if (lod.panels) trim(shell, glass, sh, C, lod);
-  if (lod.cabin) cabin(shell, s, lod);
-  if (lod.panels) wells(shell, sh, lod);
-  const covered = shell.idx.length;
-  if (lod.fine) mechanics(shell, sh);
-  if (lod.panels) under(shell, sh, LODS.indexOf(lod));
-  return { shell: shell.finish(s), glass: glass.finish(s), belly, covered };
+  if (lod.cabin && !share.plain) cabin(shell, s, lod, !!share.keep || s.id === 'semiCab');
+  if (lod.panels) wells(shell, sh, lod, share);
+  return belly;
 }
 
 /** Finds the skin along a ray in z from outside. dir +1 looks for the nose, -1 the tail. */
@@ -236,22 +249,24 @@ export function faceZ(sh: Shape, x: number, y: number, dir: number): number {
 function trim(shell: Builder, glass: Builder, sh: Shape, C: ReturnType<typeof cuts>, lod: Detail): void {
   const s = sh.s, d = sh.d, hw = s.width / 2, fine = lod.fine;
   void glass;
-  const tall = s.id === 'pickup' || s.id === 'van' ? 1.45 : 1;
+  const tall = s.mirrors ?? (s.id === 'pickup' || s.id === 'van' ? 1.45 : 1);
   for (const k of [1, -1]) {
     const part = partId(k > 0 ? 'mirrorL' : 'mirrorR');
     const z = C.doorZ - (s.id === 'van' ? -0.12 : 0.1), y = sh.belt(z) + 0.075 * tall, x0 = sh.halfAt(y - 0.02, z), cx = k * (x0 + 0.115);
-    const body = rbox(cx, y, z, 0.2, 0.125 * tall, 0.11, 0.05, 0.05), arm = rbox(k * (x0 + 0.01), y - 0.05 * tall, z, 0.1, 0.03, 0.06, 0.014);
+    // A tall one reaches further back, so that its glass, which leans, still cuts all of it.
+    const deep = tall > 2 ? 0.05 : 0;
+    const body = rbox(cx, y, z, 0.2, 0.125 * tall, 0.11 + 2 * deep, 0.05, 0.05), arm = rbox(k * (x0 + 0.01), y - 0.05 * tall, z, 0.1, 0.03, 0.06, 0.014);
     const { at, n } = mirrorPlan(s)[k > 0 ? 1 : 2], glass = (a: number, b: number, c: number) => (a - at[0]) * n[0] + (b - at[1]) * n[1] + (c - at[2]) * n[2];
     const f = (a: number, b: number, c: number) => {
       const m = smin(body(a, b, c), arm(a, b, c), 0.03);
       return smax(m, glass(a, b, c), 0.008);
     };
-    const t = solid(f, [Math.min(cx - k * 0.2, cx + k * 0.16), y - 0.16 * tall, z - 0.1], [Math.max(cx - k * 0.2, cx + k * 0.16), y + 0.12 * tall, z + 0.1], fine ? 0.02 : 0.05);
+    const t = solid(f, [Math.min(cx - k * 0.2, cx + k * 0.16), y - 0.16 * tall, z - 0.1 - deep], [Math.max(cx - k * 0.2, cx + k * 0.16), y + 0.12 * tall, z + 0.1 + deep], fine ? 0.02 : 0.05);
     const back: Tris = [], front: Tris = [];
     for (let i = 0; i < t.length; i += 3) ([0, 1, 2].every((q) => t[i + q].nx * n[0] + t[i + q].ny * n[1] + t[i + q].nz * n[2] > 0.98) && Math.abs(t[i].x - cx) < 0.088 ? back : front).push(t[i], t[i + 1], t[i + 2]);
     shell.add(front, part, s.id === 'van' ? Mat.plastic : Mat.paint); shell.add(back, part, Mat.mirror);
     if (!fine) continue;
-    const doors: [PartName, number][] = [[k > 0 ? 'doorFL' : 'doorFR', s.bPillar + 0.13]];
+    const doors = ([[k > 0 ? 'doorFL' : 'doorFR', s.bPillar + 0.13]] as [PartName, number][]).filter(([p]) => C.built(p));
     if (d.doorRear !== null) doors.push([k > 0 ? 'doorRL' : 'doorRR', (d.doorRear ?? 0) + (s.id === 'pickup' ? 0.13 : 0.08)]);
     for (const [p, hz] of doors) {
       const hy = sh.belt(hz) - 0.085, hx = sh.halfAt(hy, hz);
@@ -266,8 +281,8 @@ function trim(shell: Builder, glass: Builder, sh: Shape, C: ReturnType<typeof cu
     for (const [a, b] of [[-1, -1], [1, -1], [1, 1], [-1, 1]]) c.push({ ...pt([a * 0.153 * dir, y + b * 0.077, z * dir], [0, 0, dir]), u: (a + 1) / 2, side: (b + 1) / 2 });
     shell.add([c[0], c[1], c[2], c[0], c[2], c[3]], partId(part), Mat.plate, (q) => q.side, (q) => q.u);
   };
-  plate(d.tailgate === 'boot' ? (d.lampR[1] + d.lampR[2]) / 2 - 0.01 : d.tailgate === 'hatch' ? 0.86 : 0.56, -1, d.tailgate === 'boot' || d.tailgate === 'hatch' ? 'trunk' : 'bumperR');
-  plate(s.id === 'sedan' ? 0.43 : s.id === 'suv' ? 0.545 : s.id === 'pickup' ? 0.67 : 0.58, 1, 'bumperF');
+  if (C.built('bumperR')) plate(d.tailgate === 'boot' ? (d.lampR[1] + d.lampR[2]) / 2 - 0.01 : d.tailgate === 'hatch' ? 0.86 : 0.56, -1, d.tailgate === 'boot' || d.tailgate === 'hatch' ? 'trunk' : 'bumperR');
+  plate(s.id === 'sedan' ? 0.43 : s.id === 'suv' ? 0.545 : s.id === 'pickup' ? 0.67 : s.axles || s.id === 'semiCab' ? 0.5 : 0.58, 1, 'bumperF');
   if (!fine) return;
   // Lamp units behind the lenses.
   const [fu, y0, y1, fs] = d.lampF;
@@ -282,7 +297,7 @@ function trim(shell: Builder, glass: Builder, sh: Shape, C: ReturnType<typeof cu
     const p = Array.from({ length: 6 }, (_, i) => onGlass((x0 + (x1 - x0) * (i / 5)) * hw / 0.92, s.cowlY + 0.045 + 0.05 * Math.sin((i / 5) * 2.6)));
     shell.add(tube(p, 0.007, 5), 0, Mat.rubber);
   }
-  if (s.id !== 'van') for (const k of s.id === 'sedan' ? [1, -1] : [-1]) {
+  if (s.id !== 'van' && s.width < 2.1) for (const k of s.id === 'sedan' ? [1, -1] : [-1]) {
     const x = k * hw * 0.62, y = sh.sill(-s.length / 2 + 0.1) + 0.045, z = faceZ(sh, x, y + 0.05, -1);
     shell.add(tube([[x, y, z + 0.4], [x, y, z + 0.12], [x, y, z - 0.012]], 0.036, 14), 0, Mat.chrome);
     shell.add(tube([[x, y, z - 0.012], [x, y, z + 0.12]], 0.031, 14), 0, Mat.rubber);
@@ -299,8 +314,8 @@ function trim(shell: Builder, glass: Builder, sh: Shape, C: ReturnType<typeof cu
 }
 
 /** Seats and dashboard of a car seen from some way off. From close by `furnish` builds the real thing. */
-function cabin(shell: Builder, s: VehicleSpec, lod: Detail): void {
-  if (lod.fine) { furnish(shell, s); return; }
+function cabin(shell: Builder, s: VehicleSpec, lod: Detail, alone: boolean): void {
+  if (lod.fine) { furnish(shell, s, alone); return; }
   const sh = shapeFor(s), [sx, sy, sz] = s.seat, cell = 0.16;
   const seat = (cx: number, cz: number, w: number) => {
     const base = rbox(cx, sy - 0.03, cz + 0.02, w, 0.17, 0.54, 0.06, 0.1), back = rbox(cx, sy + 0.35, cz - 0.34, w * 0.94, 0.66, 0.14, 0.06, 0.26);
@@ -316,12 +331,12 @@ function cabin(shell: Builder, s: VehicleSpec, lod: Detail): void {
   shell.add(solid((x, y, z) => smin(smin(dash(x, y, z), hump(x, y, z), 0.05), console_(x, y, z), 0.06), [-w / 2 - 0.1, sy - 0.25, sz - 0.4], [w / 2 + 0.1, s.beltY + 0.1, dz + 0.3], cell), 0, Mat.cabin);
 }
 
-function wells(shell: Builder, sh: Shape, lod: Detail): void {
+function wells(shell: Builder, sh: Shape, lod: Detail, share: Share): void {
   const s = sh.s, hw = s.width / 2, c = s.clearance, R = sh.archR + 0.012;
   // Wheel wells: a drum around each wheel, closed on the inside.
   const seg = lod.fine ? 18 : 8;
-  for (const z0 of [s.frontAxle, s.rearAxle]) for (const k of [1, -1]) {
-    const well: Tris = [], y0 = s.wheelRadius + 0.01, xi = k * (hw - 0.37), dip = Math.asin(Math.min(0.48, Math.max(0, (y0 - sh.sill(z0) - 0.01) / R))); // no lower than the floor
+  for (const { z: z0, twin } of (s.axles ?? [{ z: s.frontAxle }, { z: s.rearAxle }]) as readonly Axle[]) for (const k of Math.abs(z0) < s.length / 2 && (z0 > (share.keep ? s.bPillar : -99)) ? [1, -1] : []) {
+    const well: Tris = [], y0 = s.wheelRadius + 0.01, xi = k * (hw - (twin ? 0.68 : 0.37)), dip = Math.asin(Math.min(0.48, Math.max(0, (y0 - sh.sill(z0) - 0.01) / R))); // no lower than the floor
     for (let i = 0; i < seg; i++) {
       const P = (j: number, inner: boolean) => {
         const a = -dip + ((Math.PI + 2 * dip) * j) / seg, y = y0 + Math.sin(a) * R, z = z0 + Math.cos(a) * R, xo = Math.max(0.3, sh.halfAt(Math.max(y, c + 0.12), z) - 0.02);
@@ -336,7 +351,7 @@ function wells(shell: Builder, sh: Shape, lod: Detail): void {
 }
 
 /** What shows once panels are gone: engine, radiator, crash beams, axles. */
-function mechanics(shell: Builder, sh: Shape): void {
+export function mechanics(shell: Builder, sh: Shape, front = false): void {
   const s = sh.s, hw = s.width / 2, c = s.clearance, hl = s.length / 2;
   const top = Math.min(sh.topY(s.frontAxle), sh.topY(s.frontAxle + 0.35)) - 0.1, ez = s.id === 'van' ? s.frontAxle + 0.25 : s.frontAxle - 0.02;
   const block = rbox(0, (c + 0.1 + top) / 2 - 0.02, ez, 0.62, top - c - 0.16, 0.6, 0.05);
@@ -350,20 +365,21 @@ function mechanics(shell: Builder, sh: Shape): void {
   const fy = s.id === 'pickup' ? 0.66 : s.id === 'suv' ? 0.58 : 0.5;
   shell.add(solid(rbox(0, fy + 0.03, hl - 0.44, 1.14, 0.42, 0.06, 0.012), [-0.62, fy - 0.22, hl - 0.52], [0.62, fy + 0.28, hl - 0.36], 0.06), 0, Mat.grille);
   shell.add(solid((x, y, z) => rbox(0, fy, hl - 0.31, 1.24, 0.12, 0.08, 0.02)(x, y, z + x * x * 0.22), [-0.7, fy - 0.1, hl - 0.6], [0.7, fy + 0.1, hl - 0.22], 0.045), 0, Mat.steel);
-  shell.add(solid((x, y, z) => rbox(0, fy + 0.03, -hl + 0.2, 1.24, 0.12, 0.08, 0.02)(x, y, z - x * x * 0.1), [-0.7, fy - 0.08, -hl + 0.12], [0.7, fy + 0.14, -hl + 0.42], 0.045), 0, Mat.steel);
+  if (!front) shell.add(solid((x, y, z) => rbox(0, fy + 0.03, -hl + 0.2, 1.24, 0.12, 0.08, 0.02)(x, y, z - x * x * 0.1), [-0.7, fy - 0.08, -hl + 0.12], [0.7, fy + 0.14, -hl + 0.42], 0.045), 0, Mat.steel);
   for (const k of [1, -1]) {
     shell.add(tube([[k * 0.47, fy, hl - 0.4], [k * 0.47, fy, s.frontAxle], [k * 0.44, c + 0.13, s.frontAxle - 0.5]], 0.045, 6), 0, Mat.steel);
     shell.add(tube([[k * (hw - 0.16), s.wheelRadius, s.frontAxle], [k * 0.3, s.wheelRadius - 0.03, s.frontAxle]], 0.024), 0, Mat.steel);
     shell.add(tube([[k * (hw - 0.3), s.wheelRadius, s.frontAxle - 0.02], [k * (hw - 0.44), Math.min(top, s.wheelRadius + 0.5), s.frontAxle - 0.04]], 0.05, 9), 0, Mat.steel);
   }
+  if (front) return;
   shell.add(tube([[hw - 0.16, s.wheelRadius, s.rearAxle], [0, s.wheelRadius + 0.01, s.rearAxle], [-hw + 0.16, s.wheelRadius, s.rearAxle]], 0.04), 0, Mat.steel);
 }
 
 export const PART_COUNT = PARTS.length;
 
 /** Outline used to cast the car's shadow. */
-export function buildShade(s: VehicleSpec): BufferGeometry {
-  const g = buildBody(s, SHADE).shell, P = g.attributes.position, N = g.attributes.normal, floor = floorCut(shapeFor(s));
+export function buildShade(s: VehicleSpec, big?: BufferGeometry): BufferGeometry {
+  const g = big ?? buildBody(s, SHADE).shell, P = g.attributes.position, N = g.attributes.normal, floor = big ? () => 1 : floorCut(shapeFor(s));
   // The floor is pushed in, or a car on its roof would shade everything there is to see underneath.
   const onFloor = (i: number) => N.getY(i) < -0.7 && floor(pt([P.getX(i), P.getY(i), P.getZ(i)], [0, 0, 0])) < 0;
   for (let i = 0; i < P.count; i++) P.setXYZ(i, P.getX(i) - N.getX(i) * 0.025, P.getY(i) - N.getY(i) * 0.025 + (onFloor(i) ? 0.15 : 0), P.getZ(i) - N.getZ(i) * 0.025);
