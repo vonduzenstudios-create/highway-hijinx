@@ -1,7 +1,9 @@
 import { Vector3 } from 'three';
 import type { GameContext } from '../core/context';
 import { pulledBy, tailOf, wholeRig } from '../vehicles/rig';
+import type { ItemDef } from '../throwing/catalog';
 import type { Vehicle } from '../vehicles/vehicle';
+import { appraise, heft, Threat } from './appraise';
 import { INNER_EDGE, LANE_WIDTH, LANES, laneX, RAIL_X, SHOULDER, SHOULDER_X } from '../world/road';
 
 /** What the driver's face and body should show. Read by the figure renderer. */
@@ -23,7 +25,7 @@ export interface Personality {
 }
 
 /** What lies along one possible line down the road. */
-interface Path { gap: number; speed: number; clear: boolean }
+interface Path { gap: number; speed: number; clear: boolean; heft: number }
 
 /** Everywhere a car can aim for: lane centres, the lines between them, and the shoulder. */
 const LINES = [0, 1, 2, 0.5, 1.5, 2.5, 3] as const;
@@ -38,7 +40,7 @@ const lineX = (line: number, dir: 1 | -1) => (line === 3 ? -dir * SHOULDER_X : -
 /** Seconds a car takes to answer the wheel, for each m/s it is going. */
 const LAG = 0.016;
 
-const here: Path = { gap: 0, speed: 0, clear: true }, there: Path = { gap: 0, speed: 0, clear: true };
+const here: Path = { gap: 0, speed: 0, clear: true, heft: 1 }, there: Path = { gap: 0, speed: 0, clear: true, heft: 1 };
 const clamp = (x: number, a: number, b: number) => (x < a ? a : x > b ? b : x);
 
 /** Something about to hit them, and what they are doing about it. */
@@ -49,11 +51,19 @@ interface Fright {
   hit: number;
   /** When hands and feet get the message, and whether they have. */
   act: number; acted: boolean;
-  /** Way to wrench the wheel (1 is left, 0 only brakes), how far, and until when. */
-  side: number; amount: number; hold: number;
-  /** End of yanking it back the other way. */
-  back: number;
+  /** Where across the road they steer to get past it, or null to stay in line and only brake. */
+  aim: number | null;
+  /** How hard they brake, m/s². */
+  brake: number;
+  /** When it is over. */
+  end: number;
 }
+
+/** Something came close, but not at them: a dab on the brake and a little room, without leaving the lane. */
+interface Flinch { from: number; until: number; brake: number; shift: number }
+
+/** Metres of air people want between the car and what they steer around. */
+const ROOM = 0.35;
 
 /**
  * One driver. Sees what is ahead, decides after a human delay, and writes VehicleControls.
@@ -202,55 +212,87 @@ export class DriverBrain {
   /** Fear of being hit right now. 0 calm, 1 when it is a few tenths of a second away. */
   dread(ctx: GameContext): number {
     const f = this.fright;
-    return f && f.acted && ctx.time < f.hit + 0.4 ? clamp(1.25 - (f.hit - ctx.time) * 1.6, 0, 1) : 0;
+    return f?.acted && ctx.time < f.hit + 0.4 ? clamp(1.25 - (f.hit - ctx.time) * 1.6, 0, 1) : 0;
   }
 
   /**
-   * Sees something that will hit the car, `seconds` from now, at `landX` across the road. From here
-   * on instinct drives: eyes lock on it, then foot and hands go, usually too late and too hard.
-   * `hard` is how far they wrench the wheel, 0 for something beside them that only makes them brake.
+   * Sees something in the air that will come down `off` metres to one side of them (car minus thing, world x),
+   * `seconds` from now. What they do depends on how close they think it will land and what it is. A second look
+   * at the same thing only matters if it has got worse. Returns what they take it for.
    */
-  dodge(ctx: GameContext, at: Vector3, landX: number, seconds: number, hard = 1): void {
+  see(ctx: GameContext, thing: object, what: Pick<ItemDef, 'mass' | 'size' | 'petrol'>, at: Vector3, off: number, seconds: number): Threat {
+    if (this.fright || this.car.crashed || this.absent) return Threat.none;
+    const T = this.traits, bad = heft(what);
+    // Nobody can tell to the inch where it will land, least of all while it is still far away.
+    if (this.eyed.thing !== thing) this.eyed = { thing, error: (ctx.random() - 0.5) * 0.9 * (1.4 - T.attention), as: Threat.none };
+    const beside = Math.abs(off) - this.car.spec.width / 2 - what.size + this.eyed.error * Math.min(1.5, seconds), as = appraise(beside, bad);
+    if (as <= this.eyed.as) return as;
+    this.eyed.as = as;
+    if (as === Threat.coming) this.dodge(ctx, at, this.car.position.x - off, what.size, seconds, bad);
+    else if (as === Threat.close) this.flinch(ctx, at, Math.sign(off), bad);
+    else if (bad > 0.3) this.startle(ctx, at, false);
+    else (this.gaze ??= new Vector3()).copy(at);
+    return as;
+  }
+  private eyed: { thing: object | null; error: number; as: Threat } = { thing: null, error: 0, as: Threat.none };
+
+  /** That was close. `way` is the side with more room, in world x. */
+  flinch(ctx: GameContext, at: Vector3, way: number, bad: number): void {
     if (this.fright || this.car.crashed || this.absent) return;
-    const v = this.car, T = this.traits, r = ctx.random, t = ctx.time;
-    // Away from it. Dead centre, they go for whichever side looks emptier at a glance, or just freeze.
-    const off = v.position.x - landX;
-    let way = Math.abs(off) > 0.35 ? Math.sign(off) : r() < 0.5 ? 1 : -1;
-    // Nobody steers into a wall they are looking at. With no other way out they only brake.
-    const wall = Math.abs(v.position.x + way * 2.5) > RAIL_X - 0.8 || Math.abs(v.position.x + way * 2.5) < 1.2;
-    if (wall) way = Math.abs(off) > 0.35 ? 0 : -way;
-    const act = t + 0.4 + 0.34 * T.reaction * r() + 0.12 * r();
-    const hold = act + 0.35 + 0.45 * r();
-    this.fright = {
-      at, hit: t + seconds, act, acted: false, side: T.nerve < 0.22 || !hard ? 0 : way * v.dir, amount: hard * (0.05 + 0.075 * r()), hold, back: hold + 0.3 + 0.5 * r(),
-    };
+    const r = ctx.random, T = this.traits, from = ctx.time + 0.3 + 0.3 * T.reaction * r();
+    this.startle(ctx, at, false);
     this.lapseUntil = 0;
-    if (!this.gaze) this.gaze = new Vector3();
-    this.gaze.copy(at);
+    this.flinched = { from, until: from + 0.3 + 0.5 * r(), brake: (1.5 + 3.5 * bad) * (1.3 - 0.6 * T.nerve), shift: way * (0.15 + 0.4 * bad * r()) };
+    if (r() < 0.6 * bad) this.cry?.('gasp', 0.4);
+  }
+  private flinched: Flinch | null = null;
+
+  /**
+   * Sees something that will hit the car, `seconds` from now, at `landX` across the road and `wide` metres to each
+   * side of that. Eyes lock on it, then the foot goes, usually too late. Most people only brake. The bold also steer
+   * around it, as far as it takes and no further, if there is room beside them; a few forget to look.
+   */
+  dodge(ctx: GameContext, at: Vector3, landX: number, wide: number, seconds: number, bad: number): void {
+    if (this.fright || this.car.crashed || this.absent) return;
+    const v = this.car, T = this.traits, r = ctx.random, t = ctx.time, x = v.position.x, off = x - landX;
+    const act = t + 0.35 + 0.34 * T.reaction * r() + 0.12 * r();
+    let aim: number | null = null;
+    // Nobody leaves their lane for a bottle, or at the wheel of a truck.
+    if (bad > 0.3 && T.nerve > 0.95 - 0.55 * bad && !this.big && seconds > 0.6) {
+      const way = Math.abs(off) > 0.35 ? Math.sign(off) : r() < 0.5 ? 1 : -1, to = landX + way * (v.spec.width / 2 + wide + ROOM);
+      const wall = Math.abs(to) + v.spec.width / 2 > RAIL_X - 0.3 || Math.abs(to) - v.spec.width / 2 < 0.6;
+      if (!wall && (this.probe(ctx, to, there).clear || r() < 0.25 * (1.3 - T.attention))) aim = to;
+    }
+    this.fright = {
+      at, hit: t + seconds, act, acted: false, aim, brake: aim === null ? clamp(4.5 + 5 * bad + (T.nerve < 0.35 ? 2 : 0), 5, 10) : 2.5 + 2.5 * T.attention,
+      end: clamp(t + seconds + 0.2, act + 0.35, act + 1.5),
+    };
+    this.lapseUntil = 0; this.flinched = null;
+    (this.gaze ??= new Vector3()).copy(at);
     if (this.mood === 'calm') this.mood = 'alert';
     ctx.events.emit('driverReacted', { vehicle: v, kind: 'notice', source: at });
-    this.cry?.('panic', Math.max(0.3, seconds));
+    this.cry?.(bad > 0.3 ? 'panic' : 'gasp', Math.max(0.3, seconds));
   }
 
   private instinct(ctx: GameContext, f: Fright, dt: number): void {
     const v = this.car, c = v.controls, t = ctx.time;
     if (!f.acted) {
-      f.acted = true; this.mood = 'panic'; this.plan = f.side ? 'swerve' : 'brake';
+      f.acted = true; this.mood = 'panic'; this.plan = f.aim === null ? 'brake' : 'swerve';
       ctx.events.emit('driverReacted', { vehicle: v, kind: 'panic', source: f.at });
       ctx.events.emit('driverReacted', { vehicle: v, kind: this.plan });
       this.hornUntil = this.traits.impatience > 0.6 ? t + 1.2 : 0;
     }
-    // Those who swerve ease off the brake a little without knowing it; the rest stand on it.
-    this.pedal = -10 * (f.side ? 0.3 + 0.35 * this.traits.attention : 1);
-    c.throttle = 0; c.brake = clamp(c.brake + 9 * dt, 0, -this.pedal / 10); c.horn = t < this.hornUntil; c.hazards = false;
-    const calm = this.traits.attention, want = t < f.hold ? f.side * f.amount : -f.side * f.amount * (1.05 - 0.6 * calm);
-    c.steer += clamp(want - c.steer, -1.5 * dt, 1.5 * dt);
-    if (t > f.back) {
+    this.pedal = -f.brake;
+    c.throttle = 0; c.brake = clamp(c.brake + 9 * dt, 0, f.brake / 10); c.horn = t < this.hornUntil; c.hazards = false;
+    this.steerTo(f.aim ?? this.targetX, f.aim === null ? 1.1 : 0.7, dt);
+    if (t > f.end) {
       this.fright = null; this.plan = 'none'; this.mood = 'alert'; this.wary = 4; this.seenTrouble = -1; this.actAt = Infinity;
       // Find a lane again from wherever this ended.
-      let best = 0;
-      for (const l of [1, 2]) if (Math.abs(lineX(l, v.dir) - v.position.x) < Math.abs(lineX(best, v.dir) - v.position.x)) best = l;
-      this.take(best);
+      if (f.aim !== null) {
+        let best = 0;
+        for (const l of [1, 2]) if (Math.abs(lineX(l, v.dir) - v.position.x) < Math.abs(lineX(best, v.dir) - v.position.x)) best = l;
+        this.take(best);
+      }
     }
   }
 
@@ -312,11 +354,13 @@ export class DriverBrain {
     if (this.stuck > 4 && gap < 15 && t > this.hornUntil + 3 && ctx.random() < dt * 0.12 * this.traits.impatience) {
       this.hornUntil = t + 0.4 + ctx.random() * 1.5; ctx.events.emit('driverReacted', { vehicle: v, kind: 'horn' });
     }
+    const n = this.flinched, dab = n && t > n.from ? n : null;
+    if (dab) { a = Math.min(a, -dab.brake); if (t > dab.until) this.flinched = null; }
     this.drive(a, dt);
     if (v.speed < 0.6 && gap < 1.2) { c.throttle = 0; c.brake = 0.4; }
     c.horn = t < this.hornUntil;
     c.hazards = v.speed < 5 && this.mood !== 'calm';
-    this.steerTo(this.targetX + this.drift(t), this.plan === 'swerve' ? 0.55 : 1.1, dt);
+    this.steerTo(this.targetX + this.drift(t) + (dab?.shift ?? 0), this.plan === 'swerve' ? 0.55 : 1.1, dt);
   }
 
   /** Their own car is burning: a moment of disbelief, then hard on the brakes, seeing little. They get out once it stands. */
@@ -364,8 +408,8 @@ export class DriverBrain {
         const x = lineX(l, v.dir);
         if (l === this.line || Math.abs(x - v.position.x) > LANE_WIDTH * 1.3) continue;
         this.probe(ctx, x, there);
-        // In a fright, few people look over their shoulder first.
-        if (!there.clear && ctx.random() > 0.3) continue;
+        // In a fright, some people do not look over their shoulder first. For a bit of junk nobody takes the risk.
+        if (!there.clear && (here.heft < 0.8 || ctx.random() > 0.3)) continue;
         if (there.gap + there.speed > room) { room = there.gap + there.speed; best = l; }
       }
     }
@@ -388,7 +432,7 @@ export class DriverBrain {
   private chooseLine(ctx: GameContext, gap: number, leadSpeed: number): boolean {
     const v = this.car, T = this.traits;
     const worth = (p: Path) => Math.min(110, p.gap + p.speed * 3.5);
-    const now = worth({ gap, speed: leadSpeed, clear: true });
+    const now = worth({ gap, speed: leadSpeed, clear: true, heft: 1 });
     const held = now < 30 + v.speed * 1.6;
     const odd = this.line % 1 !== 0 || this.line === 3;
     if (!held && !odd) return false;
@@ -455,8 +499,8 @@ export class DriverBrain {
   private probe(ctx: GameContext, x: number, out: Path): Path {
     const v = this.car, px = v.position.x, pz = v.position.z, dir = v.dir, half = v.spec.length / 2, hw = v.spec.width / 2, tail = this.tail;
     const reach = Math.max(7, v.speed * Math.max(1.5, Math.abs(x - px) / this.sideways)), margin = v.speed < 12 ? 0.12 : 0.22;
-    out.gap = 160; out.speed = v.speed; out.clear = true;
-    const see = (ox: number, oz: number, vx: number, vz: number, along: number, across: number) => {
+    out.gap = 160; out.speed = v.speed; out.clear = true; out.heft = 1;
+    const see = (ox: number, oz: number, vx: number, vz: number, along: number, across: number, bad = 1) => {
       const ahead = (oz - pz) * dir, near = ahead - along - half, far = ahead + along + tail;
       if (near > out.gap || ahead < -45 - tail) return;
       const other = vz * dir, wide = hw + across + margin;
@@ -471,7 +515,7 @@ export class DriverBrain {
       }
       const x0 = px + (x - px) * Math.min(1, near / reach), x1 = px + (x - px) * Math.min(1, (near + along * 2) / reach);
       if (at > Math.max(x0, x1) + wide || at < Math.min(x0, x1) - wide) return;
-      out.gap = near; out.speed = other;
+      out.gap = near; out.speed = other; out.heft = bad;
     };
     for (const o of ctx.vehicles) {
       if (o === v || (o.tug && pulledBy(o, v))) continue;
@@ -482,7 +526,7 @@ export class DriverBrain {
     for (const f of this.fires) if (!f.car && f.heat > 0.3 && f.radius > 0.7) see(f.at.x, f.at.z, 0, 0, f.radius * 0.85, f.radius * 0.8);
     // Junk on the road is worth steering around if it is big enough to see.
     for (const i of ctx.items) if (!i.airborne && i.def.size > 0.16 && i.position.y < 1.2 && !(Math.abs(i.position.z - pz) > (i.def.seenFrom ?? Infinity)))
-      see(i.position.x, i.position.z, i.velocity.x, i.velocity.z, i.def.size, i.def.size);
+      see(i.position.x, i.position.z, i.velocity.x, i.velocity.z, i.def.size, i.def.size, heft(i.def));
     return out;
   }
 
