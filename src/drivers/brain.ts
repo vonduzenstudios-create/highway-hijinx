@@ -26,9 +26,16 @@ interface Path { gap: number; speed: number; clear: boolean }
 
 /** Everywhere a car can aim for: lane centres, the lines between them, and the shoulder. */
 const LINES = [0, 1, 2, 0.5, 1.5, 2.5, 3] as const;
+/** How fast people cross lanes when nothing is wrong and when they are in a hurry to, m/s. */
+const UNHURRIED = 2, HURRIED = 4;
+/** Seconds before someone who has just changed lane at speed thinks of changing again. */
+const SETTLE = 2.5;
 /** Finer steps, tried by drivers who are stuck and hunting for a gap between wrecks. */
 const THREAD = [...LINES, -0.2, 0.25, 0.75, 1.25, 1.75, 2.25, 2.75];
 const lineX = (line: number, dir: 1 | -1) => (line === 3 ? -dir * SHOULDER_X : -dir * (INNER_EDGE + (line + 0.5) * LANE_WIDTH));
+
+/** Seconds a car takes to answer the wheel, for each m/s it is going. */
+const LAG = 0.016;
 
 const here: Path = { gap: 0, speed: 0, clear: true }, there: Path = { gap: 0, speed: 0, clear: true };
 const clamp = (x: number, a: number, b: number) => (x < a ? a : x > b ? b : x);
@@ -88,6 +95,9 @@ export class DriverBrain {
   /** Game time the airbag went off, or -1. */
   airbagAt = -1;
   private past: number[] = [];
+  /** Where the car pointed a step ago, and how fast it turns left, radians a second. */
+  private facing = new Vector3();
+  private turning = 0;
   private fright: Fright | null = null;
   private lastHit = -9;
   /** Cries out. The person in the seat gives it a voice. */
@@ -109,6 +119,7 @@ export class DriverBrain {
     this.line = car.lane;
     this.targetX = laneX(car.lane, car.dir);
     this.wobble = r() * 100;
+    this.facing.copy(car.forward);
     this.nextLapse = ctx.time + 2 + r() * 25;
     this.nextLook = ctx.time + r() * 0.3;
   }
@@ -135,7 +146,9 @@ export class DriverBrain {
 
   /** What the body goes through: speed lost in a tenth of a second is what hurts and fires airbags. */
   private feel(ctx: GameContext, dt: number): void {
-    const v = this.car.velocity, h = this.past, n = Math.max(1, Math.round(0.1 / dt));
+    const v = this.car.velocity, h = this.past, n = Math.max(1, Math.round(0.1 / dt)), f = this.car.forward;
+    this.turning = (this.facing.z * f.x - this.facing.x * f.z) / dt;
+    this.facing.copy(f);
     h.push(v.x, v.y, v.z);
     while (h.length > (n + 1) * 3) h.splice(0, 3);
     this.rush.set(h[0] - v.x, h[1] - v.y, h[2] - v.z);
@@ -181,6 +194,7 @@ export class DriverBrain {
   /**
    * Sees something that will hit the car, `seconds` from now, at `landX` across the road. From here
    * on instinct drives: eyes lock on it, then foot and hands go, usually too late and too hard.
+   * `hard` is how far they wrench the wheel, 0 for something beside them that only makes them brake.
    */
   dodge(ctx: GameContext, at: Vector3, landX: number, seconds: number, hard = 1): void {
     if (this.fright || this.car.crashed || this.absent) return;
@@ -188,11 +202,13 @@ export class DriverBrain {
     // Away from it. Dead centre, they go for whichever side looks emptier at a glance, or just freeze.
     const off = v.position.x - landX;
     let way = Math.abs(off) > 0.35 ? Math.sign(off) : r() < 0.5 ? 1 : -1;
-    if (Math.abs(v.position.x + way * 2.5) > RAIL_X - 0.8 || Math.abs(v.position.x + way * 2.5) < 1.2) way = -way;
+    // Nobody steers into a wall they are looking at. With no other way out they only brake.
+    const wall = Math.abs(v.position.x + way * 2.5) > RAIL_X - 0.8 || Math.abs(v.position.x + way * 2.5) < 1.2;
+    if (wall) way = Math.abs(off) > 0.35 ? 0 : -way;
     const act = t + 0.4 + 0.34 * T.reaction * r() + 0.12 * r();
     const hold = act + 0.35 + 0.45 * r();
     this.fright = {
-      at, hit: t + seconds, act, acted: false, side: T.nerve < 0.22 ? 0 : way * v.dir, amount: hard * (0.05 + 0.075 * r()), hold, back: hold + 0.3 + 0.5 * r(),
+      at, hit: t + seconds, act, acted: false, side: T.nerve < 0.22 || !hard ? 0 : way * v.dir, amount: hard * (0.05 + 0.075 * r()), hold, back: hold + 0.3 + 0.5 * r(),
     };
     this.lapseUntil = 0;
     if (!this.gaze) this.gaze = new Vector3();
@@ -274,7 +290,7 @@ export class DriverBrain {
       }
     } else {
       if (this.mood === 'alert' && this.wary <= 0 && ctx.random() < dt * 0.4) { this.mood = 'calm'; this.gaze = null; }
-      if (t > this.nextLook) { this.nextLook = t + 0.25 + ctx.random() * 0.2; this.chooseLine(ctx, gap, leadSpeed); }
+      if (t > this.nextLook) { this.nextLook = t + 0.25 + ctx.random() * 0.2; if (this.chooseLine(ctx, gap, leadSpeed) && v.speed > 12) this.nextLook = t + SETTLE; }
     }
 
     this.stuck = v.speed < 2.5 ? this.stuck + dt : Math.max(0, this.stuck - dt * 2);
@@ -287,6 +303,9 @@ export class DriverBrain {
     c.hazards = v.speed < 5 && this.mood !== 'calm';
     this.steerTo(this.targetX + this.drift(t), this.plan === 'swerve' ? 0.55 : 1.1, dt);
   }
+
+  /** How fast they are willing to cross the road, m/s. */
+  private get sideways(): number { return this.mood === 'calm' ? UNHURRIED : this.plan === 'none' ? HURRIED : 9; }
 
   private drift(t: number): number { return Math.sin(t * 0.5 + this.wobble) * 0.14; }
 
@@ -330,17 +349,17 @@ export class DriverBrain {
   }
 
   /** Unhurried choice: change lane around trouble, squeeze between wrecks, or use the shoulder. */
-  private chooseLine(ctx: GameContext, gap: number, leadSpeed: number): void {
+  private chooseLine(ctx: GameContext, gap: number, leadSpeed: number): boolean {
     const v = this.car, T = this.traits;
     const worth = (p: Path) => Math.min(110, p.gap + p.speed * 3.5);
     const now = worth({ gap, speed: leadSpeed, clear: true });
     const held = now < 30 + v.speed * 1.6;
     const odd = this.line % 1 !== 0 || this.line === 3;
-    if (!held && !odd) return;
+    if (!held && !odd) return false;
     let best = this.line, score = now - (this.line === 3 ? 25 : odd ? 12 : 0) + 14;
     for (const l of this.stuck > 1.5 ? THREAD : LINES) {
       const x = lineX(l, v.dir), move = Math.abs(x - v.position.x);
-      if (l === this.line || move > LANE_WIDTH * 2.1) continue;
+      if (l === this.line || move > LANE_WIDTH * (v.speed > 12 ? 1.3 : 2.1)) continue;
       let cost = move * 1.5;
       // Lines and shoulder are for getting past a blockage, once patience runs out.
       if (l === 3) { if (this.stuck < 1 + 9 * (1 - T.impatience) && !(leadSpeed < 3 && T.impatience > 0.6)) continue; cost += 25; }
@@ -350,7 +369,9 @@ export class DriverBrain {
       const s = worth(there) - cost;
       if (s > score) { score = s; best = l; }
     }
-    if (best !== this.line) this.take(best);
+    if (best === this.line) return false;
+    this.take(best);
+    return true;
   }
 
   /** A siren coming up from behind: most people slow down and move to the right, one lane at a time, if they noticed. */
@@ -395,7 +416,7 @@ export class DriverBrain {
   /** Free distance ahead if the car moves over to `x`, and whether anyone is alongside there. */
   private probe(ctx: GameContext, x: number, out: Path): Path {
     const v = this.car, px = v.position.x, pz = v.position.z, dir = v.dir, half = v.spec.length / 2, hw = v.spec.width / 2;
-    const reach = Math.max(7, v.speed * 1.5), margin = v.speed < 12 ? 0.12 : 0.22;
+    const reach = Math.max(7, v.speed * Math.max(1.5, Math.abs(x - px) / this.sideways)), margin = v.speed < 12 ? 0.12 : 0.22;
     out.gap = 160; out.speed = v.speed; out.clear = true;
     const see = (ox: number, oz: number, vx: number, vz: number, along: number, across: number) => {
       const ahead = (oz - pz) * dir, near = ahead - along - half, far = ahead + along + half;
@@ -426,12 +447,18 @@ export class DriverBrain {
     return out;
   }
 
+  /**
+   * Aims the car at a line `lookSeconds` further on. A car answers the wheel with a delay that grows with
+   * speed, so a driver steers by where it is about to be. Without that, fast cars weave more and more until
+   * they hit the side.
+   */
   private steerTo(x: number, lookSeconds: number, dt: number): void {
-    const v = this.car, look = Math.max(6, v.speed * lookSeconds);
-    const dx = x - v.position.x, dz = look * v.dir;
-    const l = Math.hypot(dx, dz), base = v.spec.frontAxle - v.spec.rearAxle;
+    const v = this.car, look = Math.max(6, v.speed * lookSeconds), lag = v.speed * LAG;
+    const turn = this.turning * lag, fx = v.forward.x + v.forward.z * turn, fz = v.forward.z - v.forward.x * turn;
+    const most = this.sideways * lookSeconds, across = clamp(x - v.position.x - v.velocity.x * lag, -most, most), dz = look * v.dir;
+    const l = Math.hypot(across, dz), base = v.spec.frontAxle - v.spec.rearAxle;
     // Component of the aim point to the car's left.
-    const left = (dx * v.forward.z - dz * v.forward.x) / l;
+    const left = (across * fz - dz * fx) / l;
     const want = clamp(Math.atan((2 * base * left) / look), -0.55, 0.55);
     const rate = (this.mood === 'panic' ? 1.6 : 0.6) * dt; // how fast hands can turn the wheel
     v.controls.steer += clamp(want - v.controls.steer, -rate, rate);

@@ -58,7 +58,7 @@ describe('drivers', () => {
     expect(a.driven && b.driven).toBe(true);
   });
   it('take a human moment before reacting to a wall of stopped cars', () => {
-    const stopped = [0, 1, 2].map((l) => { const s = car(0, 0, l); s.crashed = true; return s; });
+    const stopped = [0, 1, 2].map((l) => { const s = car(0, 0, l); s.crashed = true; s.engineAlive = false; return s; });
     const c = car(-75, 31), { run, brains, ctx } = rig([c, ...stopped]);
     let reacted = -1;
     ctx.events.on('driverReacted', (e) => { if (e.vehicle === c && (e.kind === 'brake' || e.kind === 'swerve') && reacted < 0) reacted = ctx.time; });
