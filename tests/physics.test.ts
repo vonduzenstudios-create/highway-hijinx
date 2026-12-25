@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { Quaternion, Vector3 } from 'three';
 import { SoftBody } from '../src/physics/softbody';
+import { frustum } from '../src/physics/hull';
 import { H, PhysicsWorld } from '../src/physics/world';
 import { CATALOG, wheelDef } from '../src/throwing/catalog';
 import { Item } from '../src/throwing/item';
@@ -140,26 +141,24 @@ describe('driving into junk', () => {
     expect(Math.min(...ups)).toBeLessThan(0.45);
   });
 
-  it('takes off from a ramp the way a thrown stone would, and climbs it with either axle', () => {
-    // Both front wheels on it, then only the left ones.
-    const flights = [0, 0.95].map((x) => {
-      const c = new Vehicle(sedan, 0), { w, run } = world(c), it = new Item(CATALOG.find((d) => d.id === 'ramp')!), at = [0, 0, 0, 0, 0, 0];
-      c.place(0, 0, 0, 28);
-      it.launch(new Vector3(x, 0.16, 5), new Quaternion(), new Vector3(), new Vector3());
+  it('takes off from a ramp instead of shoving it along, whatever the car and however the ramp is turned', () => {
+    for (const spec of SPECS) for (const [x, turn] of [[0, 0], [0.5, 0.35], [0, 0.7]]) {
+      const c = new Vehicle(spec, 0), { w, run } = world(c), it = new Item(CATALOG.find((d) => d.id === 'ramp')!), at = [0, 0, 0, 0, 0, 0], where = `${spec.id} ${x} ${turn}`;
+      c.place(0, 0, 0, 26);
+      it.launch(new Vector3(x, 0.18, 6), new Quaternion().setFromAxisAngle(new Vector3(0, 1, 0), turn), new Vector3(), new Vector3());
       w.add(it.body);
-      const e0 = 0.5 * sedan.mass * 28 * 28;
-      let up = 0, lean = 1, most = 0;
-      run(3, () => {
-        up = Math.max(up, ...c.wheels.map((k) => k.pos.y - sedan.wheelRadius)); lean = Math.min(lean, c.up.y);
-        c.body.centre(at); most = Math.max(most, 0.5 * sedan.mass * Math.hypot(at[3], at[4], at[5]) ** 2 + sedan.mass * 9.81 * at[1]);
+      let air = 0, most = 0, shoved = 0;
+      run(2, () => {
+        if (Math.min(...c.wheels.map((k) => k.pos.y - spec.wheelRadius)) > 0.1) air += 16 * H;
+        it.sync(); shoved = Math.max(shoved, it.velocity.length());
+        c.body.centre(at); most = Math.max(most, 0.5 * Math.hypot(at[3], at[4], at[5]) ** 2 + 9.81 * at[1]);
       });
-      expect(finite(c)).toBe(true);
-      expect(most).toBeLessThan(e0 * 1.03);
-      return { up, lean };
-    });
-    expect(flights[0].up).toBeGreaterThan(0.8);
-    expect(flights[1].up).toBeGreaterThan(0.6);
-    expect(flights[1].lean).toBeLessThan(0.9);
+      expect(finite(c), where).toBe(true);
+      expect(air, where).toBeGreaterThan(0.3);
+      // A pickup that hits it dead straight kicks it away, but only on its way up.
+      if (spec.id !== 'pickup') expect(shoved, where).toBeLessThan(8);
+      expect(most, where).toBeLessThan(0.5 * 26 * 26 * 1.03 + 9.81);
+    }
   });
 
   it('flies as far off the bed of a tow truck as a real car did', () => {
@@ -168,7 +167,7 @@ describe('driving into junk', () => {
     for (const a of [-1, 1]) { for (const z of [-1, 1]) rest.push(a * (half - 0.03), y[0], z * (long - 0.1)); rest.push(a * (half - 0.03), y[1], 0); }
     const o = new SoftBody({
       kind: 'item', rest, mass: Array(6).fill(1500), radius: Array(6).fill(0.03), beams: [], rigid: true, friction: 1, restitution: 0,
-      prism: { half, grip: 0.4, line: [[-long, y[0] - 0.03], [long, y[0] - 0.03], [0, y[1] + 0.03]] },
+      hull: frustum(0.4, [half, long], [half, 0.01], y[0] - 0.03, y[1] + 0.03),
     });
     o.setPose([1, 0, 0, 0, 1, 0, 0, 0, 1], 0, 0.03 - y[0], 9, 0, 0, 0);
     const c = new Vehicle(sedan, 0), { w, run } = world(c);

@@ -1,4 +1,4 @@
-import { nearest, type Prism } from './prism';
+import { nearest, type Hull } from './hull';
 
 /**
  * A body is a cloud of heavy spheres (nodes) joined by beams. A beam holds its length until
@@ -44,7 +44,7 @@ export interface SoftBodyDef {
   /** Rolls: a car's front end gives way to it until a wheel meets it. */
   round?: boolean;
   /** Rigid bodies only: true flat faces, which cars and their wheels meet instead of the spheres when they drive onto it. */
-  prism?: Prism;
+  hull?: Hull;
   friction?: number;
   restitution?: number;
   /** Back-reference to the Vehicle or Item that owns the body. */
@@ -86,7 +86,7 @@ export class SoftBody {
 
   readonly rigid: boolean;
   readonly round: boolean;
-  readonly prism: Prism | null;
+  readonly hull: Hull | null;
   /** Hard objects within reach during this step. Only kept for bodies with a skin. */
   readonly near: SoftBody[] = [];
   readonly skin: Int32Array;
@@ -158,8 +158,8 @@ export class SoftBody {
     this.rigid = def.rigid ?? false;
     this.arm = new Float64Array(this.rigid ? this.n * 3 : 0);
     this.round = def.round ?? false;
-    this.prism = def.prism ?? null;
-    if (this.prism) for (let i = 0; i < this.n * 3; i++) this.spread[i % 3] += this.rest[i] * this.rest[i];
+    this.hull = def.hull ?? null;
+    if (this.hull) for (let i = 0; i < this.n * 3; i++) this.spread[i % 3] += this.rest[i] * this.rest[i];
     this.friction = def.friction ?? 0.5;
     this.restitution = def.restitution ?? 0.05;
     this.owner = def.owner;
@@ -187,7 +187,7 @@ export class SoftBody {
       v[k + 1] = vy + wz * dx - wx * dz;
       v[k + 2] = vz + wx * dy - wy * dx;
     }
-    if (this.prism) this.readPose();
+    if (this.hull) this.readPose();
   }
 
   wake(): void {
@@ -269,10 +269,10 @@ export class SoftBody {
     const A = yy * zz - yz * yz, B = xz * yz - xy * zz, C = xy * yz - xz * yy, det = xx * A + xy * B + xz * C;
     ri[0] = A / det; ri[1] = (xx * zz - xz * xz) / det; ri[2] = (xx * yy - xy * xy) / det;
     ri[3] = B / det; ri[4] = C / det; ri[5] = (xy * xz - xx * yz) / det;
-    if (this.prism) this.readTurn(cx, cy, cz);
+    if (this.hull) this.readTurn(cx, cy, cz);
   }
 
-  /** Middle of a prism and its axes, x then y then z. Its spheres must lie evenly about both. */
+  /** Middle of a body with a hull and its axes, x then y then z. Its spheres must lie evenly about both. */
   readonly mid = [0, 0, 0];
   private turn = new Float64Array(9);
   private spread = [0, 0, 0];
@@ -291,12 +291,12 @@ export class SoftBody {
   }
 
   /**
-   * How far a world point is from the faces of the prism, below zero inside. Writes the nearest point,
+   * How far a world point is from the faces of the hull, below zero inside. Writes the nearest point,
    * as its arm from the middle, and the way out there into `out`: [ax, ay, az, nx, ny, nz].
    */
   clearance(x: number, y: number, z: number, out: number[]): number {
     const { mid, turn: t } = this, dx = x - mid[0], dy = y - mid[1], dz = z - mid[2];
-    const d = nearest(this.prism!, dx * t[0] + dy * t[1] + dz * t[2], dx * t[3] + dy * t[4] + dz * t[5], dx * t[6] + dy * t[7] + dz * t[8], out);
+    const d = nearest(this.hull!, dx * t[0] + dy * t[1] + dz * t[2], dx * t[3] + dy * t[4] + dz * t[5], dx * t[6] + dy * t[7] + dz * t[8], out);
     for (const o of [0, 3]) {
       const a = out[o], b = out[o + 1], c = out[o + 2];
       for (let i = 0; i < 3; i++) out[o + i] = a * t[i] + b * t[3 + i] + c * t[6 + i];
@@ -304,7 +304,7 @@ export class SoftBody {
     return d;
   }
 
-  /** Value at an arm from the middle of something every node of a prism has: how far it moved (x, xp) or its speed (v). */
+  /** Value at an arm from the middle of something every node of a body with a hull has: how far it moved (x, xp) or its speed (v). */
   sample(X: number, Y: number, Z: number, a: Float64Array, less: Float64Array | null, out: number[]): void {
     const { rest, turn: t, spread, n } = this;
     const p = (X * t[0] + Y * t[1] + Z * t[2]) / spread[0], q = (X * t[3] + Y * t[4] + Z * t[5]) / spread[1], s = (X * t[6] + Y * t[7] + Z * t[8]) / spread[2];
