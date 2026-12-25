@@ -105,7 +105,7 @@ export class Falling {
         }`,
     }));
     this.mesh.frustumCulled = false; this.mesh.renderOrder = 12; this.mesh.visible = false; this.mesh.name = 'falling';
-    scene.add(this.mesh);
+    this.mesh.userData.weather = true; scene.add(this.mesh);
   }
 
   /** `inside` is the car the camera sits in, if any. */

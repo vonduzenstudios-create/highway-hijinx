@@ -14,13 +14,16 @@ export function setSlant(n: number): void {
   for (const t of loaded) { t.anisotropy = n; t.needsUpdate = true; }
 }
 
-/** Loads one picture from src/assets. A picture that fails to load comes back plain grey, so the game still runs. */
-export async function loadTexture(file: string, colorSpace: ColorSpace = SRGBColorSpace): Promise<Texture> {
+/** Loads one picture from src/assets. */
+export const loadTexture = (file: string, colorSpace: ColorSpace = SRGBColorSpace): Promise<Texture> => loadPicture(urls[`../assets/${file}`], colorSpace);
+
+/** Loads a picture from anywhere. One that fails to load comes back plain grey, so the game still runs. */
+export async function loadPicture(url: string, colorSpace: ColorSpace = SRGBColorSpace): Promise<Texture> {
   let t: Texture;
   try {
-    t = await new TextureLoader().loadAsync(urls[`../assets/${file}`]);
+    t = await new TextureLoader().loadAsync(url);
   } catch {
-    console.warn(`could not load ${file}`);
+    console.warn(`could not load ${url}`);
     const c = document.createElement('canvas'); c.width = c.height = 2;
     const g = c.getContext('2d')!; g.fillStyle = '#8080c0'; g.fillRect(0, 0, 2, 2);
     t = new Texture(c); t.needsUpdate = true;

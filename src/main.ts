@@ -57,15 +57,18 @@ async function boot(): Promise<void> {
   player.onSlow = () => { slow = !slow; $('slow').hidden = !slow; };
   player.onReset = () => round.next(ctx);
 
-  const fit = () => { gfx.resize(innerWidth, innerHeight); if (menu?.open) gfx.draw(true); };
+  const fit = () => { gfx.resize(innerWidth, innerHeight); round.home?.fit(); if (menu?.open || round.home?.still) gfx.draw(true); };
   $('loading').remove();
   if (!menu) {
     addEventListener('resize', fit); fit();
+    await game.furnish();
     if (measuring) Object.assign(window, { measured: await (await import('./graphics/measure')).measure(game) });
     else Object.assign(window, { tray, loot });
     return;
   }
 
+  game.frame(0, false); fit();
+  await game.furnish();
   if (params.has('drive')) round.takeWheel(ctx); // straight into the getaway car, to try it out
   run(game, menu, shop!, [tray, loot], () => slow);
   // One still picture of the road stands behind the menu.
@@ -115,30 +118,28 @@ function run(game: Game, menu: Menu, shop: Shop, trays: Tray[], slow: () => bool
     if (menu.settings.meter) meter.textContent = `${Math.round(fps)} fps${work === null ? '' : `, graphics chip ${Math.min(100, Math.round((work * fps) / 10))}% busy`}`;
     drawn = 0; since = now;
   };
+  /** Takes the mouse. Browsers refuse this for a second after Esc. Then the next click on the game does it. */
+  const grab = () => { try { void Promise.resolve(view.requestPointerLock?.()).catch(() => {}); } catch { /* drag to look still works */ } };
   const pause = () => {
-    if (menu.open || shop.isOpen) return;
+    if (menu.open) return;
     gfx.renderer.setAnimationLoop(null);
     player.letGo(); drive.letGo(); game.window.letGo(); audio.pause();
     menu.pause();
     if (document.pointerLockElement) document.exitPointerLock();
   };
-  const go = () => {
+  // The first time, the story starts at his computer. In the store the mouse belongs to the page.
+  let begun = drive.steering || round.phase !== 'play';
+  const shopping = () => !!round.home?.shopping;
+  if (round.home) round.home.wanted = () => !menu.settings.free;
+  if (round.home) round.home.onShopping = (on) => { document.body.classList.toggle('shopping', on); if (!on) grab(); else if (document.pointerLockElement) document.exitPointerLock(); };
+  menu.onPlay = () => {
+    menu.close();
+    if (!begun && round.home?.wanted()) round.goHome(ctx, shop.fresh);
+    begun = true;
     audio.start();
     last = 0; since = performance.now(); drawn = 0;
     gfx.renderer.setAnimationLoop(tick);
-    // Browsers refuse this for a second after Esc. Then the next click on the game does it.
-    try { void Promise.resolve(view.requestPointerLock?.()).catch(() => {}); } catch { /* drag to look still works */ }
-  };
-  menu.onPlay = () => { menu.close(); go(); };
-  // Between rounds he shops. Nothing is drawn meanwhile, which gives a hot laptop a rest.
-  game.onVisit = (on) => {
-    if (menu.settings.free) return false;
-    gfx.renderer.setAnimationLoop(null);
-    player.letGo(); drive.letGo(); game.window.letGo(); audio.pause();
-    shop.onDone = () => { shop.close(); on(); go(); };
-    shop.open();
-    if (document.pointerLockElement) document.exitPointerLock();
-    return true;
+    if (!shopping()) grab();
   };
   // A new level can need new shaders, and new weather a new sky, which holds the page up for a moment. Say so first, and let that be painted.
   let waiting = false;
@@ -165,7 +166,7 @@ function run(game: Game, menu: Menu, shop: Shop, trays: Tray[], slow: () => bool
   apply(menu.settings);
 
   // Esc frees the mouse, and the browser keeps that key to itself. Looking at something else pauses too.
-  document.addEventListener('pointerlockchange', () => { if (!document.pointerLockElement) pause(); });
+  document.addEventListener('pointerlockchange', () => { if (!document.pointerLockElement && !shopping()) pause(); });
   addEventListener('keydown', (e) => { if (e.code === 'Escape') pause(); });
   document.addEventListener('visibilitychange', () => { if (document.hidden) pause(); });
   addEventListener('blur', pause);

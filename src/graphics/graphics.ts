@@ -51,6 +51,8 @@ export class Graphics {
   readonly card: string;
   /** Shortest time in milliseconds between two frames, when someone holds them back. Waiting is not slowness. */
   period = 0;
+  /** Another scene to draw in place of the highway: a room indoors, with lights of its own. */
+  stage: Scene | null = null;
   /** Small extra pictures, like those in a car's mirrors: put in place before the main one, taken after it. */
   mirrors: { car: Vehicle | null; place(camera: PerspectiveCamera): void; render(r: WebGLRenderer, camera: PerspectiveCamera, height: number): void } | null = null;
 
@@ -118,11 +120,25 @@ export class Graphics {
     for (const k of ['day', 'street', 'beams', 'under'] as const) air[AIR[k]] = l[k];
   }
 
+  /** A room has light and shadows of its own, whatever the weather outside. */
+  private indoors(room: Scene): void {
+    const { post, renderer: { shadowMap } } = this, { exposure, sunny, wet } = post, shadows = shadowMap.autoUpdate, was = air.slice();
+    this.calm();
+    post.exposure = CLEAR.exposure; post.sunny = 1; post.wet = 0; shadowMap.autoUpdate = true;
+    try { post.render(room, this.camera); } finally { air.set(was); Object.assign(post, { exposure, sunny, wet }); shadowMap.autoUpdate = shadows; }
+  }
+
+  /** What every shader reads, as on a clear day. */
+  private calm(): void {
+    air[AIR.sun] = CLEAR.sun[0] / 5.7; air.set(CLEAR.haze, AIR.haze); air.set(CLEAR.glare, AIR.glare);
+    for (const k of ['day', 'street', 'beams', 'under'] as const) air[AIR[k]] = CLEAR[k];
+    for (const k of ['wet', 'cover', 'white', 'rain', 'snow', 'hail', 'within'] as const) air[AIR[k]] = 0;
+  }
+
   /** For photographs of things: `take` draws in the light of a clear day, whatever the weather. */
   daylight<T>(take: () => T): T {
     const { scene } = this, was = air.slice(), sun = this.sun.color.clone(), fog = (scene.fog as FogExp2).density, env = scene.environment;
-    this.light(CLEAR);
-    for (const k of ['wet', 'cover', 'white', 'rain', 'snow', 'hail'] as const) air[AIR[k]] = 0;
+    this.light(CLEAR); this.calm();
     scene.environment = this.dayEnv?.texture ?? env;
     try { return take(); } finally { air.set(was); this.sun.color.copy(sun); (scene.fog as FogExp2).density = fog; scene.environment = env; }
   }
@@ -228,6 +244,12 @@ export class Graphics {
 
   /** Draws the picture. `alone` is for a single one while the game stands still, which says nothing about speed. */
   draw(alone = false): void {
+    if (this.stage && this.envDone) {
+      const room = this.stage, all = () => this.indoors(room);
+      if (alone || !this.opts.adaptive) { all(); return; }
+      this.adapt(); this.clock.around(all);
+      return;
+    }
     lookFrom(this.camera.position.z);
     // The road stays put while it bends, so the sky turns instead.
     if (this.sky) this.sky.rotation.y = -heading();

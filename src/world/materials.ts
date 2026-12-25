@@ -5,6 +5,7 @@ import { loadSurface, loadTexture, type Surface } from '../graphics/surfaces';
 import { inAir } from '../weather/air';
 import { ground, GROUND_HEAD } from '../weather/groundGlsl';
 import { POST } from '../weather/lampGlsl';
+import { YARD_GLSL } from './yard';
 import { INNER_EDGE, LANE_WIDTH, LANES, OUTER_EDGE, PERIOD, RAIL_X, BRIDGE, wave } from './road';
 
 const f = (n: number) => n.toFixed(4);
@@ -214,8 +215,8 @@ const STEEL = /* glsl */ `
 export const WRAP = `float hhWrap(float z) { return z - ${f(PERIOD)} * floor(z / ${f(PERIOD)} + .5); }`;
 
 /** Where the woods begin, in metres from the middle of the road. The JavaScript copy is in woods.ts. */
-export const WOODS_EDGE = `${WRAP}
-float hhWoods(vec2 q) { q.y = hhWrap(q.y); float e = 36. + 6. * sin(q.y * ${wave(6).toFixed(7)} + sign(q.x) * 1.3) + 3.5 * sin(q.y * ${wave(20).toFixed(7)} + q.x * .02); return smoothstep(e - 5., e + 4., abs(q.x)) * smoothstep(9., 15., abs(q.y)); }`;
+export const WOODS_EDGE = `${WRAP} ${YARD_GLSL}
+float hhWoods(vec2 q) { q.y = hhWrap(q.y); float e = 36. + 6. * sin(q.y * ${wave(6).toFixed(7)} + sign(q.x) * 1.3) + 3.5 * sin(q.y * ${wave(20).toFixed(7)} + q.x * .02); return smoothstep(e - 5., e + 4., abs(q.x)) * smoothstep(9., 15., abs(q.y)) * (1. - hhYard(q)); }`;
 
 const TURF = /* glsl */ `
   float d = abs(p.x) - ${f(RAIL_X)}, big = hhF(p.xz * .021), mid = hhF(p.xz * .13 + 9.), fine = hhF(p.xz * .9);
@@ -234,6 +235,8 @@ const TURF = /* glsl */ `
   s.c *= mix(vec3(.46, .56, .38), vec3(.78, .72, .54), dry) * (.55 + .85 * fine) * (.75 + .5 * hhF(p.xz * 2.7)); s.r = .93;
   // Clumps of darker weeds.
   float weed = smoothstep(.55, .72, hhF(p.xz * .47 + 21.)) * smoothstep(1.5, 5., d); s.c *= mix(vec3(1.), vec3(.56, .70, .50), weed * .8); s.n *= 1.2;
+  // Tall weeds are what he calls a lawn.
+  s.c *= mix(vec3(1.), vec3(.80, .88, .62), hhYard(p.xz));
   // Gravel where the shoulder ends.
   #ifdef HH_SIMPLE
   Surf k = Surf(vec3(.19) * (.7 + .6 * fine), vec2(0.), .9);

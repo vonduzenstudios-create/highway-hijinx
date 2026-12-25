@@ -6,8 +6,9 @@ import * as N from './noise';
 const MAKE = { rain: N.rain, roof: N.roof, wind: N.wind, hail: N.hail, clatter: N.clatter, crickets: N.crickets } as const;
 type Name = keyof typeof MAKE;
 
-/** How loud each loop is for somebody on the road, or in a car on it, and under the bridge. */
-export function loudness(w: Weather, cabin: boolean, under: boolean): Record<Name, number> {
+/** How loud each loop is for somebody on the road, or in a car on it, and under the bridge. `house` is behind the walls of his room. */
+export function loudness(w: Weather, cabin: boolean, under: boolean, house = false): Record<Name, number> {
+  if (house) { const l = loudness(w, false, false); for (const k in l) l[k as Name] *= 0.3; return l; }
   const open = under ? 0.45 : 1, bare = under ? 0 : 1, gale = Math.min(1, Math.hypot(w.wind.x, w.wind.z) / 16);
   return {
     rain: w.rain * 0.2 * (cabin ? 0.35 : 1) * open, roof: cabin ? w.rain * 0.26 * bare : 0,
@@ -37,10 +38,10 @@ export class WeatherSound {
   }
 
   /** `pace` below 1 is slow motion, which lowers everything. */
-  render(w: Weather, cabin: boolean, under: boolean, pace: number): void {
+  render(w: Weather, cabin: boolean, under: boolean, house: boolean, pace: number): void {
     const t = this.ac.currentTime;
     let made = false;
-    for (const [name, g] of Object.entries(loudness(w, cabin, under)) as [Name, number][]) {
+    for (const [name, g] of Object.entries(loudness(w, cabin, under, house)) as [Name, number][]) {
       if (!this.on.has(name) && (g <= 0 || made)) continue; // making one takes a moment: one a frame
       made ||= !this.on.has(name);
       const l = this.loop(name);

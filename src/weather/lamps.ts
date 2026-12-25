@@ -18,6 +18,9 @@ export const tailAt = (s: VehicleSpec): [number, number] => [s.tailY - 0.12, -s.
 export const lit = (v: Vehicle): boolean => v.damage <= 0.75 && v.soot <= 0.3;
 const works = (v: Vehicle, i: number): number => (!((v.spec.lamps ?? 15) & (1 << i)) || v.brokenLamps & (1 << i) ? 0 : 1);
 
+/** A lamp that shines all round and hangs on nothing the traffic knows. `power` is about that of a tail lamp at 1. */
+export interface Bulb { at: Vector3; color: [number, number, number]; power: number }
+
 const P = new Vector3(), F = new Vector3(), L = new Vector3();
 
 /**
@@ -30,6 +33,8 @@ export class Lamps {
   private used = new Uint8Array(ROWS); private cars = new Uint8Array(ROWS);
   private worth = new Float32Array(ROWS * MOST);
   private from = 0;
+  /** Whatever else burns, dark by day. */
+  bulbs: readonly Bulb[] = [];
   private one = new Float32Array(16);
 
   constructor() {
@@ -47,6 +52,10 @@ export class Lamps {
       if (v.slot < 0 || Math.abs(v.position.z - eye.z) > (SLICE * SLICES) / 2 + REACH) continue;
       this.stands(v);
       if (air[AIR.beams] && lit(v)) this.shines(v, cars, time);
+    }
+    if (air[AIR.beams]) for (const { at, color, power } of this.bulbs) {
+      this.one.set([at.x, at.y, at.z, -2, 0, 1, 0, power * air[AIR.beams], ...color, 0, 0, 0, 0, 0]);
+      this.spread(at, 0, 26, (d) => power / (4 + d * d));
     }
     this.texture.needsUpdate = true;
   }

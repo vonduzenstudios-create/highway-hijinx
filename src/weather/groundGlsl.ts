@@ -26,9 +26,10 @@ vec2 hhRings(vec2 q, float t) {
 
 /**
  * Turns the surface `s` of a scenery material wet or white, after its own look is known. `hhDip` is how much lower
- * than its surroundings a place lies: that is where water stands. `road` has wheel tracks, `soft` is grass and earth.
+ * than its surroundings a place lies: that is where water stands. `road` has wheel tracks, `soft` is grass and earth, `none` stands under a roof.
  */
-export const ground = (kind: 'road' | 'deck' | 'stone' | 'steel' | 'soft'): string => {
+export const ground = (kind: 'road' | 'deck' | 'stone' | 'steel' | 'soft' | 'none'): string => {
+  if (kind === 'none') return '';
   const road = kind === 'road', flat = road || kind === 'deck';
   return /* glsl */ `
   if (${inAir('wet')} + ${inAir('cover')} > 0.) {

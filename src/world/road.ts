@@ -1,3 +1,4 @@
+import { inYard, YARD } from './yard';
 import type { Weather } from '../core/weather';
 import { slippery } from '../physics/footing';
 import type { GroundSample, PhysicsWorld, StaticBox } from '../physics/world';
@@ -41,7 +42,8 @@ export function groundHeight(x: number, z: number): number {
   const hills = bank + (d > 12 ? Math.sin(x * 0.05 + 1) * Math.cos(z * wave(9)) * Math.min(1, (d - 12) / 30) * 1.2 : 0);
   // Embankment that carries the cross road up to the bridge.
   const up = Math.min(1, Math.max(0, (Math.abs(x) - 21) / 12)), off = Math.max(0, Math.abs(wrap(z)) - BRIDGE.halfWidth - 1);
-  return Math.max(hills, (BRIDGE.deck - 0.06) * up * up * (3 - 2 * up) * Math.exp(-(off * off) / 60));
+  const y = Math.max(hills, (BRIDGE.deck - 0.06) * up * up * (3 - 2 * up) * Math.exp(-(off * off) / 60));
+  return x < -68 ? y + (YARD.y - y) * inYard(x, wrap(z)) : y; // level where his house stands
 }
 
 export function sampleGround(x: number, z: number, out: GroundSample): void {

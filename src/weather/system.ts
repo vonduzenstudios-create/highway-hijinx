@@ -36,7 +36,7 @@ export class WeatherSystem implements System {
     const { camera, weather, vehicles } = ctx, { position } = camera, { density } = ctx.scene.fog as FogExp2;
     air[AIR.time] = (this.clock += dt) % 600;
     this.gfx.lamps.update(ctx.vehicles, position, this.clock);
-    this.halos.update(vehicles, position, this.clock, density);
+    this.halos.update(vehicles, position, this.clock, density, this.gfx.lamps.bulbs);
     air[AIR.within] = this.gfx.mirrors?.car ? 1 : 0;
     this.falling.thick = density; this.falling.update(weather, camera, this.gfx.post.drawn.h, dt, this.gfx.mirrors?.car ?? null);
     this.spray.update(weather, vehicles, position, this.clock, density);

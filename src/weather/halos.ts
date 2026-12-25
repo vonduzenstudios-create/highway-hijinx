@@ -5,7 +5,7 @@ import type { Vehicle } from '../vehicles/vehicle';
 import { BEND, ROAD_BEND } from '../world/bend';
 import { AIR, air, AIR_GLSL, AIR_UNIFORM } from './air';
 import { APART, BRIDGE_POST, POST } from './lampGlsl';
-import { headAt, lit, tailAt } from './lamps';
+import { headAt, lit, tailAt, type Bulb } from './lamps';
 
 const CAP = 420;
 /** Metres along the road within which lamps are given a glow. */
@@ -50,7 +50,7 @@ export class Halos {
         }`,
     }));
     this.mesh.frustumCulled = false; this.mesh.renderOrder = 14; this.mesh.visible = false; this.mesh.name = 'halos';
-    scene.add(this.mesh);
+    this.mesh.userData.weather = true; scene.add(this.mesh);
   }
 
   /** `dir` is where it shines, `narrow` how much it keeps to that: 0 shines all round. */
@@ -60,11 +60,12 @@ export class Halos {
     this.a.setXYZW(i, x, y, z, size); this.b.setXYZW(i, r, g, b, r + g + b); this.c.setXYZW(i, dx, dy, dz, narrow);
   }
 
-  update(cars: readonly Vehicle[], eye: Vector3, time: number, thick: number): void {
+  update(cars: readonly Vehicle[], eye: Vector3, time: number, thick: number, bulbs: readonly Bulb[] = []): void {
     const on = air[AIR.beams], street = air[AIR.street];
     this.n = 0; this.thick.value = thick;
     this.mesh.visible = on > 0;
     if (!on) return;
+    if (street) for (const { at, color: [r, g, b], power } of bulbs) { const k = Math.min(3, power * 0.4); this.add(at.x, at.y, at.z, 0.28, r * k, g * k, b * k); }
     if (street) {
       const from = Math.ceil((eye.z - FAR - POST.at) / POST.every), to = Math.floor((eye.z + FAR - POST.at) / POST.every);
       for (let i = from; i <= to; i++) for (const s of [-1, 1]) this.add(s * POST.x, POST.y - 0.1, i * POST.every + POST.at, 0.95, 7, 4.5, 2.2, 0, -1, 0, 0.35);

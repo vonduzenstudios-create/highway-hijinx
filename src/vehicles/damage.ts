@@ -28,7 +28,26 @@ export class DamageSystem implements System {
   /** Body shape already looked at, so straight cars cost nothing. */
   private seen = new WeakMap<Vehicle, number>();
 
-  init(ctx: GameContext): void { this.fires.init(ctx); }
+  init(ctx: GameContext): void {
+    this.fires.init(ctx);
+    ctx.events.on('blast', ({ point }) => { for (const v of ctx.vehicles) this.blown(ctx, v, point); });
+  }
+
+  /** Something blew up near by: the glass goes, locks give way on the side it hit. */
+  private blown(ctx: GameContext, v: Vehicle, at: Vector3): void {
+    if (!v.wheels.length || v.position.distanceTo(at) > 9 + v.spec.length / 2) return;
+    v.toLocal(at, L);
+    const s = v.spec, gap = Math.hypot(Math.max(0, Math.abs(L.x) - s.width / 2), Math.max(0, Math.abs(L.z) - s.length / 2));
+    if (gap > 6) return;
+    P.copy(at); this.markCrashed(ctx, v, 9, gap < 4.5);
+    if (s.length < 9 && !s.crewless) {
+      if (Math.abs(L.x) > 0.5 || gap < 2) this.shatter(ctx, v, L.x > 0 ? 'left' : 'right', v.toWorld(Math.sign(L.x) * s.width * 0.4, s.beltY + 0.2, 0, new Vector3()));
+      if (gap < 3) { this.shatter(ctx, v, L.x > 0 ? 'right' : 'left', at.clone()); if (s.id !== 'pickup' && s.id !== 'box') this.shatter(ctx, v, 'rear', at.clone()); }
+      if (!(v.crackedGlass & 1)) { v.crackedGlass |= 1; v.glassHit.set(0, (s.cowlY + s.height) / 2, (s.cowl + s.roofFront) / 2); }
+    }
+    L.x = Math.max(-s.width / 2, Math.min(s.width / 2, L.x)); L.z = Math.max(-s.length / 2, Math.min(s.length / 2, L.z)); L.y = s.beltY * 0.8;
+    this.shake(ctx, v, 2600 * (1 - gap / 6)); v.soot = Math.max(v.soot, 0.3 * (1 - gap / 6));
+  }
 
   /** Takes away the wreckage and puts out the fires, for a fresh road. */
   clear(ctx: GameContext): void { this.panels.clear(ctx); this.fires.clear(); }

@@ -58,6 +58,9 @@ export class RoundHud {
 
   private keys(replay: boolean): void { this.skip.textContent = replay ? 'Space: next shot, Enter: skip replay' : 'Space to skip'; }
 
+  /** The film at home: what the keys do, or nothing while the store is open. */
+  home(on: boolean, shopping = false): void { if (on) this.skip.textContent = 'Space: next scene, Enter: straight to the bridge'; else this.keys(false); this.skip.style.display = shopping ? 'none' : ''; }
+
   /** Names the replay angle on screen, and which one of how many it is. Empty when there is no replay. */
   angle(name: string, n = 1, of = 1): void {
     this.tag.classList.toggle('on', !!name);

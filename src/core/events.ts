@@ -3,6 +3,9 @@ import type { Item } from '../throwing/item';
 import type { PartName } from '../vehicles/shape';
 import type { GlassPane, Vehicle, Wheel } from '../vehicles/vehicle';
 
+/** What can be heard at his place. */
+export type Household = 'click' | 'chair' | 'step' | 'bounce' | 'snore' | 'bell' | 'door' | 'box' | 'bicycle' | 'brake' | 'stand';
+
 /**
  * Everything one module may want to tell the others. Modules never call each other's insides;
  * they emit and listen here. Vectors are only valid during the call: clone to keep them.
@@ -38,6 +41,13 @@ export interface GameEvents {
   petrolLit: { point: Vector3; radius: number; vehicle: Vehicle | null };
   /** Oil spreads over the road here, as wide as it will get. */
   oilSpilt: { point: Vector3; radius: number };
+  /** Something streams out of this item for so many seconds: gas under pressure, or thick smoke. */
+  itemVents: { item: Item; seconds: number; what: 'gas' | 'smoke' };
+  /** A tank blows up. `power` is the speed it gives a car right beside it, m/s. */
+  blast: { point: Vector3; power: number };
+  /** A rocket leaves its crate, and a while later bursts. */
+  rocketFired: { point: Vector3; velocity: Vector3; seconds: number };
+  rocketBurst: { point: Vector3; color: number };
   /** A tyre bursts. */
   tyreBurst: { vehicle: Vehicle; point: Vector3 };
   /** Someone from this car catches fire, throws themselves down to roll, or has put the flames out. */
@@ -75,8 +85,12 @@ export interface GameEvents {
   policeReported: { position: Vector3 };
   /** `ctx.weather` is another one now: a new round, or the player picked one in the menu. */
   weatherChanged: Record<string, never>;
-  /** The round moved on: throwing, the camera's look at the damage, the character's escape, the player at the wheel, the police getting him. */
-  roundPhase: { phase: 'play' | 'aftermath' | 'getaway' | 'drive' | 'arrest' | 'vanish'; round: number };
+  /** The film between rounds moved on: into his room, in front of the house, to the bridge. */
+  home: { place: 'room' | 'yard' | 'road' };
+  /** A small noise in that film: the mouse, a chair, the bed, the doorbell, the bike. */
+  household: { sound: Household; position: Vector3 };
+  /** The round moved on: throwing, the camera's look at the damage, the character's escape, the player at the wheel, the police getting him, his nights at home. */
+  roundPhase: { phase: 'home' | 'play' | 'aftermath' | 'getaway' | 'drive' | 'arrest' | 'vanish'; round: number };
 }
 
 type Handler<T> = (e: T) => void;
