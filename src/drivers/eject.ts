@@ -3,13 +3,29 @@ import { Glass, type GlassPane, type Vehicle } from '../vehicles/vehicle';
 import { Ragdoll, type Block } from './people/ragdoll';
 
 /**
- * Share of people who sit so loosely that a hard enough crash throws them out. Measured: were it
- * everyone, each throw would send about one person flying. This makes it one round in three or so.
+ * Share of people whom a crash that is only just hard enough throws out. Harder ones throw out more:
+ * at 1.4 times that force twice as many, at twice the force four times as many.
  */
-export const EJECT_ODDS = 0.08;
+export const EJECT_ODDS = 0.2;
 
-/** Speed over the car, m/s, at which someone leaves through the windscreen or the window beside them. */
-const FRONT = 7, SIDE = 6;
+/**
+ * What share of people a crash can throw out right now. A round without anybody in the air makes the
+ * next one likelier, and once somebody has flown the rest of that round is quieter.
+ */
+export class EjectLuck {
+  /** Rounds in a row in which nobody was thrown out. */
+  private dry = 0;
+  private flown = false;
+  constructor(public base = EJECT_ODDS) {}
+  get odds(): number { return Math.min(1, this.flown ? this.base * 0.4 : this.base * (1 + this.dry)); }
+  /** Somebody was thrown out while the player was throwing. */
+  flew(): void { this.flown = true; }
+  /** The player's part of a round is over. */
+  roundOver(): void { this.dry = this.flown ? 0 : this.dry + 1; this.flown = false; }
+}
+
+/** Speed over the car, m/s, at which someone leaves through the windscreen, does so in spite of an airbag, or leaves through the window beside them. */
+const FRONT = 7, BAGGED = 10, SIDE = 6;
 /** How fast the car must be rolling, rad/s, to throw them out of the window. */
 const ROLL = 3.2;
 /** The dashboard reaches this far in from the foot of the windscreen, metres. */
@@ -20,17 +36,21 @@ const l = new Vector3(), a = new Vector3(), b = new Vector3(), turn = new Matrix
 export type WayOut = 'windshield' | 'left' | 'right';
 
 /**
- * Which way someone would leave a car right now, or null if they stay in. `rush` is how much faster
- * than the car they are still going, `spin` how the car turns, both in the world.
+ * Which way someone would leave a car right now, and how hard they are pushed that way: 1 is just
+ * enough. Null if they stay in. `rush` is how much faster than the car they are still going, `spin`
+ * how the car turns, both in the world.
  */
-export function wayOut(v: Vehicle, rush: Vector3, spin: Vector3): WayOut | null {
+export function wayOut(v: Vehicle, rush: Vector3, spin: Vector3): { way: WayOut; force: number } | null {
   const s = v.spec, side = Math.sign(s.seat[0]) || 1, along = rush.dot(v.forward);
-  // An airbag fills the way to the windscreen.
-  if (along > FRONT && !v.airbags && v.up.y > 0.6) return 'windshield';
+  // An airbag fills the way to the windscreen, and holds back all but the fastest.
+  const front = along / (v.airbags ? BAGGED : FRONT);
+  if (front > 1 && v.up.y > 0.6) return { way: 'windshield', force: front };
   // Nobody leaves through a window that lies on the road.
   if (v.toWorld(side * s.width / 2, (s.beltY + s.height) / 2, s.seat[2], a).y < 0.8) return null;
   const out = l.set(side, 0, 0).transformDirection(v.matrix), over = Math.abs(spin.dot(v.forward));
-  return rush.dot(out) > SIDE || (over > ROLL && v.up.y < 0.75) ? (side > 0 ? 'left' : 'right') : null;
+  // A turning car throws them clear only while that side is on its way up or over.
+  const force = Math.max(rush.dot(out) / SIDE, v.up.y < 0.75 && out.y > 0.1 ? over / ROLL : 0);
+  return force > 1 ? { way: side > 0 ? 'left' : 'right', force } : null;
 }
 
 /** The inside of a car around someone on their way out of it: dashboard, roof edge, door and one opening. */
@@ -87,10 +107,10 @@ export class Cabin implements Block {
     const v = this.car;
     // Head or chest reaches the glass.
     this.outside ||= [2, 1].some((i) => this.past(v.toLocal(body.p[i], this.at)) > -0.08);
-    // Whoever has begun to leave does not get stuck half way.
-    const way = this.way === 'windshield' ? a.set(0, 0.25, 1) : a.set(this.side, 0.5, 0);
+    // Whoever has begun to leave does not get stuck half way, and slides up the raked glass and bonnet.
+    const way = this.way === 'windshield' ? a.set(0, this.outside ? 0.75 : 0.25, 1) : a.set(this.side, 0.5, 0);
     way.normalize().transformDirection(v.matrix);
-    body.hurry(way, v.velocity, this.way === 'windshield' ? 4.5 : 6.5, 90 * dt);
+    body.hurry(way, v.velocity, this.way === 'windshield' ? (this.outside ? 6 : 4.5) : 6.5, 90 * dt);
     return this.time < 0.8 && body.p.some((p) => this.past(v.toLocal(p, l)) < 0.12);
   }
 
@@ -103,8 +123,12 @@ export function thrownFrom(v: Vehicle, way: WayOut, rush: Vector3, spin: Vector3
   const [x, y, z] = v.spec.seat, side = way === 'left' ? 1 : -1, front = way === 'windshield', r = () => random() - 0.5;
   // The glass takes a little of the speed and, being raked, sends them upward.
   const go = rush.clone().multiplyScalar(0.88);
-  if (front) go.y = Math.max(go.y, 0) + 1.9 + 0.9 * random();
-  else go.addScaledVector(a.set(side, 0.7, 0).transformDirection(v.matrix), Math.max(0, 6 + 2 * random() - go.dot(a)));
+  if (front) go.y = Math.max(go.y, 0) + 2.8 + 1.6 * random();
+  else {
+    // Flung off the rim of a turning car, fast enough not to be caught by it as it comes round.
+    go.addScaledVector(a.set(side, 0.7, 0).transformDirection(v.matrix), Math.max(0, 6.5 + 2 * random() - go.dot(a)));
+    go.y = Math.max(go.y, 0) + 2 + random();
+  }
   go.add(v.velocity);
   // Head first, then over and over, never quite the same way.
   const tip = (front ? a.set(5 + 2 * random(), 2.4 * r(), 1.6 * r()) : a.set(2 * r(), 2.4 * r(), -side * (5 + 2 * random()))).applyQuaternion(q.setFromRotationMatrix(turn.extractRotation(v.matrix))).clone();

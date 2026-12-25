@@ -184,11 +184,12 @@ export function planReplay(i: Incident, tape: Tape, people: Eyes, sun: Vector3):
     out.push(impact(m, tape, k % 2 > 0, sun));
     if (due && m === after) { out.push(airbag(bang!, tape, people)); due = false; }
   });
-  // Whoever was thrown out is always shown: the one who was hit first right away, others among the collisions.
-  for (const f of i.flights) {
-    const a = flung(f, tape, people, sun), k = out.reduce((n, q, j) => (j >= story && f.car !== s.car && q.from <= f.t ? j : n), story - 1);
-    out.splice(k + 1, 0, a);
-  }
+  // Whoever was thrown out is always shown, and right after the first incident: it is rare, and few people
+  // sit through every collision. Any others come among the collisions, in the order things happened.
+  i.flights.forEach((f, n) => {
+    const a = flung(f, tape, people, sun), k = out.reduce((n, q, j) => (j >= story && q.from <= f.t ? j : n), story - 1);
+    out.splice(n && f.car !== s.car ? k + 1 : story, 0, a);
+  });
   return out.filter((a) => a.to - a.from > 0.6);
 }
 
