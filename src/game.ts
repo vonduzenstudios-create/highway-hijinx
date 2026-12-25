@@ -1,5 +1,6 @@
 import { EventBus } from './core/events';
 import { mulberry, type GameContext, type System } from './core/context';
+import { FORECASTS, nextForecast, setWeather, weatherOf, type Forecast } from './core/weather';
 import { Drive } from './drive/drive';
 import { DriverSystem } from './drivers/drivers';
 import { GameAudio } from './fx/audio';
@@ -26,7 +27,11 @@ import { Environment } from './world/environment';
 /** Most substeps in one frame. Past this the game slows down instead of stuttering. */
 const MAX_SUBSTEPS = 40;
 
-export interface GameOptions extends GraphicsOptions { seed?: number }
+export interface GameOptions extends GraphicsOptions {
+  seed?: number;
+  /** The weather to play in. Left out, every round has its own. */
+  forecast?: Forecast | null;
+}
 
 /** Wires the modules together and runs the clock. */
 export class Game {
@@ -67,7 +72,16 @@ export class Game {
   /** Milliseconds the last frame spent on simulation. */
   simMs = 0;
 
+  /** The player's choice of weather, `null` for a surprise each round. */
+  private wanted: Forecast | null;
+  /** The weather now. */
+  private outside: Forecast;
+  /** Chooses the weather. Not `ctx.random`, so a seed has the same traffic in any weather. */
+  private readonly dice: () => number;
+
   constructor(canvas: HTMLCanvasElement, opts: GameOptions = {}) {
+    const seed = opts.seed ?? (Math.random() * 1e9) | 0;
+    this.dice = mulberry(seed ^ 0x5eed); this.wanted = opts.forecast ?? null; this.outside = this.wanted ?? nextForecast(this.dice, null);
     this.gfx = new Graphics(canvas, opts);
     this.drivers.fires = this.burning.hearths; this.burning.torches = () => this.drivers.torches(); this.burning.lamps = this.damage.fires;
     type Wreck = ReturnType<DamageSystem['snapshot']>;
@@ -89,7 +103,8 @@ export class Game {
     this.systems = [this.environment, this.drivers, this.drive, this.traffic, this.damage, this.items, this.player, this.window, this.round, this.burning, this.effects, this.audio];
     this.ctx = {
       scene: this.gfx.scene, camera: this.gfx.camera, renderer: this.gfx.renderer, events: new EventBus(), physics: new PhysicsWorld(),
-      vehicles: [], items: [], time: 0, timeScale: 1, random: mulberry(opts.seed ?? (Math.random() * 1e9) | 0),
+      vehicles: [], items: [], time: 0, timeScale: 1, random: mulberry(seed),
+      weather: weatherOf(...FORECASTS[this.outside]),
     };
   }
 
@@ -134,11 +149,23 @@ export class Game {
     m.hide = [this.ctx.camera, own && quality.level !== 'low' ? null : drivers.figures?.group, own ? this.round.figure?.group : null];
   }
 
+  /** The weather asked for, `null` for a surprise each round. A choice holds from this moment, a surprise from the next round. */
+  get forecast(): Forecast | null { return this.wanted; }
+  set forecast(f: Forecast | null) { this.wanted = f; if (f) this.turn(f); }
+
+  private turn(f: Forecast): void {
+    if (f === this.outside) return;
+    this.outside = f;
+    setWeather(this.ctx.weather, ...FORECASTS[f]);
+    this.ctx.events.emit('weatherChanged', {});
+  }
+
   /** A fresh road: new traffic, nothing broken, nothing lying about. */
   reset(): void {
     this.window.leave(this.ctx);
     this.items.clear(this.ctx);
     this.drive.reset(this.ctx);
+    this.turn(this.wanted ?? nextForecast(this.dice, this.outside));
     this.traffic.restart(this.ctx);
     this.damage.clear(this.ctx);
     this.burning.clear();
