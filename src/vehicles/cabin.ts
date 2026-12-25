@@ -126,9 +126,16 @@ function glassAt(sh: Shape, x: number, y: number, gap: number): number {
   return lo;
 }
 
+/** Height of the outside of the roof. */
+function roofAt(sh: Shape, x: number, z: number): number {
+  let lo = sh.s.beltY, hi = sh.s.height + 0.1;
+  for (let i = 0; i < 16; i++) { const m = (lo + hi) / 2; if (sh.at(x, m, z) < 0) lo = m; else hi = m; }
+  return lo;
+}
+
 /** The outline of the dashboard at a place across the car, from the windscreen over the edge and down to the feet. */
 function outline(sh: Shape, x: number, D: number, T: number): Knot[] {
-  const s = sh.s, y0 = s.cowlY + 0.045, u = Math.abs(x) / (s.width / 2), d = D + 0.025 - 0.05 * u * u, g = Math.max(glassAt(sh, x, y0, 0.02), d + 0.12);
+  const s = sh.s, u = Math.abs(x) / (s.width / 2), y0 = s.cowlY + 0.025 - 0.06 * u * u, d = D + 0.025 - 0.05 * u * u, g = Math.max(glassAt(sh, x, y0, 0.004), d + 0.12);
   return rounded([
     [x, y0, g, 0], [x, (y0 + T) / 2 - 0.004, (g + d) / 2 + 0.03, 1], [x, T + 0.002, d + 0.05, 2], [x, T - 0.008, d + 0.004, 3], [x, T - 0.034, d - 0.004, 4], [x, T - 0.046, d + 0.012, 5],
     [x, T - 0.05, d + 0.034, 6], [x, T - 0.118, d + 0.03, 7], [x, T - 0.123, d + 0.004, 8], [x, T - 0.145, d - 0.012, 9], [x, T - 0.24, d - 0.002, 10], [x, T - 0.32, d + 0.05, 11], [x, T - 0.355, d + 0.13, 12],
@@ -154,17 +161,19 @@ function dashboard(shell: Builder, sh: Shape, D: number, T: number, eye: number[
 const dialsAt = (s: VehicleSpec, T: number) => Math.min(s.seat[1] + 0.385, T + 0.02);
 
 function gauges(shell: Builder, s: VehicleSpec, D: number, T: number, eye: number[], box: Box, face: Face): void {
-  const [sx, sy] = s.seat, cy = dialsAt(s, T), top = Math.max(cy + 0.078, T + 0.026), zf = D + 0.062;
+  const [sx, sy] = s.seat, cy = dialsAt(s, T), top = Math.max(cy + 0.078, T + 0.026), zf = D + 0.03;
   // The cowl: an arch that starts over the wheel and melts into the top of the dashboard.
   const half = 0.183, arch = (t: number, grow: number, drop: number): Knot[] => range(26, -1, 1).map((t0): Knot => {
     const a = Math.sign(t0) * (1 - (1 - Math.abs(t0)) ** 1.8), e = Math.pow(Math.abs(a), 11), low = cy - 0.075;
-    return [sx + a * (half + grow), low + (top + grow - low) * (1 - e) - drop, D - 0.028 + t + 0.03 * a * a, a];
+    return [sx + a * (half + grow), low + (top + grow - low) * (1 - e) - drop, D - 0.012 + t + 0.022 * a * a, a];
   });
   const rows = [arch(0.115, -0.012, 0.0), arch(0.05, -0.012, 0), arch(0.006, -0.011, 0), arch(-0.004, -0.005, 0), arch(0.002, 0.001, 0), arch(0.04, 0.003, 0.001), arch(0.13, 0, 0.006), arch(0.24, -0.02, 0.035)];
   skin(shell, rows.slice(2), 0, () => Mat.soft, [sx, top + 0.6, D], (p) => [p.x, p.z - D - 0.004]);
   skin(shell, rows.slice(0, 3), 0, () => Mat.plastic, [sx, cy, D]);
   face([sx, cy - 0.004, zf], 0.342, 0.128, 0.16, Mat.dials);
-  box(0, Mat.plastic, [sx, cy - 0.072, D + 0.03], [0.37, 0.01, 0.1], 0.004);
+  box(0, Mat.plastic, [sx, cy - 0.072, D + 0.036], [0.36, 0.01, 0.075], 0.004);
+  // Dark all round the dials, up to the cowl.
+  box(0, Mat.plastic, [sx, (cy - 0.07 + top) / 2, zf + 0.009], [0.352, top - cy + 0.066, 0.008], 0.002);
   void eye;
   // Column and its two stalks. The wheel stands in front of them.
   const wy = sy + 0.36, wz = s.seat[2] + 0.4;
@@ -333,7 +342,7 @@ function overhead(shell: Builder, sh: Shape, eye: number[], box: Box): void {
   const strip = (path: number[][], r: number, mat: number = Mat.lining) => shell.add(tube(path, r, 10), 0, mat, one, one);
   for (const k of [1, -1]) {
     // A pad over the corner post, from the rim of the side window to that of the windscreen.
-    skin(shell, range(9, s.beltY - 0.1, high).map((y) => rounded([[0.02, 0.088], [0.036, 0.08], [0.054, 0.054], [0.08, 0.036], [0.088, 0.02]].map(([a, b], i): Knot => { const c = corner(sh, y, a, b); return [k * c[0], c[1], c[2], i]; }), 1)), 0, () => Mat.lining, eye);
+    skin(shell, range(9, s.beltY - 0.1, high).map((y) => rounded([[0.02, 0.092], [0.042, 0.086], [0.064, 0.064], [0.086, 0.042], [0.092, 0.02]].map(([a, b], i): Knot => { const c = corner(sh, y, a, b); return [k * c[0], c[1], c[2], i]; }), 1)), 0, () => Mat.lining, eye);
     const pillar = range(6, sh.sill(s.bPillar) + 0.14, s.height - 0.1).map((y) => [k * (sh.halfAt(y, s.bPillar) - 0.065), y, s.bPillar - Math.max(0, y - s.beltY) * 0.06]);
     strip(pillar, 0.044);
     // Belt: from its loop high on the pillar down to the floor, and the buckle beside the seat.
@@ -343,14 +352,14 @@ function overhead(shell: Builder, sh: Shape, eye: number[], box: Box): void {
     box(0, Mat.plastic, [bx, top + 0.012, s.bPillar + 0.03], [0.03, 0.045, 0.085], 0.012);
     box(0, Mat.plastic, [k * (Math.abs(sx) - 0.285), sy + 0.06, sz - 0.18], [0.022, 0.1, 0.04], 0.008);
     // Visor, folded up against the roof.
-    const vz = s.roofFront - 0.1, vy = sh.topY(vz) - 0.05;
-    box(0, Mat.lining, [k * Math.abs(sx), vy, vz], [0.38, 0.02, 0.15], 0.009, van ? 0 : 0.12);
+    const vz = s.roofFront - 0.12, a = roofAt(sh, Math.abs(sx) + 0.17, vz + 0.075), b = roofAt(sh, Math.abs(sx) + 0.17, vz - 0.075);
+    box(0, Mat.lining, [k * Math.abs(sx), (a + b) / 2 - 0.042, vz], [0.36, 0.018, 0.15], 0.008, Math.atan((a - b) / 0.15));
     // Handle above the door.
     const hz = [sz + 0.08, sz - 0.02, sz - 0.12], hy = s.height - 0.125, rail = (y: number, z: number) => sh.halfAt(y, z);
     if (!van && k < 0) strip([[k * (rail(hy, hz[0]) - 0.03), hy, hz[0] + 0.02], [k * (rail(hy, hz[0]) - 0.065), hy - 0.018, hz[0]], [k * (rail(hy, hz[1]) - 0.07), hy - 0.024, hz[1]], [k * (rail(hy, hz[2]) - 0.065), hy - 0.018, hz[2]], [k * (rail(hy, hz[2]) - 0.03), hy, hz[2] - 0.02]], 0.009);
   }
   // Reading lamps between the visors.
-  const lz = s.roofFront - 0.08, ly = sh.topY(lz) - 0.034;
+  const lz = s.roofFront - 0.12, ly = roofAt(sh, 0.07, lz + 0.08) - 0.042;
   box(0, Mat.lining, [0, ly, lz], [0.15, 0.03, 0.17], 0.012);
   for (const k of [1, -1]) box(0, Mat.cover, [k * 0.035, ly - 0.014, lz - 0.02], [0.045, 0.008, 0.05], 0.003);
   // The mirror's case, around the glass that `Mirrors` fills in, on a stalk from the windscreen.

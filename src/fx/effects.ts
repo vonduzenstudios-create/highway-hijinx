@@ -157,6 +157,9 @@ export class Effects implements System {
     if (p.y < 1.2) this.marks.wet.add(p.x + v.x * 0.02, p.z + v.z * 0.02, 0.7 * big, s.color, 1.25 * big, 0.5);
   }
 
+  /** Crumbs of glass and drops are too small to make out in a mirror. */
+  mirrored(on: boolean): void { for (const c of [this.glass, this.wet]) if (c) c.mesh.visible = !on; }
+
   /** Clean road for a new round. */
   clear(): void {
     for (const s of [this.glass, this.bits, this.wet, this.shards, this.smoke, this.sparks, this.marks]) s?.clear();

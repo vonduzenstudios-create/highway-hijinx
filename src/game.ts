@@ -67,7 +67,7 @@ export class Game {
     });
     this.drive = this.round.drive = new Drive({ environment: this.environment, traffic: this.traffic });
     this.drive.window = this.window; this.drive.chase = this.pursuit;
-    this.gfx.mirrors = this.mirrors = new Mirrors(this.gfx.scene, [this.environment]);
+    this.gfx.mirrors = this.mirrors = new Mirrors(this.gfx.scene, [this.environment, this.effects]);
     this.systems = [this.environment, this.drivers, this.drive, this.traffic, this.damage, this.items, this.player, this.window, this.round, this.effects, this.audio];
     this.ctx = {
       scene: this.gfx.scene, camera: this.gfx.camera, renderer: this.gfx.renderer, events: new EventBus(), physics: new PhysicsWorld(),

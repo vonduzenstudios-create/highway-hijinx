@@ -61,7 +61,11 @@ export class Environment implements System {
   /** Leaves out what nobody misses in a mirror. */
   mirrored(on: boolean): void {
     this.woods.mirrored(on);
-    this.handrails.forEach((o) => { o.visible = !on && (o === this.handrails[0] || this.endless); });
+    for (const { o, copies } of this.repeating) {
+      if (o === this.handrail) { o.visible = !on; copies[1].visible = !on && this.endless; }
+      // The view is narrow, so what lies ahead of the car can be skipped whole.
+      if (this.landmarks.includes(o)) for (const c of copies) c.frustumCulled = on;
+    }
     // Posts further off than this are thinner than a pixel there.
     const { o, step, from, count } = this.posts, n = Math.ceil(120 / step), mid = Math.round((this.eye - o.position.z - from) / step), all = o.geometry.attributes.position.count / count;
     if (on) o.geometry.setDrawRange(Math.max(0, mid - n) * all, 2 * n * all); else o.geometry.setDrawRange(0, Infinity);
@@ -83,7 +87,7 @@ export class Environment implements System {
   /** The guard rail's posts in order along the road, `step` metres apart, and where the first one stands. */
   private posts!: { o: Mesh; step: number; from: number; count: number };
   /** Pipes along the bridge. */
-  private handrails: Mesh[] = [];
+  private handrail!: Mesh;
   private eye = 0;
   private solid: StaticBox[] = [];
   private bridgeAt = 0;
@@ -134,10 +138,13 @@ export class Environment implements System {
         parts.push(bare(new BoxGeometry(0.16, 0.34, 0.12).translate(s * (RAIL_X + 0.115), 0.6, z)));
         // I-section post
         parts.push(bare(new BoxGeometry(0.012, 0.9, 0.1).translate(s * (RAIL_X + 0.2), 0.38, z)), bare(new BoxGeometry(0.012, 0.9, 0.1).translate(s * (RAIL_X + 0.35), 0.38, z)), bare(new BoxGeometry(0.15, 0.9, 0.01).translate(s * (RAIL_X + 0.275), 0.38, z)));
-        if (z > -160 && z < 120) for (const y of [0.55, 0.65]) parts.push(bare(new CylinderGeometry(0.016, 0.016, 0.02, 6).rotateZ(Math.PI / 2).translate(s * (RAIL_X + 0.008), y, z)));
+        if (z > -160 && z < 120) for (const y of [0.55, 0.65]) rail.push(bare(new CylinderGeometry(0.016, 0.016, 0.02, 6).rotateZ(Math.PI / 2).translate(s * (RAIL_X + 0.008), y, z)));
       }
     }
-    this.rolls(this.put(mergeGeometries(parts)!, m.steel), POSTS, z0, z1);
+    this.rolls(this.put(mergeGeometries(rail)!, m.steel), POSTS, z0, z1);
+    const posts = this.put(mergeGeometries(parts)!, m.steel);
+    this.rolls(posts, POSTS, z0, z1);
+    this.posts = { o: posts, step: POSTS, from: z0, count };
   }
 
   private bridge(m: Materials): void {
@@ -174,7 +181,7 @@ export class Environment implements System {
         for (const [a, b] of [[-1, -1], [1, -1], [-1, 1], [1, 1]]) rail.push(bare(new CylinderGeometry(0.009, 0.009, 0.022, 6).translate(x + a * 0.045, deck + parapet * 0.72 + 0.016, s * w + b * 0.045)));
       }
     }
-    this.put(mergeGeometries(rail)!, m.steel);
+    this.handrail = this.put(mergeGeometries(rail)!, m.steel);
   }
 
   private terrain(m: Materials): void {

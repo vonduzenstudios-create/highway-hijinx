@@ -33,6 +33,7 @@ export class Mirrors {
   private panes: Pane[] = [];
   private shown: Vehicle | null = null;
   private level: Level | null = null;
+  private frame = 0;
   private lens = new PerspectiveCamera();
 
   constructor(private scene: Scene, private behind: Behind[]) {
@@ -110,7 +111,7 @@ export class Mirrors {
   render(r: WebGLRenderer, camera: PerspectiveCamera, height: number): void {
     if (!this.car) return;
     const { wide, samples, each } = LEVELS[quality.level], due = this.panes.filter((p) => p.seen);
-    if (!due.length) return;
+    if (!due.length || (due.every((p) => p.fresh) && ++this.frame % quality.mirrors)) return;
     if (this.level !== quality.level) { this.level = quality.level; for (const p of this.panes) { p.target?.dispose(); p.target = null; } }
     // Those that have waited longest go first.
     for (const p of due) p.age++;
