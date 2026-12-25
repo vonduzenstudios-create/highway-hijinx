@@ -51,7 +51,7 @@ export class FleetRenderer {
     for (const s of [...SPECS, POLICE]) {
       const m = makeCarMaterials(s, this.nodes), shade = s.look ? fittedShade(buildShade(s), s) : buildShade(s);
       const look = (k: 'clean' | 'worn'): Look => ({
-        bodies: LODS.map((_, lod) => { const b = bodyFor(s, lod); return this.batch([b.shell, b.glass], m[k], k === 'clean' ? b.covered : Infinity); }), shade: this.batch([shade], m[k], Infinity),
+        bodies: LODS.map((_, lod) => { const b = bodyFor(s, lod); return this.batch([b.shell, b.glass], m[k], k === 'clean' ? [0, b.covered] : [b.belly, Infinity]); }), shade: this.batch([shade], m[k]),
       });
       this.looks.set(lookOf(s), { clean: look('clean'), worn: look('worn') });
     }
@@ -75,7 +75,7 @@ export class FleetRenderer {
   remove(v: Vehicle): void { if (v.slot >= 0) this.free.push(v.slot); v.slot = -1; }
 
   /** Shell and glass, or a lone shape that is only drawn into the shadow map. */
-  private batch(src: BufferGeometry[], m: CarMaterials, covered: number): Batch {
+  private batch(src: BufferGeometry[], m: CarMaterials, range = [0, Infinity]): Batch {
     const data = Object.fromEntries(Object.entries(FIELDS).map(([k, n]) => {
       const a = new InstancedBufferAttribute(new Float32Array(MAX_VEHICLES * n), n); a.setUsage(DynamicDrawUsage); return [k, a];
     })) as Record<Field, InstancedBufferAttribute>;
@@ -84,7 +84,7 @@ export class FleetRenderer {
       g.setIndex(b.index);
       for (const k of Object.keys(b.attributes)) g.setAttribute(k, b.attributes[k]);
       for (const k of Object.keys(data)) g.setAttribute(k, data[k as Field]);
-      if (i === 0) g.setDrawRange(0, covered);
+      if (i === 0) g.setDrawRange(range[0], range[1] - range[0]);
       g.instanceCount = 0;
       return g;
     });
