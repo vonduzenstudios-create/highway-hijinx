@@ -442,7 +442,7 @@ export class DriverBrain {
     }
     for (const p of this.onFoot) see(p.position.x, p.position.z, p.velocity.x, p.velocity.z, 0.35, 0.45);
     // Junk on the road is worth steering around if it is big enough to see.
-    for (const i of ctx.items) if (!i.airborne && i.def.size > 0.16 && i.position.y < 1.2)
+    for (const i of ctx.items) if (!i.airborne && i.def.size > 0.16 && i.position.y < 1.2 && !(Math.abs(i.position.z - pz) > (i.def.seenFrom ?? Infinity)))
       see(i.position.x, i.position.z, i.velocity.x, i.velocity.z, i.def.size, i.def.size);
     return out;
   }

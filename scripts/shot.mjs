@@ -41,6 +41,8 @@ const SCENES = {
   // Two patrol cars behind a car that speeds away, one of them with cake on its windscreen.
   chase: 'const q = chase(); go(3.2); const o = game.pursuit.officers[0].car; splash(o); go(0.4); follow(o, 1.4, 1.75, 6.4)',
   officer: 'const q = chase(); go(3.4); const o = game.pursuit.officers[0].car; follow(o, 1.0, 1.45, 2.3, 0.3, 1.05, 0)',
+  // A car takes off from the skate ramp with its left wheels.
+  ramp: 'go(1); const v = pick(); const r = game.items.spawn(ctx, game.catalog.find((d) => d.id === "ramp"), v.toWorld(0.85, 0.16, 9), ctx.camera.quaternion.clone().identity(), new V(), new V()); r.airborne = false; go(0.62); follow(v, 6.2, 0.9, 4.6)',
   // A minute of throwing everything at the road: looks for blow-ups.
   soak: 'for (let i = 0; i < 60; i++) { game.player.select(i % game.catalog.length); game.player.yaw = Math.sin(i) * 0.35; game.player.pitch = -0.35 - (i % 5) * 0.08; ctx.camera.rotation.set(game.player.pitch, game.player.yaw, 0, "YXZ"); ctx.camera.updateMatrixWorld(); game.player.throw(ctx, 0.6 + (i % 4) * 0.13); go(1); }',
   wall: 'go(1); const v = pick(); go(0.2); v.place(-10, v.position.z, 0.9, 27); go(1.2); follow(v, 3.6, 2.2, 4.6)',

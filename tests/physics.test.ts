@@ -140,6 +140,46 @@ describe('driving into junk', () => {
     expect(Math.min(...ups)).toBeLessThan(0.45);
   });
 
+  it('takes off from a ramp the way a thrown stone would, and climbs it with either axle', () => {
+    // Both front wheels on it, then only the left ones.
+    const flights = [0, 0.95].map((x) => {
+      const c = new Vehicle(sedan, 0), { w, run } = world(c), it = new Item(CATALOG.find((d) => d.id === 'ramp')!), at = [0, 0, 0, 0, 0, 0];
+      c.place(0, 0, 0, 28);
+      it.launch(new Vector3(x, 0.16, 5), new Quaternion(), new Vector3(), new Vector3());
+      w.add(it.body);
+      const e0 = 0.5 * sedan.mass * 28 * 28;
+      let up = 0, lean = 1, most = 0;
+      run(3, () => {
+        up = Math.max(up, ...c.wheels.map((k) => k.pos.y - sedan.wheelRadius)); lean = Math.min(lean, c.up.y);
+        c.body.centre(at); most = Math.max(most, 0.5 * sedan.mass * Math.hypot(at[3], at[4], at[5]) ** 2 + sedan.mass * 9.81 * at[1]);
+      });
+      expect(finite(c)).toBe(true);
+      expect(most).toBeLessThan(e0 * 1.03);
+      return { up, lean };
+    });
+    expect(flights[0].up).toBeGreaterThan(0.8);
+    expect(flights[1].up).toBeGreaterThan(0.6);
+    expect(flights[1].lean).toBeLessThan(0.9);
+  });
+
+  it('flies as far off the bed of a tow truck as a real car did', () => {
+    // The slope of a lowered tow truck, 14 degrees. At 29 m/s a real car flew about 36 m off one.
+    const high = 1.25, long = 5, half = 1.2, y = [-(high - 0.06) / 3, ((high - 0.06) * 2) / 3], rest: number[] = [];
+    for (const a of [-1, 1]) { for (const z of [-1, 1]) rest.push(a * (half - 0.03), y[0], z * (long - 0.1)); rest.push(a * (half - 0.03), y[1], 0); }
+    const o = new SoftBody({
+      kind: 'item', rest, mass: Array(6).fill(1500), radius: Array(6).fill(0.03), beams: [], rigid: true, friction: 1, restitution: 0,
+      prism: { half, grip: 0.4, line: [[-long, y[0] - 0.03], [long, y[0] - 0.03], [0, y[1] + 0.03]] },
+    });
+    o.setPose([1, 0, 0, 0, 1, 0, 0, 0, 1], 0, 0.03 - y[0], 9, 0, 0, 0);
+    const c = new Vehicle(sedan, 0), { w, run } = world(c);
+    w.add(o); c.place(0, 0, 0, 29);
+    let off = 0, down = 0;
+    run(3.5, () => { const low = Math.min(...c.wheels.map((k) => k.pos.y - sedan.wheelRadius)); if (low > high * 0.8) off ||= c.position.z; else if (off && !down && low < 0.05) down = c.position.z; });
+    expect(finite(c)).toBe(true);
+    expect(down - off).toBeGreaterThan(22);
+    expect(down - off).toBeLessThan(50);
+  });
+
   it('does not gain energy when junk is crushed between a car and a wall', () => {
     for (const x of [-0.6, 0.1, 0.7]) {
       const c = new Vehicle(SPECS[1], 0), { w, run } = world(c), it = new Item(CATALOG.find((d) => d.id === 'washing-machine')!);
