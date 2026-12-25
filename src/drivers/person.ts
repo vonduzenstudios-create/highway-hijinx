@@ -1,6 +1,7 @@
 import { Vector3 } from 'three';
 import type { GameContext } from '../core/context';
 import { Glass, type Vehicle } from '../vehicles/vehicle';
+import { slippery } from '../physics/footing';
 import { groundHeight, RAIL_X } from '../world/road';
 import { Cabin, thrownFrom, wayOut } from './eject';
 import type { Look } from './people/face';
@@ -478,12 +479,14 @@ export class Person {
     else this.begin(ctx, scene, 'refuge');
   }
 
-  /** Feet on oil: the faster they go, the sooner they are flat on their back. */
+  /** Feet on oil, or running on snow or hailstones: the faster they go, the sooner they are flat on their back. Wet asphalt is safe. */
   private slips(ctx: GameContext, scene: Scene): boolean {
     const v = this.velocity, s = Math.hypot(v.x, v.z), p = this.position;
-    if (s < 0.5 || ctx.time < this.surefooted || !scene.slicks.some((q) => Math.hypot(q.at.x - p.x, q.at.z - p.z) < q.radius)) return false;
+    if (s < 0.5 || ctx.time < this.surefooted) return false;
+    const oil = scene.slicks.some((q) => Math.hypot(q.at.x - p.x, q.at.z - p.z) < q.radius), hold = slippery(this.car.weather, p.x);
+    if (!oil && (s < 2.2 || hold > 0.75)) return false;
     this.surefooted = ctx.time + 0.4;
-    if (ctx.random() > 0.12 + 0.2 * s) return false;
+    if (ctx.random() > (oil ? 0.12 + 0.2 * s : 0.14 * (0.8 - hold) * s)) return false;
     this.surefooted = ctx.time + 9;
     this.knock(ctx, e.copy(v).multiplyScalar(1.15).setY(0.9), 0.25);
     return true;
@@ -662,6 +665,7 @@ export class Person {
     const s = velocity.length();
     this.brain.injury = Math.min(1, this.brain.injury + Math.max(0, s - 2.5) / 11);
     this.ragdoll = new Ragdoll(this.position, this.yaw, velocity, height, ctx.random);
+    this.ragdoll.rub = 0.7 * slippery(this.car.weather, this.position.x);
     this.voice = 0; this.dodge = 0; this.velocity.set(0, 0, 0); this.gait = 'stand';
     this.say(ctx, 'scream', 0.6);
     this.enter('fallen');

@@ -1,4 +1,6 @@
 import { inYard, YARD } from './yard';
+import type { Weather } from '../core/weather';
+import { slippery } from '../physics/footing';
 import type { GroundSample, PhysicsWorld, StaticBox } from '../physics/world';
 
 /**
@@ -51,9 +53,9 @@ export function sampleGround(x: number, z: number, out: GroundSample): void {
   out.material = grass ? 'grass' : 'asphalt';
 }
 
-/** Barriers, piers and the bridge itself, as far as physics is concerned. Returns what belongs to the bridge, for `moveBridge`. */
-export function addStatics(w: PhysicsWorld): StaticBox[] {
-  w.ground = sampleGround;
+/** Barriers, piers and the bridge itself, as far as physics is concerned. Returns what belongs to the bridge, for `moveBridge`. Things slide further in bad `weather`. */
+export function addStatics(w: PhysicsWorld, weather?: Readonly<Weather>): StaticBox[] {
+  w.ground = weather ? (x, z, out) => { sampleGround(x, z, out); if (weather.wet || weather.cover) out.friction *= slippery(weather, x); } : sampleGround;
   const Z = 1e6;
   w.statics.push({ min: [-0.3, 0, -Z], max: [0.3, 0.95, Z], friction: 0.45, material: 'concrete' });
   for (const s of [-1, 1]) w.statics.push({ min: [s * RAIL_X - 0.12, 0.3, -Z], max: [s * RAIL_X + 0.12, 0.8, Z], friction: 0.25, material: 'steel' });

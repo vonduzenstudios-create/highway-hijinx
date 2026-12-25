@@ -1,4 +1,5 @@
 import { Group, Quaternion, type Mesh, Vector3, type Object3D } from 'three';
+import type { Weather } from '../core/weather';
 import type { GameContext, System } from '../core/context';
 import { corners, wheelDef, type ItemDef } from './catalog';
 import { fracture, splitParts, type Piece } from './fracture';
@@ -87,6 +88,7 @@ export class ItemSystem implements System {
     for (const it of [...ctx.items]) {
       it.age += dt;
       it.sync();
+      if (it.airborne && ctx.weather) blow(it, ctx.weather, dt);
       if (it.age > 90 || it.position.y < -10) this.remove(ctx, it);
     }
   }
@@ -142,4 +144,14 @@ function centred(o: Object3D, centre: Vector3): Object3D {
   const g = new Group();
   o.position.sub(centre); g.add(o);
   return g;
+}
+
+/** What the wind adds to the fall of a thing. Drag in still air is left out, so on a calm day throws go as they always did. */
+function blow(it: Item, { wind: { x, z } }: Weather, dt: number): void {
+  if (!x && !z) return;
+  const v = it.velocity, rx = x - v.x, rz = z - v.z, against = Math.hypot(rx, v.y, rz), still = v.length();
+  // Half the density of air, times the drag of something blunt, times its outline.
+  const k = ((0.6 * 0.9 * Math.PI * it.def.size ** 2) / it.def.mass) * dt, b = it.body.v;
+  const ax = k * (against * rx + still * v.x), ay = -k * (against - still) * v.y, az = k * (against * rz + still * v.z);
+  for (let i = 0; i < b.length; i += 3) { b[i] += ax; b[i + 1] += ay; b[i + 2] += az; }
 }
