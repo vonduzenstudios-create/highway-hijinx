@@ -33,7 +33,7 @@ export function terrainHeight(x: number, z: number): number {
   // The cross road runs level through the rise, in a dip that widens as the sides get higher, and ends over a crest.
   const cut = Math.min(1, Math.max(0, (18 + far * 0.7 - Math.abs(wrap(z))) / (11 + far * 0.7))) * Math.min(1, Math.max(0, (196 - ax) / 36));
   if (ax > BRIDGE.reach - 1 && cut > 0) y += (Math.min(y, BRIDGE.deck - 0.06) - y) * cut;
-  return y + (YARD.y - y) * inYard(x, z);
+  return y;
 }
 
 /** The woods are planted from here on for one PERIOD; what stands further off only closes the view from the bridge. */
