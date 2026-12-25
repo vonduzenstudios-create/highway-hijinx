@@ -29,9 +29,10 @@ export const sideDir = (x: number): 1 | -1 => (x >= 0 ? -1 : 1);
 
 /**
  * Off the nearest end of the bridge, round the shoulder of the hill and down to the guard rail at `z`, on the side
- * of the bridge where the traffic drives away from it. Ends an arm's length short of the rail.
+ * of the bridge where the traffic drives away from it. Ends an arm's length short of the rail. Something of his may be
+ * parked on the road beside the footpath as far as `parked` along the bridge: he crosses behind it.
  */
-export function planRoute(start: Vector3, trunks: readonly Trunk[], z: number, height = footing): Route {
+export function planRoute(start: Vector3, trunks: readonly Trunk[], z: number, height = footing, parked: number | null = null): Route {
   const sx = start.x >= 0 ? 1 : -1, sz = sideDir(start.x), lane = 3.75, end = new Vector3(sx * (RAIL_X + VAULT), 0, sz * Math.abs(z));
   const points: Vector3[] = [], p = start.clone(), edge = BRIDGE.reach + 1.6;
   const push = () => points.push(new Vector3(p.x, height(p.x, p.z), p.z));
@@ -39,7 +40,8 @@ export function planRoute(start: Vector3, trunks: readonly Trunk[], z: number, h
   push();
   while (Math.abs(p.x) < edge || p.x * sx < 0) {
     p.x += sx * 0.9;
-    p.z += Math.max(-0.45, Math.min(0.45, sz * lane - p.z)); push();
+    const wait = parked !== null && p.z < -3.2 && p.x * sx < parked * sx + 1;
+    if (!wait) p.z += Math.max(-0.45, Math.min(0.45, sz * lane - p.z)); push();
   }
   const offBridge = points.length - 1;
   let heading = Math.atan2(p.x - points[points.length - 2].x, p.z - points[points.length - 2].z);

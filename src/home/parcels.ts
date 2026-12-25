@@ -11,10 +11,14 @@ export interface Box { w: number; h: number; d: number }
 /** Most boxes on the doorstep. What does not fit came in the same box as something else. */
 const MOST = 9;
 
-/** A box for each thing, big enough for it, the biggest first. */
+/** What came as it is, without a box: his trailer and what goes on it. */
+export const unboxed = (id: string): boolean => id === 'trailer' || !!CATALOG.find((d) => d.id === id)?.bulky;
+
+/** A box for each thing small enough for one, the biggest first. */
 export function boxesFor(list: readonly Bought[], most = MOST): Box[] {
   const out: Box[] = [];
   for (const { id, count } of list) {
+    if (unboxed(id)) continue;
     const def = CATALOG.find((d) => d.id === id), reach = [0, 1, 2].map((k) => Math.max(0.08, ...(def?.spheres ?? []).map((s) => Math.abs(s[k]) + s[3])));
     const [a, b, c] = reach.map((r) => Math.min(0.78, Math.max(0.2, r * 2 + 0.07))), flat = [a, b, c].sort((p, q) => q - p);
     // Lying on its biggest side.

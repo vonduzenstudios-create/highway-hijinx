@@ -44,13 +44,15 @@ export class Getaway implements Act {
 
   constructor(private runner: Runner, private figure: Figure, private environment: Ground, private street: Street) {}
 
-  start(ctx: GameContext, alone: boolean): void {
-    this.clear();
+  /** `parked` is how far along the bridge his bike and trailer reach, if he has one. */
+  start(ctx: GameContext, alone: boolean, parked: number | null = null): void {
+    this.clear(); this.parked = parked;
     this.alone = alone;
     this.away = findSpot(ctx, sideDir(this.runner.pos.x), this.street.drivers.everyone());
     this.runner.gloat();
   }
   private away = 34;
+  private parked: number | null = null;
 
   clear(): void {
     this.t = this.dark = 0; this.shake = 1; this.told = this.done = false; this.part = 'gloat'; this.wheels = []; this.hill = this.rear = null;
@@ -92,7 +94,7 @@ export class Getaway implements Act {
     if (t < GLOAT) return;
     this.floor = this.ground();
     this.hijack = new Hijack(r, this.figure, this.street, r.pos.x, this.away);
-    r.skip(planRoute(r.pos, this.environment.trunks ?? [], this.hijack.railZ, this.floor));
+    r.skip(planRoute(r.pos, this.environment.trunks ?? [], this.hijack.railZ, this.floor, this.parked));
     if (r.route!.offBridge > ON_BRIDGE + 5) this.wheels = [ON_BRIDGE];
     this.next('bridge');
   }

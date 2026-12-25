@@ -1,5 +1,5 @@
-import { CATALOG, type ItemDef } from '../throwing/catalog';
 import { THROWS } from '../round/rules';
+import { GOODS, TRAILER, type Goods } from './goods';
 
 /** What he has: money, and how many of each thing, by item id. */
 export interface Save { money: number; owned: Record<string, number>; rounds: number; damage: number; record: number }
@@ -11,21 +11,24 @@ const KEY = 'highway-hijinx-save';
 const LITTER = 'bottle';
 /** Most of one thing he can keep. */
 export const MOST = 99;
+export const most = (d: Goods): number => (d.keeps ? 1 : MOST);
 
 const whole = (x: unknown): number => (typeof x === 'number' && Number.isFinite(x) && x > 0 ? Math.floor(x) : 0);
 
 /** What was saved, with anything odd left out. Null when there is nothing to go on with. */
-export function parse(text: string | null, defs: readonly ItemDef[] = CATALOG): Save | null {
+export function parse(text: string | null, defs: readonly Goods[] = GOODS): Save | null {
   let raw: unknown;
   try { raw = JSON.parse(text ?? ''); } catch { return null; }
   if (!raw || typeof raw !== 'object') return null;
   const o = raw as Record<string, unknown>, had = (o.owned && typeof o.owned === 'object' ? o.owned : {}) as Record<string, unknown>, owned: Record<string, number> = {};
-  for (const d of defs) { const n = Math.min(MOST, whole(Object.hasOwn(had, d.id) ? had[d.id] : 0)); if (n) owned[d.id] = n; }
+  for (const d of defs) { const n = Math.min(most(d), whole(Object.hasOwn(had, d.id) ? had[d.id] : 0)); if (n) owned[d.id] = n; }
+  // Saved before there was a trailer: whoever already has big things has got them home somehow.
+  if (defs.some((d) => d.bulky && owned[d.id])) owned[TRAILER.id] = 1;
   return { money: whole(o.money), owned, rounds: whole(o.rounds), damage: whole(o.damage), record: whole(o.record) };
 }
 
 /** What everybody starts with. */
-export const starter = (defs: readonly ItemDef[] = CATALOG): Lot[] => defs.filter((d) => d.starter).map((d) => ({ id: d.id, count: d.starter! }));
+export const starter = (defs: readonly Goods[] = GOODS): Lot[] => defs.filter((d) => d.starter).map((d) => ({ id: d.id, count: d.starter! }));
 
 /** Browsers can forbid storage; the game then simply forgets. */
 const local = {
@@ -41,7 +44,7 @@ export class Bank {
   /** Something changed. */
   onChange?: () => void;
 
-  constructor(private store: { read(): string | null; write(s: string | null): void } = local, private defs: readonly ItemDef[] = CATALOG) {
+  constructor(private store: { read(): string | null; write(s: string | null): void } = local, private defs: readonly Goods[] = GOODS) {
     const kept = parse(store.read(), defs);
     this.fresh = !kept;
     this.s = kept ?? this.blank();
@@ -54,8 +57,12 @@ export class Bank {
   /** Rounds played, damage done in all of them, and in the worst one. */
   get past(): Pick<Save, 'rounds' | 'damage' | 'record'> { return this.s; }
   count(id: string): number { return this.s.owned[id] ?? 0; }
-  /** How many of each, in the order of the catalog. */
-  get stock(): number[] { return this.defs.map((d) => this.count(d.id)); }
+  /** Has the trailer for big things. */
+  get trailer(): boolean { return this.count(TRAILER.id) > 0; }
+  /** Everything he has that goes on the trailer, one id for each. */
+  get bulky(): string[] { return this.defs.flatMap((d) => (d.bulky ? Array<string>(this.count(d.id)).fill(d.id) : [])); }
+  /** How many of each thing to throw, in the order of the catalog. */
+  get stock(): number[] { return this.defs.filter((d) => !d.keeps).map((d) => this.count(d.id)); }
   get things(): number { return this.stock.reduce((a, b) => a + b, 0); }
 
   /** One thing leaves his hands. */
@@ -67,10 +74,11 @@ export class Bank {
 
   price(order: readonly Lot[]): number { return order.reduce((s, l) => s + (this.defs.find((d) => d.id === l.id)?.price ?? Infinity) * l.count, 0); }
 
-  /** Pays for all of it, or for nothing when the money does not reach. */
+  /** Pays for all of it, or for nothing when the money does not reach, or when he could not carry it. */
   buy(order: readonly Lot[]): boolean {
-    const cost = this.price(order);
-    if (!(cost <= this.s.money) || order.some((l) => !(l.count > 0) || !Number.isInteger(l.count) || this.count(l.id) + l.count > MOST)) return false;
+    const cost = this.price(order), find = (l: Lot) => this.defs.find((d) => d.id === l.id);
+    if (!(cost <= this.s.money) || order.some((l) => !(l.count > 0) || !Number.isInteger(l.count) || this.count(l.id) + l.count > most(find(l)!))) return false;
+    if (!this.trailer && !order.some((l) => l.id === TRAILER.id) && order.some((l) => find(l)!.bulky)) return false;
     this.s.money -= cost;
     for (const l of order) this.s.owned[l.id] = this.count(l.id) + l.count;
     this.changed();

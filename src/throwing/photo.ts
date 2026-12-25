@@ -7,7 +7,7 @@ import { model } from './stock';
 const HIGH = 60, LAYER = 7, V = new Vector3();
 
 /** A photograph of an item, `px` square, on nothing. Costs one drawing, so take no more than one a frame. */
-export function photograph(ctx: GameContext, def: ItemDef, px: number): HTMLCanvasElement {
+export function photograph(ctx: GameContext, def: Pick<ItemDef, 'build' | 'sheds'>, px: number): HTMLCanvasElement {
   const r = ctx.renderer, { scene } = ctx, o = model(def), ball = new Box3().setFromObject(o).getBoundingSphere(new Sphere());
   const cam = new PerspectiveCamera(24, 1, 0.05, 50), target = new WebGLRenderTarget(px, px, { type: HalfFloatType, samples: 4 });
   // Taken in the real scene, high in the air and on a layer of its own. That also gets every shader ready, so the first throw does not stutter.

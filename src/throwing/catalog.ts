@@ -28,6 +28,8 @@ export interface ItemDef {
   pitch?: string;
   /** How many the player owns on the first day. Default none. */
   starter?: number;
+  /** Too big for the rack of his bike: he needs the trailer for it, and it travels unboxed. A 'box' has a flat top that something else can stand on. */
+  bulky?: 'box' | 'odd';
   /** kg */ mass: number;
   /** Bounding radius-ish, metres. Sets dent width. */ size: number;
   /** How big it is in the hands, metres, when `size` would put it in the way of the view. */ held?: number;
@@ -141,7 +143,7 @@ export const CATALOG: ItemDef[] = [
   },
   { ...wheelDef(0.33), id: 'tyre', name: 'Spare tyre', price: 80, kind: 'flying', pitch: 'All-season grip. Rolls a surprisingly long way when nobody is holding it. No returns once airborne.' },
   {
-    id: 'washing-machine', name: 'Washing machine', price: 420, kind: 'heavy', pitch: 'Eight programs, including Spin. Delivery to the curb, or past it.', mass: 64, size: 0.36, spheres: corners(0.3, 0.43, 0.3, 0.07).concat([[0, 0, 0, 0.225]]), crush: 26000, sharpness: 1.3,
+    id: 'washing-machine', name: 'Washing machine', price: 420, kind: 'heavy', bulky: 'box', pitch: 'Eight programs, including Spin. Delivery to the curb, or past it.', mass: 64, size: 0.36, spheres: corners(0.3, 0.43, 0.3, 0.07).concat([[0, 0, 0, 0.225]]), crush: 26000, sharpness: 1.3,
     friction: 0.6, restitution: 0.03, sound: 'tin', sheds: [{ part: 'lid', mass: 3 }, { part: 'door', mass: 3.5 }, { part: 'back', mass: 1.5 }, { part: 'knob', mass: 0.1 }], build: M.washingMachine,
   },
   {
@@ -161,17 +163,17 @@ export const CATALOG: ItemDef[] = [
     breakAt: 45, spill: { kind: 'powder', color: 0xf4efe2, litres: 14 }, build: M.flourBag,
   },
   {
-    id: 'trolley', name: 'Shopping trolley', price: 110, kind: 'heavy', pitch: 'One wheel sticks and pulls to the left. We have never seen one that does not.', mass: 28, size: 0.36, spheres: corners(0.27, 0.45, 0.48, 0.05).concat([[0, 0, 0, 0.203]]), crush: 5200, sharpness: 1.2, friction: 0.4, restitution: 0.05, sound: 'tin', build: M.trolley,
+    id: 'trolley', name: 'Shopping trolley', price: 110, kind: 'heavy', bulky: 'odd', pitch: 'One wheel sticks and pulls to the left. We have never seen one that does not.', mass: 28, size: 0.36, spheres: corners(0.27, 0.45, 0.48, 0.05).concat([[0, 0, 0, 0.203]]), crush: 5200, sharpness: 1.2, friction: 0.4, restitution: 0.05, sound: 'tin', build: M.trolley,
   },
   {
     id: 'anvil', name: 'Anvil', price: 260, kind: 'heavy', pitch: 'Hand-forged, as seen in cartoons. Falls exactly the way you remember.', mass: 75, size: 0.14, spheres: corners(0.09, 0.145, 0.2, 0.05).concat([[0, 0, 0, 0.07]]), sharpness: 2.2, friction: 0.5, restitution: 0.06, sound: 'steel', build: M.anvil,
   },
   {
-    id: 'safe', name: 'Safe', price: 480, kind: 'heavy', pitch: 'Fireproof, burglar-proof, and now being tested against hatchbacks.', mass: 95, size: 0.3, spheres: corners(0.25, 0.29, 0.24, 0.06).concat([[0, 0, 0, 0.2]]), crush: 160000, sharpness: 1.8, friction: 0.5, restitution: 0.04, sound: 'steel',
+    id: 'safe', name: 'Safe', price: 480, kind: 'heavy', bulky: 'box', pitch: 'Fireproof, burglar-proof, and now being tested against hatchbacks.', mass: 95, size: 0.3, spheres: corners(0.25, 0.29, 0.24, 0.06).concat([[0, 0, 0, 0.2]]), crush: 160000, sharpness: 1.8, friction: 0.5, restitution: 0.04, sound: 'steel',
     sheds: [{ part: 'door', mass: 16 }], build: M.safe,
   },
   {
-    id: 'ramp', name: 'Skate ramp', price: 350, kind: 'flying', pitch: 'Aluminum funbox for skateboards up to two tons. Clears a sedan by several car lengths.', mass: 120, size: 0.5, held: 1.9, ...slopes(RAMP), level: true, seenFrom: 10, sharpness: 0.35, friction: 1.4, restitution: 0.04, sound: 'steel', build: () => M.skateRamp(RAMP),
+    id: 'ramp', name: 'Skate ramp', price: 350, kind: 'flying', bulky: 'odd', pitch: 'Aluminum funbox for skateboards up to two tons. Clears a sedan by several car lengths.', mass: 120, size: 0.5, held: 1.9, ...slopes(RAMP), level: true, seenFrom: 10, sharpness: 0.35, friction: 1.4, restitution: 0.04, sound: 'steel', build: () => M.skateRamp(RAMP),
   },
   {
     id: 'microwave', name: 'Microwave', price: 60, kind: 'heavy', pitch: 'Reheats soup in 90 seconds. Reaches the road in one.', mass: 14, size: 0.2, spheres: corners(0.25, 0.145, 0.19, 0.045).concat([[0, 0, 0, 0.109]]), crush: 11000, sharpness: 1.3, friction: 0.55, restitution: 0.03, sound: 'tin',
@@ -186,7 +188,7 @@ export const CATALOG: ItemDef[] = [
     breakAt: 95, breaks: { how: 'parts', count: 12, inside: M.clay }, pieces: { color: 0xa9824f, count: 40, size: 0.025 }, build: M.pallet,
   },
   {
-    id: 'sofa', name: 'Sofa', price: 290, kind: 'heavy', pitch: 'Seats three, or briefly one windshield. Stain-resistant.', mass: 42, size: 0.5, spheres: corners(0.77, 0.37, 0.38, 0.12).concat([[0, 0, 0, 0.277]]), crush: 3800, sharpness: 0.5, friction: 0.85, restitution: 0.02, sound: 'wood',
+    id: 'sofa', name: 'Sofa', price: 290, kind: 'heavy', bulky: 'odd', pitch: 'Seats three, or briefly one windshield. Stain-resistant.', mass: 42, size: 0.5, spheres: corners(0.77, 0.37, 0.38, 0.12).concat([[0, 0, 0, 0.277]]), crush: 3800, sharpness: 0.5, friction: 0.85, restitution: 0.02, sound: 'wood',
     sheds: [{ part: 'cushionL', mass: 2 }, { part: 'cushionR', mass: 2 }], build: M.sofa,
   },
   {
@@ -204,12 +206,12 @@ export const CATALOG: ItemDef[] = [
   { id: 'cone', name: 'Traffic cone', price: 18, kind: 'scary', pitch: 'Makes any stretch of road look official.', mass: 3.4, size: 0.2, spheres: [...corners(0.19, 0.04, 0.19, 0.035).map(([x, y, z, r]) => [x, y - 0.13, z, r] as Sphere), [0, 0.5, 0, 0.03], [0.02, 0.54, 0, 0.03]], sharpness: 0.4, friction: 0.8, restitution: 0.3, sound: 'rubber', build: M.cone },
   // The ones below do something of their own once they land: see tricks.ts.
   {
-    id: 'oil-drum', name: 'Oil drum', price: 160, kind: 'slippery', pitch: 'Fifty-five gallons of Slippo, for axles, hinges and all four lanes. Slightly dented, very slightly leaking.', mass: 72, size: 0.32,
+    id: 'oil-drum', name: 'Oil drum', price: 160, kind: 'slippery', bulky: 'box', pitch: 'Fifty-five gallons of Slippo, for axles, hinges and all four lanes. Slightly dented, very slightly leaking.', mass: 72, size: 0.32,
     spheres: barrel(0.295, 0.43, 0.075, 8, 3), crush: 15000, sharpness: 1.1, friction: 0.5, restitution: 0.06, sound: 'tin', breakAt: 260, oil: 45, spill: { kind: 'oil', color: 0x0d0a06, litres: 9 },
     sheds: [{ part: 'lid', mass: 2 }], build: P.oilDrum,
   },
   {
-    id: 'porta-potty', name: 'Porta-potty', price: 380, kind: 'messy', pitch: 'The Throne Zone deluxe, ex-festival, never emptied. We are not allowed to ship it by air.', mass: 92, size: 0.55, held: 1.5,
+    id: 'porta-potty', name: 'Porta-potty', price: 380, kind: 'messy', bulky: 'odd', pitch: 'The Throne Zone deluxe, ex-festival, never emptied. We are not allowed to ship it by air.', mass: 92, size: 0.55, held: 1.5,
     spheres: corners(0.56, 1.1, 0.56, 0.13).concat([-0.55, 0, 0.55].flatMap((y) => [[0.43, y, 0, 0.12], [-0.43, y, 0, 0.12], [0, y, 0.43, 0.12], [0, y, -0.43, 0.12]] as Sphere[])), sharpness: 0.7, friction: 0.5, restitution: 0.04, sound: 'tin',
     breakAt: 330, breaks: { how: 'parts', count: 10, inside: M.clay }, pieces: { color: 0x1f6f9c, count: 70, size: 0.03 }, spill: { kind: 'juice', color: 0x0b4a78, litres: 45, reach: 5.5 }, build: P.portaPotty,
   },
@@ -228,7 +230,7 @@ export const CATALOG: ItemDef[] = [
     spheres: ball(0.9).concat([[0.5, 0, 0, 0.4], [-0.5, 0, 0, 0.4], [0, 0.5, 0, 0.4], [0, -0.5, 0, 0.4], [0, 0, 0.5, 0.4], [0, 0, -0.5, 0.4]]), sharpness: 0.05, friction: 0.7, restitution: 0.72, sound: 'balloon', air: 1.2, alarm: 0.2, build: P.beachBall,
   },
   {
-    id: 'piano', name: 'Upright piano', price: 640, kind: 'heavy', pitch: 'Plays all 88 notes. From this height, at once. Buyer arranges transport, gravity does the rest.', mass: 230, size: 0.6, held: 1.05,
+    id: 'piano', name: 'Upright piano', price: 640, kind: 'heavy', bulky: 'box', pitch: 'Plays all 88 notes. From this height, at once. Buyer arranges transport, gravity does the rest.', mass: 230, size: 0.6, held: 1.05,
     spheres: corners(0.74, 0.61, 0.29, 0.11).concat([[0.37, 0.5, -0.18, 0.11], [-0.37, 0.5, -0.18, 0.11], [0.37, -0.5, 0.18, 0.11], [-0.37, -0.5, 0.18, 0.11], [0, 0, 0, 0.27]]), sharpness: 1.2, friction: 0.5, restitution: 0.03, sound: 'piano',
     breakAt: 900, breaks: { how: 'parts', count: 24, inside: M.clay }, pieces: { color: 0x6d4a2a, count: 90, size: 0.03 }, build: P.piano,
   },

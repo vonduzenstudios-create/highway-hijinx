@@ -365,13 +365,18 @@ export function cone(): Object3D {
   return shift(g, 0.13);
 }
 
-export function pallet(): Object3D {
+/** Rough sawn boards. */
+export const timber = once(() => {
   const tex = paint(512, 64, (g, r) => {
     g.fillStyle = '#b08c5a'; g.fillRect(0, 0, 512, 64);
     for (let i = 0; i < 150; i++) { g.strokeStyle = `rgba(${70 + r() * 50},${45 + r() * 30},20,${0.1 + r() * 0.25})`; g.lineWidth = 0.4 + r() * 1.6; const y = r() * 64; g.beginPath(); g.moveTo(0, y); g.bezierCurveTo(150, y + (r() - 0.5) * 9, 330, y + (r() - 0.5) * 9, 512, y); g.stroke(); }
     for (let i = 0; i < 3; i++) { g.fillStyle = 'rgba(55,30,12,.7)'; g.beginPath(); g.ellipse(r() * 512, r() * 64, 6, 4, 0, 0, 7); g.fill(); }
   });
-  const m = std(tex ? 0xffffff : 0xb08c5a, 0.88, 0, { map: tex }), g = new Group();
+  return std(tex ? 0xffffff : 0xb08c5a, 0.88, 0, { map: tex });
+});
+
+export function pallet(): Object3D {
+  const m = timber(), g = new Group();
   for (let i = 0; i < 6; i++) g.add(mesh(box(0.8, 0.018, 0.095, 0.002, 2), m, 0, 0.055, -0.35 + i * 0.14));
   for (const x of [-0.36, 0, 0.36]) g.add(mesh(box(0.06, 0.085, 0.8, 0.003, 2), m, x, 0.003, 0));
   for (const z of [-0.35, 0, 0.35]) g.add(mesh(box(0.8, 0.018, 0.095, 0.002, 2), m, 0, -0.049, z));

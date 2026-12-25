@@ -1,6 +1,6 @@
-import type { ItemDef, ItemKind } from '../throwing/catalog';
 import type { Lot } from './bank';
 import { BRAND } from './brand';
+import type { Goods, Shelf } from './goods';
 import { rating } from './reviews';
 
 /** Second at which he presses "Check out". */
@@ -11,9 +11,9 @@ export const FILMED = 8.6;
 const ADDS = [2.2, 3.7, 5.2];
 export const CLICKS: readonly number[] = [...ADDS, CLICKED];
 
-const SHELVES: [ItemKind, string][] = [['heavy', 'Heavy'], ['messy', 'Messy'], ['slippery', 'Slippery'], ['scary', 'Scary'], ['fiery', 'Fiery'], ['flying', 'Flying']];
+const SHELVES: [Shelf, string][] = [['heavy', 'Heavy'], ['messy', 'Messy'], ['slippery', 'Slippery'], ['scary', 'Scary'], ['fiery', 'Fiery'], ['flying', 'Flying'], ['gear', 'Gear']];
 /** The shelves that have something on them, and their names. */
-export const shelves = (sold: readonly ItemDef[]): [ItemKind, string][] => SHELVES.filter(([k]) => sold.some((d) => d.kind === k));
+export const shelves = (sold: readonly Goods[]): [Shelf, string][] => SHELVES.filter(([k]) => sold.some((d) => d.kind === k));
 
 const FONT = '"Trebuchet MS", "Segoe UI", "Helvetica Neue", sans-serif';
 const ease = (x: number) => { const t = Math.max(0, Math.min(1, x)); return t * t * (3 - 2 * t); };
@@ -30,15 +30,15 @@ function pointer(t: number, spots: [number, number][]): [number, number] {
 /** Where the pointer is on the page, 0 to 1, and whether the button is down: his hand follows it. */
 export interface Pointer { x: number; y: number; press: boolean }
 
-/** Draws the page as he sees it `t` seconds into the opening. Fills whatever canvas it is given; laid out at 1024 x 576 like the real one. */
-export function film(g: CanvasRenderingContext2D, t: number, defs: readonly ItemDef[], order: readonly Lot[], picture: (id: string) => HTMLCanvasElement | undefined): Pointer {
+/** Draws the page as he sees it `t` seconds into the opening. `sold` is what is on the shelves, in order, `locked` what he could not carry home. Fills whatever canvas it is given; laid out at 1024 x 576 like the real one. */
+export function film(g: CanvasRenderingContext2D, t: number, sold: readonly Goods[], locked: (d: Goods) => boolean, order: readonly Lot[], picture: (id: string) => HTMLCanvasElement | undefined): Pointer {
   const { width, height } = g.canvas, B = BRAND;
   const text = (s: string, x: number, y: number, size: number, color: string, bold = false, align: CanvasTextAlign = 'left') => { g.font = `${bold ? 700 : 400} ${size}px ${FONT}`; g.fillStyle = color; g.textAlign = align; g.fillText(s, x, y); };
   const box = (x: number, y: number, w: number, h: number, r: number, color: string) => { g.fillStyle = color; g.beginPath(); g.roundRect(x, y, w, h, r); g.fill(); };
-  const lots = order.map((l) => ({ ...l, def: defs.find((d) => d.id === l.id)! })).sort((a, b) => a.def.price! - b.def.price!);
+  const lots = order.map((l) => ({ ...l, def: sold.find((d) => d.id === l.id)! })).sort((a, b) => a.def.price! - b.def.price!);
   // The dearest three go in on camera. The rest has been in the cart for a while.
-  const late = lots.slice(-3), early = lots.slice(0, -3), sold = defs.filter((d) => d.price).sort((a, b) => a.price! - b.price!);
-  const into = (d: ItemDef): [number, number] => { const i = sold.indexOf(d); return [LEFT + (i % 4) * STEP + 122, TOP + Math.floor(i / 4) * TALL + 204]; };
+  const late = lots.slice(-3), early = lots.slice(0, -3);
+  const into = (d: Goods): [number, number] => { const i = sold.indexOf(d); return [LEFT + (i % 4) * STEP + 122, TOP + Math.floor(i / 4) * TALL + 204]; };
   // The page slides so that the next button is in view.
   const low = late.map((l) => Math.max(0, into(l.def)[1] - 470));
   let scroll = 0; low.forEach((y, i) => { scroll += (y - scroll) * ease((t - (ADDS[i] - 1.35)) / 0.6); });
@@ -58,7 +58,8 @@ export function film(g: CanvasRenderingContext2D, t: number, defs: readonly Item
       for (let s = 0; s < 5; s++) { g.fillStyle = s + 0.5 < stars ? '#d9940b' : '#c9d3d1'; g.beginPath(); for (let k = 0; k < 10; k++) { const a = (k * Math.PI) / 5 - Math.PI / 2, r = k % 2 ? 2.7 : 6.2; g.lineTo(x + 7 + s * 14 + Math.cos(a) * r, y + 157 + Math.sin(a) * r); } g.fill(); }
       text(votes.toLocaleString('en-US'), x + 76, y + 162, 13, B.quiet);
       text(`$${d.price}`, x, y + 211, 19, B.ink, true);
-      box(x + 71, y + 189, 101, 30, 4, press ? '#a51c4c' : B.pink); text('Add to cart', x + 121, y + 209, 15, '#fff', true, 'center');
+      const no = locked(d);
+      box(x + (no ? 60 : 71), y + 189, no ? 112 : 101, 30, 4, no ? B.teal : press ? '#a51c4c' : B.pink); text(no ? 'Needs trailer' : 'Add to cart', x + (no ? 116 : 121), y + 209, 15, '#fff', true, 'center');
     });
     g.fillStyle = '#fff'; g.fillRect(CART, 92, 252, 484); g.fillStyle = '#cfdad8'; g.fillRect(CART, 92, 1, 484);
     text('Your cart', CART + 16, 123, 18, B.ink, true);

@@ -1,10 +1,10 @@
 import './shop.css';
 import type { GameContext } from '../core/context';
-import { CATALOG, type ItemDef, type ItemKind } from '../throwing/catalog';
 import { photograph } from '../throwing/photo';
-import { MOST, starter, type Bank, type Lot } from './bank';
+import { most, starter, type Bank, type Lot } from './bank';
 import { BRAND } from './brand';
 import { film, shelves, type Pointer } from './film';
+import { GOODS, shelved, TRAILER, type Goods, type Shelf } from './goods';
 
 export { CLICKED, FILMED } from './film';
 import type { Bill } from './ledger';
@@ -47,22 +47,22 @@ export class Shop {
   onForget?: () => void;
   private page = el('div', 'hh-page');
   private cart = new Map<string, number>();
-  private shelf: ItemKind | null = null;
+  private shelf: Shelf | null = null;
   private words = '';
-  private item: ItemDef | null = null;
+  private item: Goods | null = null;
   private paper: { bill: Bill; busted: boolean; round: number; thing: string; photo: HTMLCanvasElement | null } | null = null;
   private pictures = new Map<string, HTMLCanvasElement>();
-  private queue: ItemDef[];
+  private queue: Goods[];
   /** Where its products are photographed. */
   ctx: GameContext | null = null;
   private shutter: HTMLCanvasElement | null = null;
   private leaving = 0;
 
-  constructor(readonly bank: Bank, private defs: readonly ItemDef[] = CATALOG) {
+  constructor(readonly bank: Bank, private defs: readonly Goods[] = GOODS) {
     this.root.hidden = true;
     this.root.append(this.page);
     const first = new Set(starter(defs).map((l) => l.id));
-    this.queue = defs.filter((d) => d.price).sort((a, b) => +first.has(b.id) - +first.has(a.id));
+    this.queue = this.sold.sort((a, b) => +first.has(b.id) - +first.has(a.id));
     new ResizeObserver(() => this.fit()).observe(this.root);
     // What is typed here is not meant for the game. Esc is: it pauses.
     for (const t of ['keydown', 'keyup', 'wheel', 'pointerdown'] as const) this.root.addEventListener(t, (e) => { if ((e as KeyboardEvent).code !== 'Escape') e.stopPropagation(); });
@@ -74,6 +74,9 @@ export class Shop {
   /** No game was ever saved: he has just ordered his `starter` things. */
   get fresh(): boolean { return this.bank.fresh; }
   get starter(): Lot[] { return starter(this.defs); }
+  /** For his home: whether the trailer hangs on the bike, and what goes on it. */
+  get trailer(): boolean { return this.bank.trailer; }
+  get bulky(): string[] { return this.bank.bulky; }
   get isOpen(): boolean { return !this.root.hidden; }
 
   /** The round is over. Pays him, and prints the paper that `open()` starts with. */
@@ -113,7 +116,14 @@ export class Shop {
   close(): void { clearTimeout(this.leaving); this.root.hidden = true; }
 
   /** What the monitor shows while he shops by himself, second `t` of the opening. See film.ts. */
-  film(g: CanvasRenderingContext2D, t: number): Pointer { return film(g, t, this.defs, this.starter, (id) => this.pictures.get(id)); }
+  film(g: CanvasRenderingContext2D, t: number): Pointer { return film(g, t, this.sold, (d) => this.locked(d), this.starter, (id) => this.pictures.get(id)); }
+
+  private get sold(): Goods[] { return shelved(this.defs, (id) => this.bank.count(id) > 0); }
+  /** Too big for his bike, unless the trailer is his or about to be. */
+  private locked(d: Goods): boolean { return !!d.bulky && !this.bank.trailer && !this.cart.has(TRAILER.id); }
+  /** How many more of it he can put in the cart. */
+  private room(d: Goods): number { return most(d) - this.bank.count(d.id) - (this.cart.get(d.id) ?? 0); }
+  private show(d: Goods | null): void { this.item = d; this.fill(); }
 
   private fit(): void {
     const { clientWidth: w, clientHeight: h } = this.root, k = Math.min(w / W, h / H);
@@ -162,15 +172,15 @@ export class Shop {
 
   /** Shelves and products, or one product. */
   private fill(): void {
-    const sold = this.defs.filter((d) => d.price);
-    this.tabs.replaceChildren(...([[null, 'Everything'], ...shelves(sold)] as [ItemKind | null, string][]).map(([k, name]) => {
+    const { sold } = this;
+    this.tabs.replaceChildren(...([[null, 'Everything'], ...shelves(sold)] as [Shelf | null, string][]).map(([k, name]) => {
       const b = button('', name, () => { this.shelf = k; this.item = null; this.fill(); });
       b.setAttribute('aria-pressed', String(this.shelf === k));
       return b;
     }));
     this.main.scrollTop = 0;
     if (this.item) { this.main.replaceChildren(button('hh-link', 'Back to the shelves', () => { this.item = null; this.fill(); }), this.product(this.item)); this.reach(); return; }
-    const list = sold.filter((d) => (!this.shelf || d.kind === this.shelf) && (!this.words || `${d.name} ${d.kind} ${d.pitch}`.toLowerCase().includes(this.words))).sort((a, b) => a.price! - b.price!);
+    const list = sold.filter((d) => (!this.shelf || d.kind === this.shelf) && (!this.words || `${d.name} ${d.kind} ${d.pitch}`.toLowerCase().includes(this.words)));
     const grid = el('div', 'hh-grid', ...list.map((d) => this.card(d)));
     this.main.replaceChildren(list.length ? grid : el('p', 'hh-none', 'Nothing like that in stock. Try something heavier.'), this.foot());
     this.reach();
@@ -192,27 +202,27 @@ export class Shop {
     return el('span', 'hh-stars', i, votes.toLocaleString('en-US'));
   }
 
-  private add(d: ItemDef): HTMLButtonElement {
-    const b = button('hh-add', 'Add to cart', () => { this.put(d.id, 1); });
+  /** Puts it in the cart, or shows the trailer that it needs. `reach()` keeps the words on it right. */
+  private add(d: Goods): HTMLButtonElement {
+    const b = button('hh-add', '', () => { if (this.locked(d)) this.show(this.defs.find((q) => q.id === TRAILER.id)!); else this.put(d.id, 1); });
     b.dataset.add = d.id;
-    b.setAttribute('aria-label', `Add ${d.name} to cart`);
     return b;
   }
 
-  private card(d: ItemDef): HTMLElement {
-    const own = this.bank.count(d.id), pic = button('hh-pic', '', () => { this.item = d; this.fill(); });
+  private card(d: Goods): HTMLElement {
+    const own = this.bank.count(d.id), pic = button('hh-pic', '', () => this.show(d));
     pic.dataset.pic = d.id; pic.setAttribute('aria-label', `${d.name}: details and reviews`);
     this.hang(pic, d.id);
-    if (own) pic.append(el('span', '', `${own} at home`));
+    if (own) pic.append(el('span', '', d.keeps ? 'On your bike' : `${own} at home`));
     return el('article', 'hh-card', pic, el('h3', '', d.name), this.stars(d.id), el('div', 'hh-buy', el('b', '', dollars(d.price!)), this.add(d)));
   }
 
-  private product(d: ItemDef): HTMLElement {
+  private product(d: Goods): HTMLElement {
     const own = this.bank.count(d.id), pic = el('div', 'hh-pic');
     pic.dataset.pic = d.id; this.hang(pic, d.id);
     const said = el('section', '', el('h3', '', 'What customers say'), ...reviews(d.id).map((r) => el('blockquote', '', (() => { const i = el('i'); i.style.setProperty('--full', `${r.stars * 20}%`); i.setAttribute('role', 'img'); i.setAttribute('aria-label', `${r.stars} stars`); return el('span', 'hh-stars', i); })(), el('span', '', r.text), el('cite', '', r.who))));
     return el('div', 'hh-item', pic,
-      el('div', '', el('h2', '', d.name), this.stars(d.id), el('p', '', d.pitch ?? ''), el('p', '', `Weighs ${weight(d.mass)}. ${own ? `You have ${own}.` : 'You have none.'}`)),
+      el('div', '', el('h2', '', d.name), this.stars(d.id), el('p', '', d.pitch ?? ''), el('p', '', `Weighs ${weight(d.mass)}. ${d.keeps ? (own ? 'It is on your bike.' : 'You buy it once and keep it.') : own ? `You have ${own}.` : 'You have none.'}`), d.bulky && !this.bank.trailer ? el('p', '', 'Too big for your bike. You need the bike trailer to get it to the bridge.') : null),
       el('div', 'hh-buy', el('b', '', dollars(d.price!)), this.add(d)), said);
   }
 
@@ -221,8 +231,10 @@ export class Shop {
 
   private put(id: string, n: number): void {
     const d = this.defs.find((q) => q.id === id)!, now = (this.cart.get(id) ?? 0) + n;
-    if (n > 0 && (d.price! > this.left || now + this.bank.count(id) > MOST)) return;
+    if (n > 0 && (d.price! > this.left || this.room(d) < n || this.locked(d))) return;
     if (now > 0) this.cart.set(id, now); else this.cart.delete(id);
+    // Without the trailer, what was meant to go on it goes back on the shelf.
+    for (const q of [...this.cart.keys()]) if (this.locked(this.defs.find((o) => o.id === q)!)) this.cart.delete(q);
     this.tally();
   }
 
@@ -231,7 +243,11 @@ export class Shop {
     const { left } = this;
     for (const b of this.main.querySelectorAll<HTMLButtonElement>('[data-add]')) {
       const d = this.defs.find((q) => q.id === b.dataset.add)!;
-      b.disabled = d.price! > left || (this.cart.get(d.id) ?? 0) + this.bank.count(d.id) >= MOST;
+      const locked = this.locked(d), full = this.room(d) < 1;
+      b.disabled = !locked && (d.price! > left || full);
+      b.classList.toggle('needs', locked);
+      b.textContent = locked ? 'Needs trailer' : d.keeps && full ? (this.bank.count(d.id) ? 'Yours' : 'In cart') : 'Add to cart';
+      b.setAttribute('aria-label', locked ? `${d.name} needs the bike trailer. See the trailer` : d.keeps && full ? `${d.name}: ${b.textContent}` : `Add ${d.name} to cart`);
     }
   }
 
@@ -243,7 +259,7 @@ export class Shop {
     this.reach();
     const list = el('ul', '', ...order.map(({ id, count }) => {
       const d = this.defs.find((q) => q.id === id)!, step = (n: number, sign: string, says: string) => { const b = button('', sign, () => this.put(id, n)); b.dataset.step = `${id}${n}`; b.setAttribute('aria-label', `${says} ${d.name}`); return b; };
-      const more = step(1, '+', 'One more'); more.disabled = d.price! > left || count + this.bank.count(id) >= MOST;
+      const more = step(1, '+', 'One more'); more.disabled = d.price! > left || this.room(d) < 1;
       return el('li', '', el('span', '', d.name), el('b', '', dollars(d.price! * count)), el('span', 'hh-count', step(-1, '\u2212', 'One less'), String(count), more));
     }));
     const sum = el('dl', '', el('dt', '', 'Overnight delivery'), el('dd', '', 'Free'), el('dt', 'sum', 'Total'), el('dd', 'sum', dollars(this.bank.money - left)));

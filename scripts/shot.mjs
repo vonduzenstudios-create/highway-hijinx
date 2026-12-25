@@ -72,6 +72,8 @@ const SCENES = {
   piano: 'go(1); const v = pick(); drop("piano", v, 0.9, 0.8, 6); go(0.42); follow(v, 3.8, 2.4, 6)',
   // His evening at home, scene by scene, then the same from the round before: `shop` is the page he buys from.
   desk: 'home("film", 4)', dive: 'home("bed", 1.4)', asleep: 'home("night", 0.6)', awake: 'home("night", 4)', doorstep: 'home("step", 3.2)', bicycle: 'home("leave", 2)', arrival: 'home("bridge", 3.4)',
+  // The same with his trailer: the page that sells it, what stands at the door, and the ride with a sofa on top of a piano.
+  delivery: 'order(["trailer", "sofa", "gnome"], "step", 3.2)', trailer: 'order(["trailer", "sofa", "piano"], "leave", 2)', towing: 'order(["trailer", "sofa", "piano"], "bridge", 3.4)',
   // And things that keep going once they are down.
   jet: 'go(1); const v = pick(); const i = put("gas-cylinder", v.toWorld(-3, 0.2, 14)); ctx.events.emit("itemBroke", { item: i, point: i.position, velocity: i.velocity }); go(0.5); still(i.position.clone().add(new V(-3, 1.6, 5)), i.position)',
   blast: 'go(1); const v = pick(); const i = put("propane-tank", v.toWorld(1.8, 0.2, 9)); game.tricks.unruly.tanks.push({ item: i, age: 0, heat: 0, fuse: 0.3 }); go(0.72); still(new V(-15, 2.6, i.position.z + 13), i.position.clone().setY(1.6))',
@@ -121,7 +123,7 @@ for (const name of want.length ? want : ['view']) {
   page.on('console', (m) => { if (['error', 'warning'].includes(m.type()) && !/GPU stall|swiftshader/i.test(m.text())) { console.log(name, m.type(), m.text().slice(0, 1500)); if (m.type() === 'error' && !/favicon|404/.test(m.text())) failed = true; } });
   page.on('pageerror', (e) => { failed = true; console.log(name, 'pageerror', e.message); });
   if (process.env.STRICT) await page.addInitScript(strict);
-  await page.goto(`http://localhost:${server.address().port}/?manual${/\bhome\(/.test(SCENES[name] ?? name) ? '&rounds&shop' : ''}&seed=${process.env.SEED ?? 7}${process.env.LEVEL ? `&level=${process.env.LEVEL}` : '&pr=1&shadow=2048'}${process.env.WEATHER ? `&weather=${process.env.WEATHER}` : ''}`);
+  await page.goto(`http://localhost:${server.address().port}/?manual${/\b(home|order)\(/.test(SCENES[name] ?? name) ? '&rounds&shop' : ''}&seed=${process.env.SEED ?? 7}${process.env.LEVEL ? `&level=${process.env.LEVEL}` : '&pr=1&shadow=2048'}${process.env.WEATHER ? `&weather=${process.env.WEATHER}` : ''}`);
   await page.waitForFunction(() => window.game && (window.game.round.home || !location.search.includes('shop')), null, { timeout: 120000 });
   const res = await page.evaluate(async (code) => {
     const { game } = window, { ctx } = game;
@@ -170,6 +172,15 @@ for (const name of want.length ? want : ['view']) {
     const until = (f) => { for (let i = 0; i < 7200 && !f(); i++) go(1 / 60); };
     /** The opening film up to `s` seconds into one of its parts, at the camera of the game. */
     const home = (part, s) => { game.round.goHome(ctx, true); const h = game.round.home; for (let i = 0; i < 3000 && (h.now !== part || h.t < s); i++) { if (h.now !== part) h.skip(ctx); go(1 / 60); } };
+    /** The same after an ordinary round, when he has just bought these things. */
+    const order = (ids, part, s) => {
+      const h = game.round.home, { bank } = game.shop, list = ids.map((id) => ({ id, count: 1 }));
+      bank.settle(0, 5000, false); game.round.goHome(ctx, false);
+      if (part === 'sit') return;
+      until(() => { if (h.now === 'sit') h.skip(ctx); return h.shopping; });
+      if (!bank.buy(list)) throw new Error('he cannot buy that'); h.host.shop.onDone(list);
+      for (let i = 0; i < 3000 && (h.now !== part || h.t < s); i++) { if (h.now !== part) h.skip(ctx); go(1 / 60); }
+    };
     const hit = () => { game.round.enabled = true; go(2.5); drop('washing-machine', pick(), 0.9, 1.1, 0); go(5); game.round.aftermath(ctx); };
     const drive = (pursued = false) => { game.round.enabled = true; game.round.fate = pursued; go(2); game.round.takeWheel(ctx); };
     const press = (...codes) => { for (const code of codes) dispatchEvent(new KeyboardEvent('keydown', { code })); };

@@ -253,7 +253,7 @@ export class RoundSystem implements System {
     this.hud!.report(null);
     this.pursued = this.fate ?? ctx.random() < bustChance(this.number);
     this.act = this.getaway!;
-    this.getaway!.start(ctx, !this.drive);
+    this.getaway!.start(ctx, !this.drive, this.home?.tail);
   }
 
   /** Straight into the hijacked car, without a pile-up and a run first. */

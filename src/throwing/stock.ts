@@ -2,17 +2,19 @@ import { Group, Mesh, type BufferGeometry, type Material, type Object3D } from '
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import type { ItemDef } from './catalog';
 
-const kept = new WeakMap<ItemDef, { whole: Object3D; light: Object3D }>();
+type Built = Pick<ItemDef, 'build' | 'sheds'>;
 
-function stock(def: ItemDef): { whole: Object3D; light: Object3D } {
+const kept = new WeakMap<Built, { whole: Object3D; light: Object3D }>();
+
+function stock(def: Built): { whole: Object3D; light: Object3D } {
   let s = kept.get(def);
   if (!s) { const whole = def.build(); kept.set(def, (s = { whole, light: compact(whole, (def.sheds ?? []).map((q) => q.part)) })); }
   return s;
 }
 /** The model with every part separate, for cutting up. Do not change it. */
-export const wholeModel = (def: ItemDef): Object3D => stock(def).whole;
+export const wholeModel = (def: Built): Object3D => stock(def).whole;
 /** A copy to put in the world. Copies share shapes, materials and textures, and draw in few calls. */
-export const model = (def: ItemDef): Object3D => stock(def).light.clone();
+export const model = (def: Built): Object3D => stock(def).light.clone();
 
 /** Joins all meshes of one material into one. Parts named in `loose` stay separate, because they can come off. */
 export function compact(root: Object3D, loose: string[]): Object3D {
