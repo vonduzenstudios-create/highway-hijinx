@@ -124,6 +124,7 @@ export class Player implements System {
     const p = launchPoint(this.eye(new Vector3()), dir, def);
     const right = new Vector3(1, 0, 0).applyQuaternion(ctx.camera.quaternion);
     const spin = right.multiplyScalar(-(1.5 + 5 * power)).add(new Vector3(ctx.random() - 0.5, ctx.random() - 0.5, ctx.random() - 0.5));
+    if (def.level) spin.multiplyScalar(0.08);
     const item = this.items.spawn(ctx, def, p, new Quaternion().setFromAxisAngle(new Vector3(0, 1, 0), this.yaw), dir.multiplyScalar(throwSpeed(def.mass, power)), spin);
     this.hand.threw(power);
     ctx.events.emit('itemThrown', { item });

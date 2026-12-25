@@ -1,3 +1,5 @@
+import { nearest, type Prism } from './prism';
+
 /**
  * A body is a cloud of heavy spheres (nodes) joined by beams. A beam holds its length until
  * the force in it passes its yield force; past that it bends for good. Crumpling, folding and
@@ -41,6 +43,8 @@ export interface SoftBodyDef {
   rigid?: boolean;
   /** Rolls: a car's front end gives way to it until a wheel meets it. */
   round?: boolean;
+  /** Rigid bodies only: true flat faces, which cars and their wheels meet instead of the spheres when they drive onto it. */
+  prism?: Prism;
   friction?: number;
   restitution?: number;
   /** Back-reference to the Vehicle or Item that owns the body. */
@@ -82,6 +86,7 @@ export class SoftBody {
 
   readonly rigid: boolean;
   readonly round: boolean;
+  readonly prism: Prism | null;
   /** Hard objects within reach during this step. Only kept for bodies with a skin. */
   readonly near: SoftBody[] = [];
   readonly skin: Int32Array;
@@ -153,6 +158,8 @@ export class SoftBody {
     this.rigid = def.rigid ?? false;
     this.arm = new Float64Array(this.rigid ? this.n * 3 : 0);
     this.round = def.round ?? false;
+    this.prism = def.prism ?? null;
+    if (this.prism) for (let i = 0; i < this.n * 3; i++) this.spread[i % 3] += this.rest[i] * this.rest[i];
     this.friction = def.friction ?? 0.5;
     this.restitution = def.restitution ?? 0.05;
     this.owner = def.owner;
@@ -180,6 +187,7 @@ export class SoftBody {
       v[k + 1] = vy + wz * dx - wx * dz;
       v[k + 2] = vz + wx * dy - wy * dx;
     }
+    if (this.prism) this.readPose();
   }
 
   wake(): void {
@@ -261,12 +269,62 @@ export class SoftBody {
     const A = yy * zz - yz * yz, B = xz * yz - xy * zz, C = xy * yz - xz * yy, det = xx * A + xy * B + xz * C;
     ri[0] = A / det; ri[1] = (xx * zz - xz * xz) / det; ri[2] = (xx * yy - xy * xy) / det;
     ri[3] = B / det; ri[4] = C / det; ri[5] = (xy * xz - xx * yz) / det;
+    if (this.prism) this.readTurn(cx, cy, cz);
+  }
+
+  /** Middle of a prism and its axes, x then y then z. Its spheres must lie evenly about both. */
+  readonly mid = [0, 0, 0];
+  private turn = new Float64Array(9);
+  private spread = [0, 0, 0];
+  private readTurn(cx: number, cy: number, cz: number): void {
+    const { arm, rest, turn: t, spread, mid } = this;
+    mid[0] = cx; mid[1] = cy; mid[2] = cz;
+    t.fill(0);
+    for (let k = 0; k < arm.length; k += 3) for (let a = 0; a < 3; a++) {
+      const f = rest[k + a] / spread[a];
+      t[a * 3] += arm[k] * f; t[a * 3 + 1] += arm[k + 1] * f; t[a * 3 + 2] += arm[k + 2] * f;
+    }
+    let l = Math.hypot(t[3], t[4], t[5]); t[3] /= l; t[4] /= l; t[5] /= l;
+    const d = t[6] * t[3] + t[7] * t[4] + t[8] * t[5]; t[6] -= d * t[3]; t[7] -= d * t[4]; t[8] -= d * t[5];
+    l = Math.hypot(t[6], t[7], t[8]); t[6] /= l; t[7] /= l; t[8] /= l;
+    t[0] = t[4] * t[8] - t[5] * t[7]; t[1] = t[5] * t[6] - t[3] * t[8]; t[2] = t[3] * t[7] - t[4] * t[6];
+  }
+
+  /**
+   * How far a world point is from the faces of the prism, below zero inside. Writes the nearest point,
+   * as its arm from the middle, and the way out there into `out`: [ax, ay, az, nx, ny, nz].
+   */
+  clearance(x: number, y: number, z: number, out: number[]): number {
+    const { mid, turn: t } = this, dx = x - mid[0], dy = y - mid[1], dz = z - mid[2];
+    const d = nearest(this.prism!, dx * t[0] + dy * t[1] + dz * t[2], dx * t[3] + dy * t[4] + dz * t[5], dx * t[6] + dy * t[7] + dz * t[8], out);
+    for (const o of [0, 3]) {
+      const a = out[o], b = out[o + 1], c = out[o + 2];
+      for (let i = 0; i < 3; i++) out[o + i] = a * t[i] + b * t[3 + i] + c * t[6 + i];
+    }
+    return d;
+  }
+
+  /** Value at an arm from the middle of something every node of a prism has: how far it moved (x, xp) or its speed (v). */
+  sample(X: number, Y: number, Z: number, a: Float64Array, less: Float64Array | null, out: number[]): void {
+    const { rest, turn: t, spread, n } = this;
+    const p = (X * t[0] + Y * t[1] + Z * t[2]) / spread[0], q = (X * t[3] + Y * t[4] + Z * t[5]) / spread[1], s = (X * t[6] + Y * t[7] + Z * t[8]) / spread[2];
+    out[0] = out[1] = out[2] = 0;
+    for (let k = 0; k < rest.length; k += 3) {
+      const w = 1 / n + rest[k] * p + rest[k + 1] * q + rest[k + 2] * s;
+      for (let c = 0; c < 3; c++) out[c] += w * (less ? a[k + c] - less[k + c] : a[k + c]);
+    }
   }
 
   /** How easily node i moves along a unit direction: 1/kg. A rigid body answers as a whole. */
   mobility(i: number, nx: number, ny: number, nz: number): number {
     if (!this.rigid) return this.invMass[i];
-    const { arm, ri } = this, k = i * 3, X = arm[k], Y = arm[k + 1], Z = arm[k + 2];
+    const { arm } = this, k = i * 3;
+    return this.mobilityAt(arm[k], arm[k + 1], arm[k + 2], nx, ny, nz);
+  }
+
+  /** The same for any point of a rigid body, given as its arm from the middle. */
+  mobilityAt(X: number, Y: number, Z: number, nx: number, ny: number, nz: number): number {
+    const { ri } = this;
     const a = Y * nz - Z * ny, b = Z * nx - X * nz, c = X * ny - Y * nx;
     return 1 / this.mass + a * a * ri[0] + b * b * ri[1] + c * c * ri[2] + 2 * (a * b * ri[3] + a * c * ri[4] + b * c * ri[5]);
   }
@@ -283,14 +341,20 @@ export class SoftBody {
       if (shift) { xp[k] += jx * w; xp[k + 1] += jy * w; xp[k + 2] += jz * w; }
       return;
     }
-    const { arm, ri } = this, q = i * 3, X = arm[q], Y = arm[q + 1], Z = arm[q + 2];
+    const { arm } = this, q = i * 3;
+    this.pushAt(arm[q], arm[q + 1], arm[q + 2], jx, jy, jz, x, shift ? xp : null);
+  }
+
+  /** Pushes a rigid body at an arm from its middle. `x` is what moves: places, or `v` for an impulse in N·s. */
+  pushAt(X: number, Y: number, Z: number, jx: number, jy: number, jz: number, x: Float64Array, xp: Float64Array | null): void {
+    const { arm, ri } = this;
     const a = Y * jz - Z * jy, b = Z * jx - X * jz, c = X * jy - Y * jx;
     const wx = ri[0] * a + ri[3] * b + ri[4] * c, wy = ri[3] * a + ri[1] * b + ri[5] * c, wz = ri[4] * a + ri[5] * b + ri[2] * c, im = 1 / this.mass;
     for (let k = 0; k < x.length; k += 3) {
       const px = arm[k], py = arm[k + 1], pz = arm[k + 2];
       const dx = jx * im + wy * pz - wz * py, dy = jy * im + wz * px - wx * pz, dz = jz * im + wx * py - wy * px;
       x[k] += dx; x[k + 1] += dy; x[k + 2] += dz;
-      if (shift) { xp[k] += dx; xp[k + 1] += dy; xp[k + 2] += dz; }
+      if (xp) { xp[k] += dx; xp[k + 1] += dy; xp[k + 2] += dz; }
     }
   }
 

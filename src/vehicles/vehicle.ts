@@ -470,6 +470,7 @@ export class Vehicle {
    */
   private runOver(w: Wheel, o: SoftBody, hub: Vector3, vx: number, vz: number, fx: number, fz: number, h: number): void {
     if (o.mass < 1) return;
+    if (o.prism) { this.climb(w, o, hub, vx, vz, fx, fz, h); return; }
     const R = this.spec.wheelRadius, cy = R + w.rise, { x, v } = o, soft = Math.min(1, o.mass / 8), most = o.kind === 'debris' ? SHEET : BLOW;
     let touched = false, jx = 0, jy = 0, jz = 0;
     // Tread meets tread across its full width, so a tyre that stands is squeezed, not tipped over.
@@ -501,6 +502,31 @@ export class Vehicle {
     if (!touched) return;
     if (stands) for (let k = 0, g = h / o.mass; k < v.length; k += 3) { v[k] += jx * g; v[k + 1] += jy * g; v[k + 2] += jz * g; }
     else o.rigidify();
+    o.stillTime = 0;
+  }
+
+  /** A wheel against the flat faces of a ramp. The same tyre as in `runOver`, on a surface instead of a point. */
+  private climb(w: Wheel, o: SoftBody, hub: Vector3, vx: number, vz: number, fx: number, fz: number, h: number): void {
+    const R = this.spec.wheelRadius, cy = R + w.rise;
+    // The nearest place within the width of the tread. The axle points along (fz, -fx).
+    let side = 0;
+    o.clearance(hub.x, cy, hub.z, face);
+    side = Math.max(-TREAD, Math.min(TREAD, (face[0] + o.mid[0] - hub.x) * fz - (face[2] + o.mid[2] - hub.z) * fx));
+    const px = hub.x + fz * side, pz = hub.z - fx * side, inside = o.clearance(px, cy, pz, face) < 0;
+    const dx = face[0] + o.mid[0] - px, dy = face[1] + o.mid[1] - cy, dz = face[2] + o.mid[2] - pz, f = dx * fx + dz * fz, d = Math.hypot(f, dy);
+    if (Math.abs(dx * fz - dz * fx) > 0.05 || d < 1e-4) return;
+    const pen = inside ? R + d : R - d, s = inside ? 1 : -1;
+    if (pen <= 0) return;
+    const nf = (s * f) / d, ny = (s * dy) / d, tf = -ny, ty = nf;
+    o.sample(face[0], face[1], face[2], o.v, null, felt);
+    const vf = (vx - felt[0]) * fx + (vz - felt[2]) * fz, vu = w.riseV - felt[1];
+    const squeeze = Math.min(pen, 0.07) * TYRE + Math.max(0, pen - 0.07) * RIM, N = Math.max(0, Math.min(BLOW, squeeze - (vf * nf + vu * ny) * 2600));
+    if (!N) return;
+    const slide = vf * tf + vu * ty + w.spinRate * R, T = -Math.sign(slide) * Math.min(BITE * N, Math.abs(slide) * 5000);
+    const Ff = N * nf + T * tf, Fy = N * ny + T * ty;
+    bump[0] += Ff * fx; bump[1] += Fy; bump[2] += Ff * fz;
+    if (w.rise > 0.02) w.spinRate -= Math.sign(w.spinRate) * Math.min(Math.abs(w.spinRate), (Math.abs(T) * R * h) / 1.6);
+    o.pushAt(face[0], face[1], face[2], -Ff * fx * h, -Fy * h, -Ff * fz * h, o.v, null);
     o.stillTime = 0;
   }
 
@@ -560,6 +586,7 @@ function standing({ x, n }: SoftBody): boolean {
 const tyreOut = [0, 0];
 /** Push of whatever lies in a wheel's way, N. */
 const bump = [0, 0, 0];
+const face = [0, 0, 0, 0, 0, 0], felt = [0, 0, 0];
 const tmp = new Vector3();
 function norm(a: number[]): void {
   const l = Math.hypot(a[0], a[1], a[2]) || 1;
