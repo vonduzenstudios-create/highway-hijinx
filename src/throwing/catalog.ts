@@ -2,11 +2,16 @@ import { Group, Mesh, MeshStandardMaterial, type Material, type Object3D } from 
 import { rimGeometry, tyreGeometry } from '../vehicles/fleet';
 import { frustum, type Hull } from '../physics/hull';
 import * as M from './models';
+import * as P from './props';
 
 type Sphere = [number, number, number, number];
 
 /** What leaks out when it bursts. Paint and juice stick to whatever they land on. */
-export interface Spill { kind: 'paint' | 'juice' | 'powder' | 'foam' | 'water'; color: number; litres: number }
+export interface Spill {
+  kind: 'paint' | 'juice' | 'powder' | 'foam' | 'water' | 'oil'; color: number; litres: number;
+  /** Splashes over every car within this many metres, not only the one it hits. */
+  reach?: number;
+}
 
 /** What a thing is good for: hits hard, covers windscreens, takes away grip, frightens drivers, burns, or sends cars into the air. */
 export type ItemKind = 'heavy' | 'messy' | 'slippery' | 'scary' | 'fiery' | 'flying';
@@ -33,7 +38,7 @@ export interface ItemDef {
   friction: number;
   restitution: number;
   /** What it is made of, for the ear. Default stone. */
-  sound?: 'stone' | 'steel' | 'tin' | 'ceramic' | 'glass' | 'wet' | 'rubber' | 'wood' | 'soft';
+  sound?: 'stone' | 'steel' | 'tin' | 'ceramic' | 'glass' | 'wet' | 'rubber' | 'wood' | 'soft' | 'piano' | 'balloon';
   /** Crumples: the force it takes to push it in, newtons. Omit for things that only break or bounce. */
   crush?: number;
   /** Named parts of the model that come off when it is hit hard, in order, with their mass. */
@@ -57,6 +62,14 @@ export interface ItemDef {
   bursts?: boolean;
   /** Litres of burning petrol that spread wherever it breaks. */
   petrol?: number;
+  /** Frontal area times drag, m². For things so light that the air stops them. */
+  air?: number;
+  /** Litres of oil that run out where it breaks and along the way it rolls. Tyres lose their hold on it. */
+  oil?: number;
+  /** Bursts the tyres that roll over it. */
+  spikes?: boolean;
+  /** How much worse it looks to drivers than its size and weight say, 0 to 1. They also take fright at it when it lies or rolls on the road. */
+  alarm?: number;
   build(): Object3D;
 }
 
@@ -101,6 +114,17 @@ function slopes({ floor, top, high }: RampSize): Pick<ItemDef, 'spheres' | 'hull
   // Twice as many below as on top, so the weight sits a third of the way up. The inner four only bring it in from the corners.
   return { spheres: [...ring(floor, low, 0.1), ...ring([floor[0] * 0.45, floor[1] * 0.45], low, 0), ...ring(top, up, 0.02)], hull: frustum(0.4, floor, top, low - r, up + r) };
 }
+
+/** The same spheres, moved so that they balance around the middle. */
+function balanced(spheres: Sphere[]): Sphere[] {
+  const c = [0, 1, 2].map((a) => spheres.reduce((s, q) => s + q[a], 0) / spheres.length);
+  return spheres.map(([x, y, z, r]) => [x - c[0], y - c[1], z - c[2], r]);
+}
+/** A barrel standing up: rings of spheres, `n` to a ring. */
+const barrel = (radius: number, high: number, r: number, n: number, rings: number): Sphere[] => Array.from({ length: rings }, (_, k) => Array.from({ length: n }, (_, i) => {
+  const a = ((i + (k % 2) * 0.5) / n) * Math.PI * 2;
+  return [Math.cos(a) * (radius - r), (k / (rings - 1) - 0.5) * 2 * (high - r), Math.sin(a) * (radius - r), r] as Sphere;
+})).flat();
 
 export const CATALOG: ItemDef[] = [
   { id: 'bowling-ball', name: 'Bowling ball', price: 45, kind: 'heavy', starter: 1, pitch: 'Sixteen pounds, three holes, no mercy. Lane not included.', mass: 7.2, size: 0.11, spheres: ball(0.11), sharpness: 1.35, friction: 0.25, restitution: 0.3, build: M.bowlingBall },
@@ -176,4 +200,34 @@ export const CATALOG: ItemDef[] = [
     breakAt: 2.5, breaks: { how: 'shatter', count: 14, inside: M.petrolGlass }, pieces: { color: 0xb9cfc2, count: 50, size: 0.008 }, build: M.molotov,
   },
   { id: 'cone', name: 'Traffic cone', price: 18, kind: 'scary', pitch: 'Makes any stretch of road look official.', mass: 3.4, size: 0.2, spheres: [...corners(0.19, 0.04, 0.19, 0.035).map(([x, y, z, r]) => [x, y - 0.13, z, r] as Sphere), [0, 0.5, 0, 0.03], [0.02, 0.54, 0, 0.03]], sharpness: 0.4, friction: 0.8, restitution: 0.3, sound: 'rubber', build: M.cone },
+  // The ones below do something of their own once they land: see tricks.ts.
+  {
+    id: 'oil-drum', name: 'Oil drum', price: 160, kind: 'slippery', pitch: 'Fifty-five gallons of Slippo, for axles, hinges and all four lanes. Slightly dented, very slightly leaking.', mass: 72, size: 0.32,
+    spheres: barrel(0.295, 0.43, 0.075, 8, 3), crush: 15000, sharpness: 1.1, friction: 0.5, restitution: 0.06, sound: 'tin', breakAt: 260, oil: 45, spill: { kind: 'oil', color: 0x0d0a06, litres: 9 },
+    sheds: [{ part: 'lid', mass: 2 }], build: P.oilDrum,
+  },
+  {
+    id: 'porta-potty', name: 'Porta-potty', price: 380, kind: 'messy', pitch: 'The Throne Zone deluxe, ex-festival, never emptied. We are not allowed to ship it by air.', mass: 92, size: 0.55, held: 1.5,
+    spheres: corners(0.56, 1.1, 0.56, 0.13).concat([-0.55, 0, 0.55].flatMap((y) => [[0.43, y, 0, 0.12], [-0.43, y, 0, 0.12], [0, y, 0.43, 0.12], [0, y, -0.43, 0.12]] as Sphere[])), sharpness: 0.7, friction: 0.5, restitution: 0.04, sound: 'tin',
+    breakAt: 330, breaks: { how: 'parts', count: 10, inside: M.clay }, pieces: { color: 0x1f6f9c, count: 70, size: 0.03 }, spill: { kind: 'juice', color: 0x0b4a78, litres: 45, reach: 5.5 }, build: P.portaPotty,
+  },
+  {
+    id: 'spike-strip', name: 'Spike strip', price: 130, kind: 'slippery', pitch: 'Unrolls in a second, deflates in half of one. Police surplus, which is how we know they are missing it.', mass: 11, size: 0.3, held: 1.35,
+    spheres: Array.from({ length: 24 }, (_, i) => [-1.7 + ((i >> 1) / 11) * 3.4, (i + (i >> 1)) % 2 ? 0.008 : -0.008, i % 2 ? 0.13 : -0.13, 0.02] as Sphere), sharpness: 1.4, friction: 1.1, restitution: 0.02, sound: 'steel',
+    level: true, seenFrom: 9, spikes: true, build: P.spikeStrip,
+  },
+  {
+    id: 'mannequin', name: 'Mannequin', price: 180, kind: 'scary', pitch: 'Lifelike, fully dressed and a very good listener. Drivers will swear they saw him wave.', mass: 15, size: 0.3, held: 0.8,
+    spheres: balanced([[0.13, 0.05, 0.03, 0.05], [-0.13, 0.05, 0.03, 0.05], [0.12, 0.48, 0, 0.08], [-0.12, 0.48, 0, 0.08], [0.09, 0.92, 0, 0.1], [-0.09, 0.92, 0, 0.1], [0.12, 1.36, 0, 0.09], [-0.12, 1.36, 0, 0.09], [0, 1.68, 0.02, 0.1], [0, 1.2, 0.03, 0.11], [0.36, 1.4, 0.05, 0.05], [-0.33, 1.02, 0.08, 0.05]]),
+    sharpness: 0.8, friction: 0.7, restitution: 0.08, sound: 'wood', breakAt: 105, breaks: { how: 'parts', count: 6, inside: M.clay }, alarm: 0.5, build: P.mannequin,
+  },
+  {
+    id: 'beach-ball', name: 'Giant beach ball', price: 60, kind: 'scary', pitch: 'Six feet of summer. Hurts nobody, and yet watch what happens.', mass: 2.4, size: 0.85, held: 1.0,
+    spheres: ball(0.9).concat([[0.5, 0, 0, 0.4], [-0.5, 0, 0, 0.4], [0, 0.5, 0, 0.4], [0, -0.5, 0, 0.4], [0, 0, 0.5, 0.4], [0, 0, -0.5, 0.4]]), sharpness: 0.05, friction: 0.7, restitution: 0.72, sound: 'balloon', air: 1.2, alarm: 0.2, build: P.beachBall,
+  },
+  {
+    id: 'piano', name: 'Upright piano', price: 640, kind: 'heavy', pitch: 'Plays all 88 notes. From this height, at once. Buyer arranges transport, gravity does the rest.', mass: 230, size: 0.6, held: 1.05,
+    spheres: corners(0.74, 0.61, 0.29, 0.11).concat([[0.37, 0.5, -0.18, 0.11], [-0.37, 0.5, -0.18, 0.11], [0.37, -0.5, 0.18, 0.11], [-0.37, -0.5, 0.18, 0.11], [0, 0, 0, 0.27]]), sharpness: 1.2, friction: 0.5, restitution: 0.03, sound: 'piano',
+    breakAt: 900, breaks: { how: 'parts', count: 24, inside: M.clay }, pieces: { color: 0x6d4a2a, count: 90, size: 0.03 }, build: P.piano,
+  },
 ];
