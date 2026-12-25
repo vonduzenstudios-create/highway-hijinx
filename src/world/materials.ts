@@ -1,7 +1,10 @@
-import { DataTexture, LinearFilter, MeshStandardMaterial, RedFormat, RepeatWrapping, type IUniform, type Texture } from 'three';
+import { DataTexture, LinearFilter, LinearSRGBColorSpace, MeshStandardMaterial, RedFormat, RepeatWrapping, type IUniform, type Texture } from 'three';
 import { mulberry } from '../core/context';
 import { canSimplify } from '../graphics/simple';
-import { loadSurface, type Surface } from '../graphics/surfaces';
+import { loadSurface, loadTexture, type Surface } from '../graphics/surfaces';
+import { inAir } from '../weather/air';
+import { ground, GROUND_HEAD } from '../weather/groundGlsl';
+import { POST } from '../weather/lampGlsl';
 import { INNER_EDGE, LANE_WIDTH, LANES, OUTER_EDGE, PERIOD, RAIL_X, BRIDGE, wave } from './road';
 
 const f = (n: number) => n.toFixed(4);
@@ -52,26 +55,31 @@ void hhAxes(vec3 n, vec3 p, out vec2 uv, out vec3 T, out vec3 B) {
 float hhBand(float d, float w) { float e = max(fwidth(d), 1e-4); return clamp((w - abs(d)) / e + .5, 0., 1.) * min(1., 2. * w / e); }
 `;
 
+/** Bumps of snow. */
+const SNOW: IUniform<Texture | null> = { value: null };
+
 /**
  * A standard material whose look is decided per pixel from world position. `body` sees `p` (world position), `N` (world normal),
  * `hhPx`, and must fill the surface `s`; it may tilt the normal further through `s.n`.
  */
-export function worldMaterial(key: string, maps: Record<string, Surface>, body: string, opts: { metalness?: number; bump?: number; extra?: string; gloss?: boolean } = {}): MeshStandardMaterial {
+export function worldMaterial(key: string, maps: Record<string, Surface>, body: string, kind: Parameters<typeof ground>[0], opts: { metalness?: number; bump?: number; extra?: string; gloss?: boolean } = {}): MeshStandardMaterial {
   const m = new MeshStandardMaterial({ metalness: opts.metalness ?? 0 }), u: Record<string, IUniform<Texture>> = {};
-  let decl = '';
+  let decl = 'uniform sampler2D hhSnowN;\n';
   for (const [k, s] of Object.entries(maps)) { u[`${k}C`] = { value: s.c }; u[`${k}N`] = { value: s.n }; decl += `uniform sampler2D ${k}C; uniform sampler2D ${k}N;\n`; }
   m.onBeforeCompile = (sh) => {
-    Object.assign(sh.uniforms, u, { hhNoiseMap: NOISE_MAP });
+    Object.assign(sh.uniforms, u, { hhNoiseMap: NOISE_MAP, hhSnowN: SNOW });
     sh.vertexShader = sh.vertexShader.replace('#include <common>', '#include <common>\nvarying vec3 vHhP; varying vec3 vHhN;')
       .replace('#include <project_vertex>', '#include <project_vertex>\n vHhP = (modelMatrix * vec4(transformed, 1.)).xyz; vHhN = normalize(mat3(modelMatrix) * objectNormal);');
-    sh.fragmentShader = sh.fragmentShader.replace('#include <common>', `#include <common>\n${HEAD}\n${decl}\n${opts.extra ?? ''}`)
+    sh.fragmentShader = sh.fragmentShader.replace('#include <common>', `#include <common>\n${HEAD}\n${GROUND_HEAD}\n${decl}\n${opts.extra ?? ''}`)
       .replace('#include <map_fragment>', /* glsl */ `
         vec3 p = vHhP, N = normalize(vHhN), T, B; vec2 uv; hhAxes(N, p, uv, T, B);
-        float hhPx = max(length(dFdx(p)), length(dFdy(p))), hhMetal = metalness; Surf s;
+        float hhPx = max(length(dFdx(p)), length(dFdy(p))), hhMetal = metalness, hhDip = 0.; vec3 hhOwn = vec3(0.); Surf s;
         ${body}
+        ${ground(kind)}
         diffuseColor.rgb = max(s.c, 0.);`)
       .replace('#include <roughnessmap_fragment>', 'float roughnessFactor = clamp(s.r, .04, 1.);')
       .replace('#include <metalnessmap_fragment>', 'float metalnessFactor = hhMetal;')
+      .replace('#include <emissivemap_fragment>', 'totalEmissiveRadiance += hhOwn;')
       .replace('#include <normal_fragment_maps>', `normal = normalize((viewMatrix * vec4(normalize(N + (T * s.n.x + B * s.n.y) * ${f(opts.bump ?? 1)}), 0.)).xyz);`);
   };
   m.customProgramCacheKey = () => `world-${key}`;
@@ -117,7 +125,7 @@ const ROAD = /* glsl */ `
   float rut = (abs(lf) - .235) / .085, drip = lf / .07, track = exp(-rut * rut) * inLane, oil = exp(-drip * drip) * inLane;
   float streak = hhF(vec2(p.x * 2.6, p.z * .05));
   s.c *= 1. - track * (.10 + .16 * streak) - oil * (.16 + .24 * hhF(vec2(p.x * 5., p.z * .11)));
-  s.r -= track * .10 + oil * .06;
+  s.r -= track * .10 + oil * .06; hhDip = track * .10 - .05 * inLane;
   #ifndef HH_SIMPLE
   // Drips where cars have stood in jams.
   float dq = hhF(p.xz * vec2(3.4, 1.1)) * (.45 + .9 * hhN(p.xz * .19 + 5.));
@@ -196,6 +204,8 @@ const STEEL = /* glsl */ `
   float rust = smoothstep(.62, .80, hhF(uv * vec2(.9, 5.) + 4.) * .55 + hhF(uv * 17.) * .5) * .8;
   s.c = mix(s.c, mix(vec3(.23, .085, .03), vec3(.10, .045, .025), sp), rust); hhMetal = .85 * (1. - rust); s.r = mix(s.r, .92, rust);
   float dirt = smoothstep(.5, .1, p.y) * step(p.y, 2.); s.c = mix(s.c, vec3(.13, .115, .09), dirt * .7); hhMetal *= 1. - dirt * .7; s.r = mix(s.r, .9, dirt);
+  // The glass of the street lamps, on the underside of their heads.
+  if (${inAir('street')} > 0. && N.y < -.8 && p.y > ${f(POST.y - 0.3)}) hhOwn = vec3(1., .66, .33) * 45. * smoothstep(${f(POST.x - 0.36)}, ${f(POST.x - 0.3)}, abs(p.x));
 `;
 
 /** `wrap()` of road.ts. */
@@ -238,14 +248,15 @@ const TURF = /* glsl */ `
 export interface Materials { road: MeshStandardMaterial; deck: MeshStandardMaterial; barrier: MeshStandardMaterial; bridge: MeshStandardMaterial; steel: MeshStandardMaterial; turf: MeshStandardMaterial }
 
 export async function loadMaterials(): Promise<Materials> {
+  SNOW.value = await loadTexture('snow_n.jpg', LinearSRGBColorSpace);
   const [asphalt, gravel, concreteS, weathered, steel, grass, verge] = await Promise.all(['asphalt', 'gravel', 'concrete', 'weathered', 'steel', 'grass', 'verge'].map(loadSurface));
   const cast = { concrete: concreteS, weathered };
   return {
-    road: worldMaterial('road', { asphalt, gravel }, ROAD, { bump: 0.8, extra: TAR }),
-    deck: worldMaterial('deck', { asphalt }, DECK, { bump: 0.8, extra: TAR }),
-    barrier: worldMaterial('barrier', cast, concrete(false)),
-    bridge: worldMaterial('bridge', cast, concrete(true)),
-    steel: worldMaterial('steel', { steel }, STEEL, { metalness: 0.85, gloss: true }),
-    turf: worldMaterial('turf', { grass, verge, gravel }, TURF, { extra: WOODS_EDGE }),
+    road: worldMaterial('road', { asphalt, gravel }, ROAD, 'road', { bump: 0.8, extra: TAR }),
+    deck: worldMaterial('deck', { asphalt }, DECK, 'deck', { bump: 0.8, extra: TAR }),
+    barrier: worldMaterial('barrier', cast, concrete(false), 'stone'),
+    bridge: worldMaterial('bridge', cast, concrete(true), 'stone'),
+    steel: worldMaterial('steel', { steel }, STEEL, 'steel', { metalness: 0.85, gloss: true }),
+    turf: worldMaterial('turf', { grass, verge, gravel }, TURF, 'soft', { extra: WOODS_EDGE }),
   };
 }

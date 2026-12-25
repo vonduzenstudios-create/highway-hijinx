@@ -6,6 +6,8 @@ import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import type { GameContext, System } from '../core/context';
 import type { StaticBox } from '../physics/world';
 import { HAZE } from '../graphics/sky';
+import { AIR_UNIFORM, inAir } from '../weather/air';
+import { BRIDGE_POST, POST } from '../weather/lampGlsl';
 import { loadMaterials, type Materials } from './materials';
 import { heading } from './bend';
 import { addStatics, BRIDGE, INNER_EDGE, moveBridge, PERIOD, RAIL_X } from './road';
@@ -13,7 +15,7 @@ import { terrainHeight, Woods } from './woods';
 
 const FAR = -1500, NEAR = 1000;
 /** Distance between lamp posts, and between the posts of the guard rail. */
-const LAMPS = 58, POSTS = 3.81;
+const LAMPS = POST.every, POSTS = 3.81;
 
 /** Drops texture coordinates: the scenery shaders work from world position. */
 const bare = (g: BufferGeometry): BufferGeometry => { const n = g.index ? g.toNonIndexed() : g; n.deleteAttribute('uv'); return n; };
@@ -181,6 +183,12 @@ export class Environment implements System {
         for (const [a, b] of [[-1, -1], [1, -1], [-1, 1], [1, 1]]) rail.push(bare(new CylinderGeometry(0.009, 0.009, 0.022, 6).translate(x + a * 0.045, deck + parapet * 0.72 + 0.016, s * w + b * 0.045)));
       }
     }
+    // Two lamps for those who walk across, on the far pavement.
+    for (const s of [-1, 1]) {
+      const { x, y, z } = BRIDGE_POST, px = s * x;
+      rail.push(bare(new CylinderGeometry(0.05, 0.085, y - deck, 12).translate(px, (y + deck) / 2, z)), bare(new CylinderGeometry(0.035, 0.045, 1.7, 8).rotateX(-1.42).translate(px, y + 0.02, z - 0.85)));
+      rail.push(bare(new BoxGeometry(0.26, 0.09, 0.72).translate(px, y + 0.06, z - 1.6)));
+    }
     this.handrail = this.put(mergeGeometries(rail)!, m.steel);
   }
 
@@ -259,9 +267,9 @@ export class Environment implements System {
     const g = new BufferGeometry();
     g.setAttribute('position', new BufferAttribute(new Float32Array(pos), 3)); g.setAttribute('aRing', new BufferAttribute(new Float32Array(h), 1)); g.setIndex(idx);
     const m = new Mesh(g, new ShaderMaterial({
-      side: BackSide, toneMapped: false,
+      side: BackSide, toneMapped: false, uniforms: { hhAir: AIR_UNIFORM },
       vertexShader: 'attribute float aRing; varying float vR; varying vec3 vD; void main() { vR = aRing; vec4 w = modelMatrix * vec4(position, 1.); vD = w.xyz - cameraPosition; gl_Position = projectionMatrix * viewMatrix * w; }',
-      fragmentShader: `varying float vR; varying vec3 vD; ${HAZE} void main() { vec3 d = normalize(vD); gl_FragColor = vec4(mix(vec3(.05, .075, .05), hhHaze(normalize(vec3(d.x, 0., d.z))), vR > .5 ? .90 : .80), 1.); }`,
+      fragmentShader: `varying float vR; varying vec3 vD; ${HAZE} void main() { vec3 d = normalize(vD); gl_FragColor = vec4(mix(vec3(.05, .075, .05) * ${inAir('day')}, hhHaze(normalize(vec3(d.x, 0., d.z))), max(vR > .5 ? .90 : .80, 1. - ${inAir('day')})), 1.); }`,
     }));
     m.frustumCulled = false; m.renderOrder = 9; this.group.add(m); this.far = m;
   }

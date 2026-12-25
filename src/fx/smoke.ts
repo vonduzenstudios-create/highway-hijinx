@@ -1,7 +1,8 @@
 import {
-  Color, CustomBlending, DataTexture, DirectionalLight, DynamicDrawUsage, InstancedBufferAttribute, InstancedMesh, LinearFilter, LinearMipmapLinearFilter, OneFactor,
-  OneMinusSrcAlphaFactor, PlaneGeometry, RGBAFormat, ShaderMaterial, Vector3, type PerspectiveCamera, type Scene,
+  Color, CustomBlending, DataTexture, DynamicDrawUsage, InstancedBufferAttribute, InstancedMesh, LinearFilter, LinearMipmapLinearFilter, OneFactor,
+  OneMinusSrcAlphaFactor, PlaneGeometry, RGBAFormat, ShaderMaterial, Vector3, type PerspectiveCamera,
 } from 'three';
+import { AIR, air } from '../weather/air';
 import { BEND, ROAD_BEND } from '../world/bend';
 import { BRIDGE, groundHeight, PERIOD } from '../world/road';
 
@@ -78,7 +79,6 @@ export class Smoke {
   private list: (Required<Puff> & { age: number; seed: number; turn: number; floor: number })[] = [];
   private a: InstancedBufferAttribute; private b: InstancedBufferAttribute; private c: InstancedBufferAttribute;
   private u;
-  private sun: DirectionalLight | null = null;
 
   constructor(readonly cap: number, r: () => number) {
     const g = new PlaneGeometry(2, 2), [one, two] = clouds(r);
@@ -133,12 +133,8 @@ export class Smoke {
   }
   clear(): void { this.list.length = 0; this.mesh.count = 0; }
 
-  update(dt: number, time: number, camera: PerspectiveCamera, scene: Scene): void {
-    if (!this.sun) scene.traverse((o) => { if (o instanceof DirectionalLight && (!this.sun || o.intensity > this.sun.intensity)) this.sun = o; });
-    if (this.sun) {
-      this.u.uSun.value.copy(this.sun.position).sub(this.sun.target.position).normalize();
-      this.u.uLight.value.copy(this.sun.color).multiplyScalar(this.sun.intensity / Math.PI);
-    }
+  update(dt: number, time: number, camera: PerspectiveCamera): void {
+    this.u.uLight.value.setRGB(1.6, 1.4, 1.1).multiplyScalar(air[AIR.sun]); this.u.uSky.value.setRGB(0.42, 0.52, 0.66).multiplyScalar(air[AIR.day]);
     const e = camera.matrixWorld.elements, L = this.list, order: [number, number][] = [];
     for (let i = L.length - 1; i >= 0; i--) { L[i].age += dt; if (L[i].age >= L[i].life) L.splice(i, 1); }
     for (let i = 0; i < L.length; i++) {

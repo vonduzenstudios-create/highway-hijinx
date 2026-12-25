@@ -22,6 +22,7 @@ import { POLICE } from './vehicles/spec';
 import { gps } from './vehicles/carMaterial';
 import { Mirrors } from './vehicles/mirrors';
 import { Traffic } from './vehicles/traffic';
+import { WeatherSystem } from './weather/system';
 import { Environment } from './world/environment';
 
 /** Most substeps in one frame. Past this the game slows down instead of stuttering. */
@@ -55,6 +56,8 @@ export class Game {
   readonly burning = new Burning();
   readonly effects = new Effects(this.items, this.burning);
   readonly audio = new GameAudio(this.burning);
+  /** Sky, light, lamps and all that falls. After whoever moves cars and camera. */
+  readonly sky: WeatherSystem;
   /** Mirrors of the car the player looks out of. */
   readonly mirrors: Mirrors;
   /** The map in the dashboards. */
@@ -100,7 +103,8 @@ export class Game {
     this.drive = this.round.drive = new Drive({ environment: this.environment, traffic: this.traffic });
     this.drive.window = this.window; this.drive.chase = this.pursuit;
     this.gfx.mirrors = this.mirrors = new Mirrors(this.gfx.scene, [this.environment, this.effects]);
-    this.systems = [this.environment, this.drivers, this.drive, this.traffic, this.damage, this.items, this.player, this.window, this.round, this.burning, this.effects, this.audio];
+    this.sky = new WeatherSystem(this.gfx);
+    this.systems = [this.environment, this.drivers, this.drive, this.traffic, this.damage, this.items, this.player, this.window, this.round, this.burning, this.effects, this.sky, this.audio];
     this.ctx = {
       scene: this.gfx.scene, camera: this.gfx.camera, renderer: this.gfx.renderer, events: new EventBus(), physics: new PhysicsWorld(),
       vehicles: [], items: [], time: 0, timeScale: 1, random: mulberry(seed),

@@ -1,11 +1,16 @@
 import {
-  ClampToEdgeWrapping, FogExp2, NoToneMapping, PCFShadowMap, PMREMGenerator, PerspectiveCamera, Scene, Vector3, WebGLRenderer, type Mesh, type Object3D,
-  type ShaderMaterial, type WebGLRenderTarget,
+  ClampToEdgeWrapping, FogExp2, LinearFilter, NoToneMapping, PCFShadowMap, PMREMGenerator, PerspectiveCamera, Scene, Vector3, WebGLRenderer, type Mesh, type Object3D,
+  type ShaderMaterial, type Texture, type WebGLRenderTarget,
 } from 'three';
 import { SunLight } from 'three/addons/lights/SunLight.js';
 import { patchChunks } from './chunks';
 import { Post } from './post';
 import { CardClock } from './cardClock';
+import { AIR, air } from '../weather/air';
+import { Lamps } from '../weather/lamps';
+import { lookOf, type Look } from '../weather/looks';
+import type { Weather } from '../core/weather';
+import type { Vehicle } from '../vehicles/vehicle';
 import { levelFor, LEVELS, quality, type Level } from './quality';
 import { simplify } from './simple';
 import { makeSky, SUN } from './sky';
@@ -33,6 +38,9 @@ export class Graphics {
   /** Finishing effects. Set `post.focus` to a distance in metres for a shallow depth of field. */
   readonly post: Post;
   private sky?: Mesh<never, ShaderMaterial>;
+  /** Tells the shaders about street lamps, headlights and tail lights. */
+  readonly lamps = new Lamps();
+  private skies = new Map<Look['sky'], Texture>();
   private envDone = false;
   private env?: WebGLRenderTarget;
   private css = { w: 1, h: 1 };
@@ -44,10 +52,10 @@ export class Graphics {
   /** Shortest time in milliseconds between two frames, when someone holds them back. Waiting is not slowness. */
   period = 0;
   /** Small extra pictures, like those in a car's mirrors: put in place before the main one, taken after it. */
-  mirrors: { place(camera: PerspectiveCamera): void; render(r: WebGLRenderer, camera: PerspectiveCamera, height: number): void } | null = null;
+  mirrors: { car: Vehicle | null; place(camera: PerspectiveCamera): void; render(r: WebGLRenderer, camera: PerspectiveCamera, height: number): void } | null = null;
 
   constructor(canvas: HTMLCanvasElement, private opts: GraphicsOptions = {}) {
-    patchChunks();
+    patchChunks(this.lamps.texture);
     // Edges are smoothed in Post, so the canvas itself needs neither that nor depth.
     const r = (this.renderer = new WebGLRenderer({ canvas, antialias: false, depth: false, stencil: false, powerPreference: 'high-performance' }));
     r.toneMapping = NoToneMapping;
@@ -71,9 +79,13 @@ export class Graphics {
 
   /** Loads the sky. Runs before the other modules start. */
   async init(): Promise<void> {
-    const t = await loadTexture('sky.jpg');
-    t.wrapT = ClampToEdgeWrapping;
-    this.sky = makeSky(t) as unknown as Mesh<never, ShaderMaterial>;
+    // All of them now, so that a change of weather never waits for the network. The card only gets those that are used.
+    await Promise.all((['sky.jpg', 'sky_grey.jpg', 'sky_night.jpg'] as const).map(async (f) => {
+      const t = await loadTexture(f);
+      t.wrapT = ClampToEdgeWrapping; t.generateMipmaps = false; t.minFilter = LinearFilter;
+      this.skies.set(f, t);
+    }));
+    this.sky = makeSky(this.skies.get('sky.jpg')!) as unknown as Mesh<never, ShaderMaterial>;
     this.scene.add(this.sky);
     // First light from the sky alone, so the scenery is lit when captureSurroundings photographs it.
     const only = new Scene(), pm = new PMREMGenerator(this.renderer);
@@ -84,6 +96,22 @@ export class Graphics {
     this.scene.add(this.sky);
     this.sky.material.uniforms.uDisc.value = 1;
     pm.dispose();
+  }
+
+  /** Changes sky, light and haze. What reflects them is made anew with the next picture. */
+  setWeather(w: Weather): void {
+    const l = lookOf(w, quality.level === 'low');
+    this.sun.color.setRGB(...l.sun);
+    // Nothing to throw a shadow: no need to draw them.
+    this.renderer.shadowMap.autoUpdate = l.sun[0] > 0;
+    (this.scene.fog as FogExp2).density = l.thick;
+    this.post.exposure = l.exposure;
+    air[AIR.sun] = l.sun[0] / 5.7; air.set(l.haze, AIR.haze); air.set(l.glare, AIR.glare);
+    for (const k of ['day', 'street', 'beams', 'under'] as const) air[AIR[k]] = l[k];
+    if (!this.sky) return;
+    const u = this.sky.material.uniforms;
+    u.map.value = this.skies.get(l.sky); u.uTint.value.set(...l.tint); u.uPower.value = l.power; u.uGlow.value.set(...l.disc); u.uMoon.value = w.night ? 1 : 0;
+    this.envDone = false;
   }
 
   /**

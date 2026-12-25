@@ -189,7 +189,7 @@ export class Effects implements System {
       this.sparks.update(dt, ctx.camera.position); this.marks.update(dt, ctx.vehicles);
     }
     this.items?.rubble.sync();
-    this.smoke.update(dt, ctx.time, ctx.camera, ctx.scene);
+    this.smoke.update(dt, ctx.time, ctx.camera);
   }
 
   /** Steady sources, 40 times a second: tyres, radiators, leaks, extinguishers. */

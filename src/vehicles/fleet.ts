@@ -5,6 +5,7 @@ import {
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { buildBody, buildShade, LODS, type BodyGeometry } from './bodyMesh';
 import { quality } from '../graphics/quality';
+import { AIR, air } from '../weather/air';
 import { DENTS, makeCarMaterials, makeNodeTexture, MAX_VEHICLES, PARTS_AT, ROW, SPLATS, STATE, type CarMaterials } from './carMaterial';
 import { shiftX, shiftY } from '../world/bend';
 import { fitted, fittedShade, strobe } from './policeCar';
@@ -122,7 +123,7 @@ export class FleetRenderer {
   private lamps(v: Vehicle, d: Float32Array, o: number): void {
     const c = v.controls, lit = v.damage > 0.75 || v.soot > 0.3 ? 0 : 1;
     d[o] = c.brake > 0.05 ? lit : 0;
-    d[o + 1] = d[o + 2] = c.hazards && this.time % 0.7 < 0.38 ? lit : 0; d[o + 3] = 0.6 * lit;
+    d[o + 1] = d[o + 2] = c.hazards && this.time % 0.7 < 0.38 ? lit : 0; d[o + 3] = (air[AIR.beams] ? 2 : 0.6) * lit;
     // Below zero they drive the light bar instead of the indicators.
     if (v.police?.lights && lit) { d[o + 1] = -strobe(this.time, v.slot, 0); d[o + 2] = -strobe(this.time, v.slot, 1); }
   }

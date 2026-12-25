@@ -110,8 +110,9 @@ function run(game: Game, menu: Menu, trays: Tray[], slow: () => boolean): void {
     waiting = true; menu.busy(true);
     requestAnimationFrame(() => setTimeout(() => {
       waiting = false;
-      if (gfx.level !== menu.settings.level) gfx.level = menu.settings.level;
+      if (gfx.level !== menu.settings.level) { gfx.level = menu.settings.level; game.sky.change(ctx); }
       game.forecast = asForecast(menu.settings.weather);
+      game.sky.render(ctx);
       game.environment.render(ctx); // as many trees as the level has
       gfx.draw(true);
       menu.busy(false);

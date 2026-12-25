@@ -7,6 +7,9 @@ Pictures in `src/assets` are photographs, resized and repacked by `scripts/bake-
 | File | Source | Licence |
 |---|---|---|
 | `sky.jpg` | [Kloofendal 48d Partly Cloudy, Pure Sky](https://polyhaven.com/a/kloofendal_48d_partly_cloudy_puresky), Greg Zaal and Jarod Guest, Poly Haven | CC0 1.0 |
+| `sky_night.jpg` | [Kloppenheim 02, Pure Sky](https://polyhaven.com/a/kloppenheim_02_puresky), Poly Haven | CC0 1.0 |
+| `sky_grey.jpg` | [Mud Road, Pure Sky](https://polyhaven.com/a/mud_road_puresky), Poly Haven | CC0 1.0 |
+| `snow_n.jpg` | [Snow 02](https://polyhaven.com/a/snow_02), Poly Haven | CC0 1.0 |
 | `asphalt_*` | [Clean Asphalt](https://polyhaven.com/a/clean_asphalt), Poly Haven | CC0 1.0 |
 | `grass_*` | [Leafy Grass](https://polyhaven.com/a/leafy_grass), Charlotte Baglioni, Poly Haven | CC0 1.0 |
 | `verge_*` | [Forrest Ground 01](https://polyhaven.com/a/forrest_ground_01), Rob Tuytel, Poly Haven | CC0 1.0 |

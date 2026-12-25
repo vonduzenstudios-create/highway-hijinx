@@ -8,6 +8,7 @@ import { Mat, PARTS } from './shape';
 import type { VehicleSpec } from './spec';
 import { bigGlsl, letterBig, liveryOf, SHEET_ROWS } from './livery';
 import { letter, liveryGlsl } from './policeCar';
+import { inAir } from '../weather/air';
 import { Gps } from './gps';
 import { dashSheet, DIAL, SHEET, type Rect } from './sheet';
 import { MAX_DENTS, MAX_SPLATS, type Splat } from './vehicle';
@@ -371,7 +372,7 @@ const fragmentShell = /* glsl */ `
       if (vEdge.y > -.5 && !dead) {
         float strip = smoothstep(.006, .009, e) - smoothstep(.019, .022, e);
         strip *= step(vRestN.y, .25);
-        col = mix(col, vec3(.8), strip); hhGlow = vec3(1., .97, .92) * strip * 3.2 * step(.1, vLamps.w);
+        col = mix(col, vec3(.8), strip); hhGlow = vec3(1., .97, .92) * strip * 3.2 * step(.1, vLamps.w) * mix(1., .35, ${inAir('street')});
         if (blink > .5) hhGlow = vec3(1., .38, .02) * strip * 7.;
       }
       break;
@@ -381,7 +382,7 @@ const fragmentShell = /* glsl */ `
       float e = -vEdge.y; col = vec3(.24, .003, .006); hhRough = .06; hhCoat = 1.;
       float ring = smoothstep(.01, .014, e) - smoothstep(.024, .028, e), core = smoothstep(.034, .038, e);
       float cells = .6 + .4 * mix(.64, smoothstep(.14, .22, abs(fract(ax * 38.) - .5)), hhSeen(38.));
-      hhGlow = vec3(1., .012, .012) * (ring * (.55 * step(.1, vLamps.w) + vLamps.x * 5.) + core * vLamps.x * 4.5 * cells);
+      hhGlow = vec3(1., .012, .012) * (ring * (.55 * step(.1, vLamps.w) + max(0., vLamps.w - .6) * .9 + vLamps.x * 5.) + core * vLamps.x * 4.5 * cells);
       if (core > .5 && ax > uSize.y * .72) { col = vec3(.5, .13, .01); hhGlow = vec3(1., .3, .01) * blink * 6. * cells; }
       col *= .75 + .25 * cells;
       if (dead) { hhGlow = vec3(0.); float c = hhH(floor(p.xy * 45. + p.zz * 30.)); col = c > .6 ? col : vec3(.015); hhRough = .6; hhCoat = 0.; }
@@ -561,7 +562,7 @@ hhRough = .02; hhMetal = 0.; hhCoat = 1.;
     // From the seats: whole glass is clear, and cracks shine with the daylight behind them.
     float white = smoothstep(.1, .6, diffuseColor.g) * (1. - smoothstep(.3, .8, vHurt.z)), clear = vEdge.y < 1.5 ? .17 : .56;
     diffuseColor.a *= smoothstep(clear, clear + .2, diffuseColor.a); hhCoat = 0.;
-    hhGlow += diffuseColor.rgb * white * .9;
+    hhGlow += diffuseColor.rgb * white * .9 * ${inAir('day')};
     if (diffuseColor.a < .02) discard;
   }
 }
@@ -571,7 +572,7 @@ function patchFragment(sh: WebGLProgramParametersWithUniforms, body: string): vo
   sh.fragmentShader = sh.fragmentShader
     .replace('#include <common>', '#include <common>\n' + fragmentHead)
     .replace('#include <color_fragment>', body)
-    .replace('#include <roughnessmap_fragment>', '#if defined(HH_SIMPLE) && !defined(USE_CLEARCOAT)\n // Lacquer without its own layer: a shiny surface in the colour of the paint.\n hhRough = mix(hhRough, .08, hhCoat); hhMetal *= 1. - hhCoat; hhFlake = 0.;\n#endif\nfloat roughnessFactor = hhRough;')
+    .replace('#include <roughnessmap_fragment>', '#if defined(HH_SIMPLE) && !defined(USE_CLEARCOAT)\n // Lacquer without its own layer: a shiny surface in the colour of the paint.\n hhRough = mix(hhRough, .08, hhCoat); hhMetal *= 1. - hhCoat; hhFlake = 0.;\n#endif\nfloat roughnessFactor = hhRough;\n// Little of the lamps outside gets into a car, and of headlights only what comes through the glass.\nif (hhRoom < 1.) { hhShareOfStreet = hhRoom * .4; hhShareOfBeams = hhRoom * .12; }')
     .replace('#include <metalnessmap_fragment>', 'float metalnessFactor = hhMetal;')
     .replace('#include <emissivemap_fragment>', 'totalEmissiveRadiance += hhGlow;')
     .replace('#include <normal_fragment_maps>', `#include <normal_fragment_maps>
@@ -584,7 +585,7 @@ function patchFragment(sh: WebGLProgramParametersWithUniforms, body: string): vo
     .replace('#include <aomap_fragment>', `#include <aomap_fragment>
       if (hhRoom < 1.) {
         // Sunlight that has bounced about in the cabin is warm.
-        reflectedLight.indirectDiffuse = reflectedLight.indirectDiffuse * hhRoom + diffuseColor.rgb * vec3(.62, .58, .52) * hhRoom; reflectedLight.indirectSpecular *= hhRoom * .8;
+        reflectedLight.indirectDiffuse = reflectedLight.indirectDiffuse * hhRoom + diffuseColor.rgb * vec3(.62, .58, .52) * hhRoom * ${inAir('day')}; reflectedLight.indirectSpecular *= hhRoom * .8;
         #ifdef USE_CLEARCOAT
           clearcoatSpecularIndirect *= hhRoom * .8;
         #endif
