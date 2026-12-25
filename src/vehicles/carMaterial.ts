@@ -9,6 +9,7 @@ import type { VehicleSpec } from './spec';
 import { bigGlsl, letterBig, liveryOf, SHEET_ROWS } from './livery';
 import { letter, liveryGlsl } from './policeCar';
 import { inAir } from '../weather/air';
+import { FALLS, WET_GLASS, WET_HEAD, WET_SHELL } from '../weather/wetGlsl';
 import { Gps } from './gps';
 import { dashSheet, DIAL, SHEET, type Rect } from './sheet';
 import { MAX_DENTS, MAX_SPLATS, type Splat } from './vehicle';
@@ -63,7 +64,10 @@ float hhNoise(vec3 x) {
 float hhFold(vec3 p) { return (1. - abs(2. * hhNoise(p * vec3(3.2, 3.6, 5.5)) - 1.)) * 1.3 - .75 + .35 * (1. - abs(2. * hhNoise(p * vec3(9., 8., 13.) + 5.) - 1.)); }
 `;
 
-const vertexHead = /* glsl */ `
+/** The wipers at rest. While they work, the glass shows them instead. */
+const WIPER = `#define HH_WIPER (aInfo.w > 8.5 && aInfo.w < 9.5 && abs(aInfo.y - ${Mat.rubber}.) < .5 && ${FALLS})\n`;
+
+const vertexHead = /* glsl */ `${WIPER}
 attribute vec3 aLatt;
 attribute vec4 aInfo;    // part, material, metres to a panel gap, extra
 attribute float aSlot;
@@ -90,6 +94,7 @@ vec3 hhTurn(vec3 v, vec3 a, float t) { float c = cos(t), s = sin(t); return v * 
 /** Moves a point of the pristine car to where the bent frame has carried it. */
 void hhDeform(in vec3 p, in vec3 n, out vec3 P, out vec3 N) {
   int part = int(aInfo.x + .5);
+  if (HH_WIPER) { P = hhTexel(${STATE + 2}).xyz; N = n; vHurt = vec4(0.); return; }
   vec4 pose = hhTexel(${STATE + 2}), hinge = hhTexel(${PARTS_AT} + part * 2), axis = hhTexel(${PARTS_AT + 1} + part * 2);
   vHurt = vec4(0.);
   if (axis.w < -.5) { P = pose.xyz; N = n; return; }  // torn off: fold every triangle into a point
@@ -174,7 +179,7 @@ vRow = ivec2(int(aSlot + .5), int(hhS4.w + .5));
  * Undamaged cars, which is nearly all of them, take this short road: one turn and one move per vertex, and
  * a pixel shader with everything about damage compiled out.
  */
-const cleanHead = /* glsl */ `
+const cleanHead = /* glsl */ `${WIPER}
 attribute vec4 aInfo;
 attribute vec3 aAt;
 attribute vec4 aTurn;
@@ -314,6 +319,7 @@ float hhGrain(vec2 q) {
     float s = hhSeen(420.); return s < .01 ? .5 : mix(.5, smoothstep(.0, .35, hhCrack(q * 420.)), s);
   #endif
 }
+${WET_HEAD}
 float hhLampBit() { return (vRest.x > 0. ? 1. : 2.) * (vRest.z > 0. ? 1. : 4.); }
 `;
 
@@ -509,6 +515,7 @@ const fragmentShell = /* glsl */ `
   float film = vHurt.w * smoothstep(uSize.w + .55, uSize.w, p.y + .12 * hhNoise(p * 5.));
   if (kind >= ${m('under')}) film *= .55;
   if (kind != ${m('lampHouse')} && kind != ${m('projector')} && !inside) { col = mix(col, vec3(.11, .1, .088), film * .55); hhRough = mix(hhRough, .92, film * .7); hhCoat *= 1. - film * .75; }
+${WET_SHELL.replace('KIND_LAMP', m('lampHouse'))}
   if (vHurt.z > .001) {
     float s = clamp(vHurt.z * 2.2 - (1. - smoothstep(-.3, 1.2, p.z / uSize.x + .35 * hhNoise(p * 4.))) * 1.2, 0., 1.);
     col = mix(col, mix(vec3(.012), vec3(.13, .1, .08), hhNoise(p * 12.) * smoothstep(.6, 1., s)), s); hhRough = mix(hhRough, .96, s); hhMetal *= 1. - s; hhCoat *= 1. - s; hhGlow *= 1. - s;
@@ -563,8 +570,9 @@ hhRough = .02; hhMetal = 0.; hhCoat = 1.;
     float white = smoothstep(.1, .6, diffuseColor.g) * (1. - smoothstep(.3, .8, vHurt.z)), clear = vEdge.y < 1.5 ? .17 : .56;
     diffuseColor.a *= smoothstep(clear, clear + .2, diffuseColor.a); hhCoat = 0.;
     hhGlow += diffuseColor.rgb * white * .9 * ${inAir('day')};
-    if (diffuseColor.a < .02) discard;
   }
+${WET_GLASS.replace('KIND_LENS', `${Mat.glass}.5`)}
+  if (!gl_FrontFacing && diffuseColor.a < .02) discard;
 }
 `;
 
@@ -614,6 +622,7 @@ export const gps = (): Gps => (screen ??= new Gps());
 const sizes = (s: VehicleSpec): Record<string, IUniform> => ({
   uSize: { value: new Vector4(s.length / 2, s.width / 2, s.wheelRadius, s.clearance) }, uPlates: { value: (plates ??= plateTexture()) }, uSheet: { value: dashSheet() }, uGps: { value: gps().picture },
   uCab: { value: new Vector3(s.beltY, s.sideGlassEnd - 0.15, s.cowl + 0.25) }, uLivery: { value: liveryOf(s) },
+  uWipe: { value: new Vector4(s.cowlY + 0.05, s.width / 1.84, Math.hypot(1, (s.cowl - s.roofFront) / Math.max(0.2, s.height - 0.06 - s.cowlY)), s.length / 2) },
 });
 
 /** One set for cars that may be bent, burnt or splashed, one for cars nothing has happened to. */
@@ -623,7 +632,7 @@ export function makeCarMaterials(s: VehicleSpec, nodes: DataTexture): { clean: C
     uShape: { value: new Vector4(latticeFor(s).nz, s.cowl, s.length / 2, 0) },
   };
   const set = (clean: boolean): CarMaterials => {
-    const head = clean ? cleanHead : vertexHead, place = clean ? 'vec3 transformed = aAt + hhSpin(position);' : 'vec3 transformed = hhP;';
+    const head = clean ? cleanHead : vertexHead, place = clean ? 'vec3 transformed = aAt + hhSpin(HH_WIPER ? vec3(0.) : position);' : 'vec3 transformed = hhP;';
     const vertex = (sh: WebGLProgramParametersWithUniforms) => {
       Object.assign(sh.uniforms, u);
       sh.vertexShader = sh.vertexShader.replace('#include <common>', '#include <common>\n' + head);

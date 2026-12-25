@@ -23,8 +23,10 @@ export const AIR = {
   most: 20,
   /** Sunlight, against that of a clear day. */
   sun: 21,
+  /** 1 while the camera sits in a car: its roof keeps the lamps off what is close by. */
+  within: 22,
 } as const;
-export const AIR_SIZE = 22;
+export const AIR_SIZE = 23;
 
 /** One array, never replaced. */
 export const air = new Float32Array(AIR_SIZE);

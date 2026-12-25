@@ -64,7 +64,7 @@ export class Falling {
             if (uKind > .5 && uKind < 1.5) p += vec3(sin(t * (1.1 + iS.y) + iS.x * 40.), sin(t * 1.7 + iS.z * 30.) * .3, cos(t * (.9 + iS.z) + iS.y * 40.)) * .35;
             vec3 mid = cameraPosition - vec3(viewMatrix[0][2], viewMatrix[1][2], viewMatrix[2][2]) * box * .32;
             w = mid + (fract((p - mid) / box + .5) - .5) * box;
-            size = (uKind < .5 ? .0016 : uKind < 1.5 ? .0045 + .006 * iS.x * iS.x : .011) * mix(1., 1.5, step(1.5, wide)); trail = uKind < .5 ? .022 : .011;
+            size = (uKind < .5 ? .0016 : uKind < 1.5 ? .0045 + .006 * iS.x * iS.x : .011) * mix(1., 1.5, step(1.5, wide)); trail = uKind < .5 ? .022 : uKind < 1.5 ? .006 : .007;
             a = uKind < .5 ? .5 : uKind < 1.5 ? .95 : .95;
           } else {
             float beat = uKind < .5 ? 6.5 : 1.15, k = t * beat * (.8 + .4 * iS.z) + iS.w * 9., n = floor(k), u = fract(k); vec2 s = fract(iS.xy + vec2(hash(n + iS.x * 50.), hash(n * 1.7 + iS.y * 50.)));
@@ -90,9 +90,9 @@ export class Falling {
           vec3 c0 = abs((uCabin * vec4(w, 1.)).xyz - vec3(0., uRoom.y, 0.)); if (all(lessThan(c0, uRoom))) a = 0.;
           vec4 v = viewMatrix * vec4(w + hhBend(w.z), 1.); float far = -v.z;
           // Thinner than a pixel it gets fainter instead.
-          float px = far * uPixel, wide = max(size, px * (uKind < .5 ? .9 : 1.15)); a *= clamp(size / wide * 1.6, .1, 1.) * smoothstep(.25, .9, far) * exp(-uThick * far * .6) * smoothstep(34., 24., far * .55);
+          float px = far * uPixel, wide = max(size, px * (uKind < .5 ? .9 : 1.15)); a *= clamp(size / wide * 1.6, .1, 1.) * smoothstep(uKind < .5 ? .25 : .8, uKind < .5 ? .9 : 2.2, far) * exp(-uThick * far * .6) * smoothstep(34., 24., far * .55);
           vec3 d = (viewMatrix * vec4((go - uRide) * trail, 0.)).xyz; float l = length(d.xy); vec2 x = l > 1e-4 ? d.xy / l : vec2(0., 1.);
-          l = min(l, far * .28); // right in front of the lens
+          l = min(l, far * (uKind < .5 ? .28 : .1)); // right in front of the lens
           v.xy += x * position.y * (l + wide) + vec2(x.y, -x.x) * position.x * wide;
           vC = vec4(a < .01 ? vec3(0.) : hhLitAir(w) * (uKind < .5 ? 1.05 : uKind < 1.5 ? 1.7 : 1.5), a);
           gl_Position = a < .01 || far < .2 ? vec4(2., 2., 2., 1.) : projectionMatrix * v;
@@ -114,8 +114,8 @@ export class Falling {
     this.mesh.visible = lot > 0;
     if (!lot) return;
     // How fast the camera moves decides how long the streaks are. A cut is no movement.
-    u.uRide.value.copy(camera.position).sub(this.eye).divideScalar(Math.max(1e-3, dt)); this.eye.copy(camera.position);
-    if (dt <= 0 || u.uRide.value.lengthSq() > 70 * 70) u.uRide.value.set(0, 0, 0);
+    if (dt > 0) { u.uRide.value.copy(camera.position).sub(this.eye).divideScalar(dt); if (u.uRide.value.lengthSq() > 70 * 70) u.uRide.value.set(0, 0, 0); }
+    this.eye.copy(camera.position);
     const [falls, lands] = COUNT[quality.level], n = Math.round(falls * (0.35 + 0.65 * lot));
     u.uKind.value = w.hail ? 2 : w.snow ? 1 : 0; u.uFalls.value = n; u.uPixel.value = (2 * Math.tan((camera.fov * Math.PI) / 360)) / Math.max(1, height);
     (this.mesh.geometry as InstancedBufferGeometry).instanceCount = n + (w.snow ? 0 : lands);

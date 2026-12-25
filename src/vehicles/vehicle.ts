@@ -36,6 +36,10 @@ export interface Wheel {
   /** Height of the tyre above the road, and how fast it is changing: something is under it, or the car is in the air. */
   rise: number;
   riseV: number;
+  /** Grip left on what it rolls over, 1 on clean road. Set by `Tricks` where oil lies. */
+  hold: number;
+  /** 0 full of air .. 1 flat. */
+  flat: number;
   /** World position of the hub. */
   readonly pos: Vector3;
   nodes: number[];
@@ -83,6 +87,9 @@ const FULL = 17;
 /** What one wheel of a car carries, N. Bigger wheels are built for their share. */
 const CAR_LOAD = 4000;
 const SAG = 0.075, DAMPER = 4200, GRIP = 0.95, SLIDE_GRIP = 0.72, GRAVITY = 9.81;
+
+/** How far a car sinks onto a flat tyre, metres, and what dragging it along costs, as a share of its load. */
+const SINK = 0.07, DRAG_FLAT = 0.11;
 
 /** Steering the player's hands do not show, radians at the wheels. */
 const SLACK = 0.002;
@@ -211,7 +218,7 @@ export class Vehicle {
       nodes.forEach((q, i) => { for (let a = 0; a < 3; a++) c[a] += rest[q * 3 + a] * weights[i]; });
       const x = side * track, y = spec.wheelRadius, load = (spec.mass * GRAVITY * (a.steered ? front : (1 - front) / behind)) / 2;
       return {
-        x, y, z, steered: !!a.steered, attached: true, spin: Math.random() * 6, spinRate: 0, comp: 0, slip: 0, rise: 0, riseV: 0,
+        x, y, z, steered: !!a.steered, attached: true, spin: Math.random() * 6, spinRate: 0, comp: 0, slip: 0, rise: 0, riseV: 0, hold: 1, flat: 0,
         load, heft: spec.axles ? Math.max(1, load / CAR_LOAD) : 1, twin: !!a.twin,
         pos: new Vector3(), nodes, weights, offset: [x - c[0], y - c[1], z - c[2]] as [number, number, number],
       };
@@ -422,6 +429,8 @@ export class Vehicle {
       this.hub(w, w.pos);
       // Springs only droop so far once the body is lifted off the road.
       if (!this.driven) w.pos.y += Math.max(-0.11, Math.min(0.15, w.comp));
+      // A flat tyre is flat where it meets the road: that part of it is hidden in the tarmac.
+      w.pos.y -= SINK * w.flat;
     }
   }
 
@@ -451,7 +460,7 @@ export class Vehicle {
    * has to stop; it caps forces so a parked car stays parked.
    */
   private tyre(w: Wheel, vx: number, vz: number, fx: number, fz: number, load: number, toStop: number, h: number): void {
-    const share = this.share, c = this.controls, hold = GRIP * this.grip;
+    const share = this.share, c = this.controls, grip = this.grip * w.hold * (1 - 0.4 * w.flat), hold = GRIP * grip;
     const vl = vx * fx + vz * fz, vt = vx * fz - vz * fx; // forward, leftward
     const v = Math.hypot(vl, vt);
     const cap = toStop / h;
@@ -459,7 +468,7 @@ export class Vehicle {
     let brake = (locked ? 1 : c.brake) * load * 1.15;
     if (!this.engineAlive) brake = Math.max(brake, load * 0.04);
     const drive = this.engineAlive ? c.throttle * this.spec.power * this.tune * this.push * share * (this.tune > 1 ? Math.min(1, FULL / Math.max(1, v)) : 1) : 0;
-    let along = drive - Math.sign(vl) * Math.min(brake + load * 0.012, Math.abs(vl) * cap * 0.5);
+    let along = drive - Math.sign(vl) * Math.min(brake + load * (0.012 + DRAG_FLAT * w.flat), Math.abs(vl) * cap * 0.5);
     const slipAngle = Math.atan2(vt, Math.abs(vl) + 0.4);
     let across = -Math.sign(vt) * Math.min(load * hold * Math.min(1, Math.abs(slipAngle) * 9), Math.abs(vt) * cap * 0.5);
     const limit = load * hold, f = Math.hypot(along, across);
@@ -467,7 +476,7 @@ export class Vehicle {
     if (f > limit && v > 0.5) {
       if ((c.brake > 0.85 || locked) && brake > limit) {
         // Locked wheel: friction points straight back along the slide.
-        const s = -Math.min(load * SLIDE_GRIP * this.grip, v * cap * 0.5) / v;
+        const s = -Math.min(load * SLIDE_GRIP * grip, v * cap * 0.5) / v;
         along = vl * s; across = vt * s; w.slip = v;
       } else { along *= limit / f; across *= limit / f; w.slip = Math.abs(vt); }
     } else if (Math.abs(slipAngle) > 0.14 && v > 2) w.slip = Math.abs(vt);
@@ -479,6 +488,9 @@ export class Vehicle {
   private drive(dt: number): void {
     const s = this.spec, m = s.mass, inertia = m * (s.length * s.length + s.width * s.width) / 13;
     const n = Math.max(1, Math.round(dt * 240)), h = dt / n, share = this.share;
+    // Flat tyres let their corner down.
+    let nose = 0, side = 0;
+    for (const w of this.wheels) if (w.flat) { const k = (2 * SINK * w.flat) / this.wheels.length; nose += (w.z > 0 ? k : -k) / s.length; side += (w.x > 0 ? k : -k) / s.width; }
     for (let q = 0; q < n; q++) {
       const sy = Math.sin(this.yaw), cy = Math.cos(this.yaw), v = this.velocity;
       let fx = 0, fz = 0, tq = 0;
@@ -498,8 +510,8 @@ export class Vehicle {
       this.position.x += v.x * h; this.position.z += v.z * h;
       this.speed = Math.hypot(v.x, v.z);
       // Body leans on its springs.
-      this.pitchV += ((-ax * 0.0055 - this.pitch) * 90 - this.pitchV * 9) * h;
-      this.rollV += ((al * 0.0065 - this.roll) * 90 - this.rollV * 9) * h;
+      this.pitchV += ((-ax * 0.0055 - nose - this.pitch) * 90 - this.pitchV * 9) * h;
+      this.rollV += ((al * 0.0065 - side - this.roll) * 90 - this.rollV * 9) * h;
       this.pitch += this.pitchV * h; this.roll += this.rollV * h;
     }
     this.writePose();
@@ -645,7 +657,7 @@ export class Vehicle {
       const R = this.spec.wheelRadius, hang = p.y - 0.11 - R;
       bump.fill(0);
       for (const o of this.body.near) this.runOver(w, o, p, vx, vz, fx, fz, h);
-      w.comp = R + w.rise - p.y;
+      w.comp = R - SINK * w.flat + w.rise - p.y;
       const squash = w.comp + SAG, clear = w.rise > 0.004 || bump[1] > 0;
       let load = squash <= 0 ? 0 : (w.load / SAG) * squash - DAMPER * w.heft * (vy - Math.max(-1.5, Math.min(1.5, w.riseV)));
       if (w.comp > 0.14) load += (w.comp - 0.14) * 260000 * w.heft;

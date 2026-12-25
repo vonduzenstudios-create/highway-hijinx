@@ -39,7 +39,7 @@ export const ground = (kind: 'road' | 'deck' | 'stone' | 'steel' | 'soft'): stri
     if (hhWet > 0.) {
       ${flat ? /* glsl */ `
       float hhLow = hhF(p.xz * vec2(.42, .06) + 7.) * .62 + hhF(p.xz * vec2(1.5, .3) + 3.) * .38 + hhDip, hhPool = smoothstep(.54, .68, hhLow) * smoothstep(.5, .9, hhWet) * hhUp;
-      s.c *= mix(1., .46, hhWet); s.r = mix(s.r, mix(.27, .05, hhPool), hhWet); s.n *= 1. - hhWet * mix(.5, .98, hhPool);
+      s.c *= mix(1., .46, hhWet); s.r = mix(s.r, mix(.27, .05, hhPool), hhWet); s.n *= 1. - hhWet * mix(.5, .98, hhPool); hhMirror = hhWet * hhUp * mix(.45, 1., hhPool);
       // Drops that strike: rings close by, a restless shimmer further off.
       if (${inAir('rain')} > 0. && hhPx < .05 && hhDry < .5) {
         #ifndef HH_SIMPLE
@@ -61,11 +61,11 @@ export const ground = (kind: 'road' | 'deck' | 'stone' | 'steel' | 'soft'): stri
         ${road ? /* glsl */ `
         // Between fresh white and wet road lies grey slush, streaked by the tyres.
         vec3 hhTone = mix(vec3(.42, .415, .41), vec3(.80, .82, .86), smoothstep(.25, .95, hhLies + (hhF(vec2(p.x * 9., p.z * .22)) - .5) * .5));` : 'vec3 hhTone = vec3(.80, .82, .86);'}
-        s.c = mix(s.c, hhTone * (.9 + .16 * hhR), hhA); s.r = mix(s.r, .78, hhA); ${kind === 'steel' ? 'hhMetal *= 1. - hhA;' : ''}
+        s.c = mix(s.c, hhTone * (.9 + .16 * hhR), hhA); s.r = mix(s.r, .78, hhA); hhMirror *= 1. - hhA; ${kind === 'steel' ? 'hhMetal *= 1. - hhA;' : ''}
         #ifdef HH_SIMPLE
         s.n = mix(s.n, vec2(0.), hhA * .8);
         #else
-        s.n = mix(s.n, (texture2D(hhSnowN, uv / 1.7).rg * 2. - 1.) * (.55 + .6 * hhThick), hhA);
+        s.n = mix(s.n, (texture2D(hhSnowN, uv / 1.7).rg + texture2D(hhSnowN, uv.yx / 2.9 + .4).rg - 1.) * (.55 + .6 * hhThick) * ${flat ? '.4' : '1.'}, hhA);
         #endif
         ${flat ? /* glsl */ `
         // Loose snow blown over the ground in low, quick veils.
@@ -78,7 +78,7 @@ export const ground = (kind: 'road' | 'deck' | 'stone' | 'steel' | 'soft'): stri
         // Hailstones: single white grains close by, a pale bloom far away.
         float hhSee = clamp(1.25 - hhPx * 42., 0., 1.), hhFar = hhLies * (.45 + .5 * hhF(p.xz * vec2(1.7, .6))), hhDots = 0.;
         if (hhSee > 0.) for (int k = 0; k < 2; k++) {
-          vec2 q = p.xz * (k == 0 ? 34. : 52.) + float(k) * 9.7, c = floor(q), o = fract(q) - .5 - (vec2(hhH1(c), hhH1(c + 3.7)) - .5) * .5; float d = length(o), is = step(hhH1(c + 8.1), hhLies * 1.1);
+          vec2 q = p.xz * (k == 0 ? 21. : 36.) + float(k) * 9.7, c = floor(q), o = fract(q) - .5 - (vec2(hhH1(c), hhH1(c + 3.7)) - .5) * .5; float d = length(o), is = step(hhH1(c + 8.1), hhLies * (.12 + .95 * hhF(p.xz * 1.3)));
           float dot1 = is * smoothstep(.34, .26, d); hhDots = max(hhDots, dot1); s.n += o * dot1 * 3. * hhSee;
         }
         float hhA = mix(hhFar, hhDots, hhSee);

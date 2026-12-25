@@ -8,7 +8,7 @@ import { Post } from './post';
 import { CardClock } from './cardClock';
 import { AIR, air } from '../weather/air';
 import { Lamps } from '../weather/lamps';
-import { lookOf, type Look } from '../weather/looks';
+import { CLEAR, lookOf, type Look } from '../weather/looks';
 import type { Weather } from '../core/weather';
 import type { Vehicle } from '../vehicles/vehicle';
 import { levelFor, LEVELS, quality, type Level } from './quality';
@@ -42,7 +42,7 @@ export class Graphics {
   readonly lamps = new Lamps();
   private skies = new Map<Look['sky'], Texture>();
   private envDone = false;
-  private env?: WebGLRenderTarget;
+  private env?: WebGLRenderTarget; private dayEnv?: WebGLRenderTarget;
   private css = { w: 1, h: 1 };
   private scale = 1;
   private last = 0; private times: number[] = []; private warm = 12;
@@ -91,8 +91,8 @@ export class Graphics {
     const only = new Scene(), pm = new PMREMGenerator(this.renderer);
     this.sky.material.uniforms.uDisc.value = 0;
     only.add(this.sky);
-    this.env = pm.fromScene(only, 0, 0.1, 100);
-    this.scene.environment = this.env.texture;
+    this.dayEnv = pm.fromScene(only, 0, 0.1, 100);
+    this.scene.environment = this.dayEnv.texture;
     this.scene.add(this.sky);
     this.sky.material.uniforms.uDisc.value = 1;
     pm.dispose();
@@ -101,17 +101,30 @@ export class Graphics {
   /** Changes sky, light and haze. What reflects them is made anew with the next picture. */
   setWeather(w: Weather): void {
     const l = lookOf(w, quality.level === 'low');
-    this.sun.color.setRGB(...l.sun);
+    this.light(l);
     // Nothing to throw a shadow: no need to draw them.
     this.renderer.shadowMap.autoUpdate = l.sun[0] > 0;
-    (this.scene.fog as FogExp2).density = l.thick;
-    this.post.exposure = l.exposure;
-    air[AIR.sun] = l.sun[0] / 5.7; air.set(l.haze, AIR.haze); air.set(l.glare, AIR.glare);
-    for (const k of ['day', 'street', 'beams', 'under'] as const) air[AIR[k]] = l[k];
+    this.post.exposure = l.exposure; this.post.sunny = l.sun[0] / 5.7; this.post.wet = w.wet;
     if (!this.sky) return;
     const u = this.sky.material.uniforms;
     u.map.value = this.skies.get(l.sky); u.uTint.value.set(...l.tint); u.uPower.value = l.power; u.uGlow.value.set(...l.disc); u.uMoon.value = w.night ? 1 : 0;
     this.envDone = false;
+  }
+
+  private light(l: Look): void {
+    this.sun.color.setRGB(...l.sun);
+    (this.scene.fog as FogExp2).density = l.thick;
+    air[AIR.sun] = l.sun[0] / 5.7; air.set(l.haze, AIR.haze); air.set(l.glare, AIR.glare);
+    for (const k of ['day', 'street', 'beams', 'under'] as const) air[AIR[k]] = l[k];
+  }
+
+  /** For photographs of things: `take` draws in the light of a clear day, whatever the weather. */
+  daylight<T>(take: () => T): T {
+    const { scene } = this, was = air.slice(), sun = this.sun.color.clone(), fog = (scene.fog as FogExp2).density, env = scene.environment;
+    this.light(CLEAR);
+    for (const k of ['wet', 'cover', 'white', 'rain', 'snow', 'hail'] as const) air[AIR[k]] = 0;
+    scene.environment = this.dayEnv?.texture ?? env;
+    try { return take(); } finally { air.set(was); this.sun.color.copy(sun); (scene.fog as FogExp2).density = fog; scene.environment = env; }
   }
 
   /**

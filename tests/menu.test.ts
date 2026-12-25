@@ -37,7 +37,7 @@ describe('graphics level for a card', () => {
 });
 
 it('keeps only sensible saved settings', () => {
-  expect(parse('{"level":"low","fps":30,"meter":true}')).toEqual({ level: 'low', fps: 30, meter: true });
+  expect(parse('{"level":"low","fps":30,"meter":true,"free":false}')).toEqual({ level: 'low', fps: 30, meter: true, free: false });
   expect(parse('{"level":"ultra","fps":7}')).toEqual({});
   for (const t of [null, '', '5', 'null', '{']) expect(parse(t)).toEqual({});
 });

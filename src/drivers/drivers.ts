@@ -1,6 +1,7 @@
 import { Vector3, type Quaternion } from 'three';
 import { mulberry, type GameContext, type System } from '../core/context';
 import type { Torch } from '../fx/burning';
+import type { Item } from '../throwing/item';
 import type { Vehicle } from '../vehicles/vehicle';
 import { appraise, heft, Threat } from './appraise';
 import { DriverBrain } from './brain';
@@ -21,7 +22,7 @@ export class DriverSystem implements System {
   private minds = new Map<Vehicle, Rider[]>();
   /** Drawing needs a browser; the people themselves do not. */
   readonly figures = typeof document === 'undefined' ? null : new DriverFigures();
-  private scene: Scene = { culprit: null, falling: [], blocks: [], walls: [], standing: [], ejectOdds: 0, fires: [] };
+  private scene: Scene = { culprit: null, falling: [], blocks: [], walls: [], standing: [], ejectOdds: 0, fires: [], slicks: [] };
   private luck = new EjectLuck();
   /** The player is throwing, and what happens will be shown again. */
   private playing = true;
@@ -39,6 +40,9 @@ export class DriverSystem implements System {
 
   /** Burning petrol to brake for, run from and catch fire in. The game hands over the list once. */
   set fires(f: Scene['fires']) { this.scene.fires = f; }
+
+  /** Oil that people slip on. The game hands over the list once. */
+  set slicks(s: Scene['slicks']) { this.scene.slicks = s; }
 
   init(ctx: GameContext): Promise<void> | void {
     ctx.events.on('petrolLit', (e) => {
@@ -69,6 +73,7 @@ export class DriverSystem implements System {
         if (aside < 2.6) b.dodge(ctx, e.vehicle.position, x, e.vehicle.spec.width / 2, seconds, 0.9); else if (aside < 4.4) b.flinch(ctx, e.vehicle.position, Math.sign(b.car.position.x - x), 1);
       }
     });
+    ctx.events.on('tyreBurst', () => { this.unrest = !this.calm; });
     ctx.events.on('driverEjected', () => { if (this.playing) this.luck.flew(); });
     const hit = (v: Vehicle, impulse: number, at: Vector3) => {
       // A blow to the trailer is felt in the cab, through the whole weight of both.
@@ -78,6 +83,7 @@ export class DriverSystem implements System {
       if (dv <= 0.12) return;
       this.brains.get(v)?.onHit(ctx, dv, at);
       this.minds.get(v)?.forEach((r) => r.onHit(ctx, dv));
+      for (const p of [this.people.get(v), ...(this.riders.get(v) ?? [])]) if (p?.state === 'seat') p.flinch.hit(ctx.time, dv, { nerve: p.brain.traits.nerve, driving: !p.place.index });
     };
     ctx.events.on('driverReacted', (e) => { if (e.kind === 'brake' || e.kind === 'swerve') this.minds.get(e.vehicle)?.forEach((r) => r.thrownAbout(ctx, this.brains.get(e.vehicle)?.gaze ?? null)); });
     ctx.events.on('vehicleHit', (e) => hit(e.vehicle, e.impulse, e.point));
@@ -98,8 +104,8 @@ export class DriverSystem implements System {
     S.ejectOdds = this.luck.odds;
     S.falling.length = 0; S.blocks.length = 0; this.walkers.length = 0;
     for (const it of ctx.items) {
-      if (!it.airborne) continue;
       const c = it.position, vel = it.velocity;
+      if (!it.airborne) { if (it.def.alarm) this.shock(ctx, it, dt); continue; }
       const t = (vel.y + Math.sqrt(vel.y * vel.y + 19.6 * Math.max(0, c.y - 0.8))) / 9.81;
       const p = new Vector3(c.x + vel.x * t, 0.8, c.z + vel.z * t);
       S.falling.push({ at: c, land: p, seconds: t });
@@ -136,6 +142,22 @@ export class DriverSystem implements System {
     for (const p of this.everyone()) p.step(ctx, S, dt);
   }
 
+  /** Something that looks like a person or rolls about as big as a car: whoever comes up to it gets as much of a fright as if it fell on them. */
+  private shock(ctx: GameContext, it: Item, dt: number): void {
+    const c = it.position, bad = heft(it.def);
+    let known = this.shocked.get(it);
+    if (!known) this.shocked.set(it, (known = new Set()));
+    for (const b of this.brains.values()) {
+      const v = b.car, ahead = (c.z - v.position.z) * v.dir, closing = v.speed - it.velocity.z * v.dir;
+      if (v.crashed || ahead < 6 || ahead > 75 || closing < 8 || c.x * v.position.x < 0 || known.has(b)) continue;
+      const seconds = ahead / closing, x = c.x + it.velocity.x * Math.min(1, seconds), aside = Math.abs(x - v.position.x);
+      if (seconds > 2.4 || aside > 4.6 || ctx.random() > (0.35 + b.traits.attention) * dt * 9) continue;
+      known.add(b);
+      if (aside < v.spec.width / 2 + it.def.size + 0.4) b.dodge(ctx, c, x, it.def.size, seconds, bad); else b.flinch(ctx, c, Math.sign(v.position.x - x), bad);
+    }
+  }
+  private shocked = new WeakMap<Item, Set<DriverBrain>>();
+
   /** Drivers, then passengers. */
   *everyone(): Generator<Person> { yield* this.people.values(); for (const r of this.riders.values()) yield* r; }
 
@@ -151,7 +173,10 @@ export class DriverSystem implements System {
     const random = mulberry(driver.quirk * 2 ** 32), seats = company(v.spec, random);
     if (!seats.length || this.people.size + this.passengers + seats.length > MAX_PEOPLE - 6) return;
     const minds = seats.map((p) => new Rider(b, p, random));
+    for (const m of minds) m.mates = minds.filter((o) => o !== m);
     this.minds.set(v, minds); this.riders.set(v, minds.map((m) => new Person(m, this.pick(random), random, m.place, driver)));
+    const all = [driver, ...this.riders.get(v)!].map((p) => p.flinch);
+    for (const f of all) f.mates = all.filter((o) => o !== f);
   }
   private get passengers(): number { let n = 0; for (const r of this.riders.values()) n += r.length; return n; }
 

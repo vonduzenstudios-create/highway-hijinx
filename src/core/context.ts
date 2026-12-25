@@ -24,6 +24,8 @@ export interface GameContext {
   timeScale: number;
   /** All randomness goes through here so a seed replays the same traffic. */
   readonly random: () => number;
+  /** Runs `take`, which draws a photograph, in the light of a clear day. */
+  readonly daylight?: <T>(take: () => T) => T;
 }
 
 /** A self-contained part of the game. Hooks run in the order systems are listed in game.ts. */

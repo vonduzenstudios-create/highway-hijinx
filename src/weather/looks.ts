@@ -21,12 +21,12 @@ export interface Look {
 const times = (c: RGB, k: number): RGB => [c[0] * k, c[1] * k, c[2] * k];
 const NONE: RGB = [0, 0, 0];
 
-const CLEAR: Look = {
+export const CLEAR: Look = {
   sky: 'sky.jpg', tint: [1, 1, 1], power: 1, sun: [5.7, 5.05, 4.05], disc: [1, 0.93, 0.8], haze: [0.5, 0.56, 0.68], glare: [1, 0.82, 0.58],
   thick: 0.0007, exposure: 1.7, day: 1, street: 0, beams: 0, under: 0,
 };
 const NIGHT: Look = {
-  sky: 'sky_night.jpg', tint: [0.17, 0.185, 0.215], power: 1.9, sun: [0.24, 0.3, 0.41], disc: [0.03, 0.032, 0.034], haze: [0.022, 0.0275, 0.042], glare: [0.006, 0.007, 0.009],
+  sky: 'sky_night.jpg', tint: [0.19, 0.185, 0.19], power: 1.9, sun: [0.24, 0.3, 0.41], disc: [0.03, 0.032, 0.034], haze: [0.022, 0.0275, 0.042], glare: [0.006, 0.007, 0.009],
   thick: 0.0013, exposure: 2.3, day: 0.05, street: 1, beams: 1, under: 1,
 };
 /** Closed cloud: how bright, in which colour, and how the haze compares with it. */

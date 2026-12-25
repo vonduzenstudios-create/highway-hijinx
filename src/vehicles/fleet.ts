@@ -41,6 +41,9 @@ function worn(v: Vehicle): boolean {
  */
 export class FleetRenderer {
   readonly group = new Group();
+  /** The car whose windscreen the camera looks through, while something falls on it. */
+  within: Vehicle | null = null;
+  private worn(v: Vehicle): boolean { return v === this.within || worn(v); }
   private nodes: DataTexture = makeNodeTexture();
   private looks = new Map<string, { clean: Look; worn: Look }>();
   private all: Batch[] = [];
@@ -133,7 +136,7 @@ export class FleetRenderer {
     this.time += dt;
     this.cars = vehicles.filter((v) => v.slot >= 0);
     let any = false;
-    for (const v of this.cars) if (worn(v)) { this.record(v); any = true; }
+    for (const v of this.cars) if (this.worn(v)) { this.record(v); any = true; }
     if (any) this.nodes.needsUpdate = true;
   }
 
@@ -182,7 +185,7 @@ export class FleetRenderer {
       // A shadow reaches a little further than the car that casts it.
       ball.radius = reach + 2.3 * v.spec.height;
       if (!view.intersectsSphere(ball)) continue;
-      const hurt = worn(v), look = this.looks.get(lookOf(v.spec))![hurt ? 'worn' : 'clean'], shade = away < SHADE_REACH;
+      const hurt = this.worn(v), look = this.looks.get(lookOf(v.spec))![hurt ? 'worn' : 'clean'], shade = away < SHADE_REACH;
       if (shade) this.put(look.shade, v);
       ball.radius = reach;
       const drawn = view.intersectsSphere(ball), d = away * zoom * (hurt ? 0.75 : 1) * quality.cars;

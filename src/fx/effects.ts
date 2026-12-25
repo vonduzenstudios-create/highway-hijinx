@@ -1,7 +1,9 @@
 import { Color, MeshPhysicalMaterial, MeshStandardMaterial, SphereGeometry, Vector3 } from 'three';
 import type { GameContext, System } from '../core/context';
 import type { Spill } from '../throwing/catalog';
+import { coverAt } from '../core/weather';
 import { quality } from '../graphics/quality';
+import { BRIDGE, wrap } from '../world/road';
 import type { ItemSystem } from '../throwing/items';
 import { topline } from '../vehicles/shape';
 import { MAX_SPLATS, type Vehicle } from '../vehicles/vehicle';
@@ -117,6 +119,16 @@ export class Effects implements System {
       for (let i = 0; i < 34; i++) this.sparks.add(p.x + rnd(0.2), p.y + 0.1, p.z + rnd(0.2), vx * 0.6 + rnd(4.5), 1 + r() * 4, vz * 0.6 + rnd(4.5), 0.3 + r() * 0.6);
       if (!v) this.marks.dry.add(p.x, p.z, radius * 2.3, 0x0b0908);
     });
+    on.on('oilSpilt', ({ point: p, radius }) => {
+      // A pool has a dark middle and a thin edge, so it takes a few splashes on top of one another.
+      this.marks.wet.add(p.x, p.z, radius * 0.9, 0x0a0805, radius * 2.7, 1.2);
+      for (let i = 0; i < 3; i++) { const a = r() * 6.28; this.marks.wet.add(p.x + Math.cos(a) * radius * 0.55, p.z + Math.sin(a) * radius * 0.55, radius * 0.4, 0x0a0805, radius * (1.2 + r() * 0.6), 1.6); }
+    });
+    on.on('tyreBurst', ({ vehicle: v, point: p }) => {
+      const vx = v.velocity.x, vz = v.velocity.z;
+      for (let i = 0; i < 7; i++) this.smoke.add({ x: p.x + rnd(0.1), y: 0.15, z: p.z + rnd(0.1), vx: vx * 0.6 + rnd(2.4), vy: 0.5 + r(), vz: vz * 0.6 + rnd(2.4), size: 0.14, grow: 1.6, life: 0.6 + r() * 0.7, color: 0xb9b6b0, alpha: 0.3 }, r);
+      for (let i = 0; i < 12; i++) this.bits.add(p.x + rnd(0.1), 0.12, p.z + rnd(0.1), vx * 0.8 + rnd(3.5), 0.8 + r() * 3.5, vz * 0.8 + rnd(3.5), 0.012 + r() * r() * 0.07, 60, 0x0d0d0e, r);
+    });
     on.on('fart', ({ position, seconds }) => { this.wind.at.copy(position); this.wind.t = 0; this.wind.seconds = seconds; });
   }
 
@@ -144,7 +156,7 @@ export class Effects implements System {
     // A replay sends the same blow again.
     if (v.splats.some((q) => q.color === s.color && Math.hypot(q.x - x, q.y - y, q.z - z) < 0.2)) return;
     if (v.splats.length >= MAX_SPLATS) v.splats.shift();
-    v.splats.push({ x, y, z, radius, color: s.color, wet: s.kind === 'powder' ? 0 : s.kind === 'paint' ? 1 : 0.7 });
+    v.splats.push({ x, y, z, radius, color: s.color, wet: s.kind === 'powder' ? 0 : s.kind === 'paint' || s.kind === 'oil' ? 1 : 0.7 });
   }
 
   /** A container gives way. */
@@ -186,10 +198,15 @@ export class Effects implements System {
       this.shards.bounds(lo, hi);
       this.surfaces.use(ctx.vehicles, lo, hi);
       for (const c of [this.glass, this.bits, this.wet, this.shards]) c.update(dt, this.surfaces);
-      this.sparks.update(dt, ctx.camera.position); this.marks.update(dt, ctx.vehicles);
+      this.sparks.update(dt, ctx.camera.position); this.marks.update(dt, ctx.vehicles, (x, z) => this.dry(ctx, x, z));
     }
     this.items?.rubble.sync();
     this.smoke.update(dt, ctx.time, ctx.camera);
+  }
+
+  /** Is the road dry and bare here? Under the bridge it always is. */
+  private dry({ weather }: GameContext, x: number, z: number): boolean {
+    return Math.abs(wrap(z)) < BRIDGE.halfWidth - 1 || (weather.wet < 0.4 && coverAt(weather, x) < 0.15);
   }
 
   /** Steady sources, 40 times a second: tyres, radiators, leaks, extinguishers. */
@@ -214,7 +231,9 @@ export class Effects implements System {
     for (const v of ctx.vehicles) {
       const vx = v.velocity.x, vz = v.velocity.z;
       for (const w of v.wheels) if (w.attached && w.slip > 3.5 && w.pos.y < v.spec.wheelRadius + 0.15 && r() < Math.min(1, w.slip / 14))
-        this.smoke.add({ x: w.pos.x + rnd(0.1), y: 0.14, z: w.pos.z + rnd(0.1), vx: vx * 0.3 + rnd(0.7), vy: 0.35 + r() * 0.5, vz: vz * 0.3 + rnd(0.7), size: 0.18 + r() * 0.12, grow: 1.35, life: 1.1 + r() * 2.2, color: 0xd6d7d9, alpha: Math.min(0.34, 0.05 + w.slip * 0.014), rise: 0.35 }, r);
+        // Rubber smokes on a dry road. Else it is water or snow that a sliding wheel throws up.
+        if (!this.dry(ctx, w.pos.x, w.pos.z)) this.smoke.add({ x: w.pos.x + rnd(0.15), y: 0.1, z: w.pos.z + rnd(0.15), vx: vx * 0.55 + rnd(1.4), vy: 0.5 + r() * 1.1, vz: vz * 0.55 + rnd(1.4), size: 0.1 + r() * 0.1, grow: 1.5, life: 0.35 + r() * 0.5, color: ctx.weather.snow ? 0xe6eaf0 : 0xc3c8cd, alpha: Math.min(0.3, 0.06 + w.slip * 0.012), rise: -1.2 }, r);
+        else this.smoke.add({ x: w.pos.x + rnd(0.1), y: 0.14, z: w.pos.z + rnd(0.1), vx: vx * 0.3 + rnd(0.7), vy: 0.35 + r() * 0.5, vz: vz * 0.3 + rnd(0.7), size: 0.18 + r() * 0.12, grow: 1.35, life: 1.1 + r() * 2.2, color: 0xd6d7d9, alpha: Math.min(0.34, 0.05 + w.slip * 0.014), rise: 0.35 }, r);
       if (v.speed > 4 && r() < 0.5) for (const c of [this.glass, this.bits]) c.stir(v.position.x, v.position.z, v.spec.width * 0.5, vx, vz, r);
       if (v.engineAlive || v.spec.crewless) continue;
       const age = (this.leaking.get(v) ?? 0) + 1 / 40;

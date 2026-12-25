@@ -20,6 +20,8 @@ export interface Mind {
   readonly rush: Vector3;
   /** Game time the airbag in front of them went off, or -1. */
   readonly airbagAt: number;
+  /** The car has a flat tyre. */
+  readonly lame?: boolean;
   /** Seconds stuck in a jam, long enough of which makes people get out. */
   readonly waiting: number;
   readonly distracted: boolean;
@@ -33,7 +35,9 @@ export interface Mind {
 /** How somebody passes the time in a car they do not drive. */
 export type Pastime = 'road' | 'window' | 'chat' | 'phone' | 'doze' | 'film';
 /** What their hands do. */
-export type Hands = 'lap' | 'phone' | 'film' | 'point' | 'handle' | 'dash' | 'head';
+export type Hands = 'lap' | 'phone' | 'film' | 'point' | 'handle' | 'dash' | 'both' | 'seat' | 'belt' | 'head';
+/** What there is to hold on to, and how often it is chosen: the handle over the door, one hand or both against what is in front, the cushion, the belt. */
+const HOLDS: [Hands, number][] = [['handle', 0.34], ['dash', 0.22], ['seat', 0.22], ['belt', 0.14], ['both', 0.08]];
 
 /** Seconds each pastime lasts at least, and how much longer at most; then how often it is chosen. */
 const LASTS: Record<Pastime, [number, number, number]> = { road: [3, 6, 0.24], window: [4, 9, 0.22], chat: [6, 14, 0.3], phone: [6, 20, 0.24], doze: [0, 0, 0], film: [4, 6, 0] };
@@ -74,16 +78,18 @@ export class Rider implements Mind {
   private turn = 0; private glanceUntil = 0;
   /** Heads stay turned towards a crash until then. */
   private stareUntil = 0;
-  private clingUntil = 0;
+  private clingFrom = 0; private clingUntil = 0;
   private crashedAt = -1;
   private wander: number;
+  /** How long a blow leaves them dazed, next to the driver. */
+  private shaken: number;
   private stare = new Vector3(); private seen = new Vector3(); private mate = new Vector3();
 
   /** `random` is their own, so that taking passengers along does not change the traffic a seed gives. */
   constructor(readonly driver: DriverBrain, readonly place: Place, private random: () => number) {
     const r = random;
     this.traits = { reaction: 0.4 + 0.9 * r() * r(), nerve: r(), attention: 0.2 + 0.8 * r() };
-    this.wander = r() * 100;
+    this.wander = r() * 100; this.shaken = 0.6 + 0.9 * r();
     this.pastime = r() < ASLEEP ? 'doze' : 'road';
     this.until = r() * 5;
   }
@@ -109,7 +115,7 @@ export class Rider implements Mind {
     if (ctx.time > this.lastHit + 0.8 && this.random() < 0.8) this.cry?.(severity > 2.5 ? 'groan' : 'scream', 0.7);
     this.lastHit = ctx.time;
     this.wake(); this.mood = 'brace'; this.fright = null;
-    this.stunUntil = Math.max(this.stunUntil, ctx.time + Math.min(5, 0.35 + severity * 0.3));
+    this.stunUntil = Math.max(this.stunUntil, ctx.time + Math.min(5, (0.35 + severity * 0.3) * this.shaken));
   }
 
   private wake(): void { if (this.pastime === 'doze' || this.pastime === 'phone') { this.pastime = 'road'; this.until = 0; } }
@@ -137,7 +143,9 @@ export class Rider implements Mind {
     if (this.absent || this.car.crashed) return;
     if (this.asleep) this.cry?.('gasp', 0.4);
     this.wake();
-    this.clingUntil = ctx.time + 1.6 + 1.5 * (1 - this.traits.nerve);
+    // It takes everyone their own moment to grab something.
+    if (ctx.time > this.clingUntil) this.clingFrom = ctx.time + 0.08 + 0.5 * this.traits.reaction * this.random();
+    this.clingUntil = ctx.time + 1.6 + 1.5 * (1 - this.traits.nerve) + 0.8 * this.random();
     if (this.mood === 'calm') this.mood = 'alert';
     if (at && !this.fright) { this.stare.copy(at); this.stareUntil = Math.max(this.stareUntil, ctx.time + 1.2); }
   }
@@ -157,6 +165,7 @@ export class Rider implements Mind {
     const v = this.car, t = ctx.time;
     this.feel(ctx);
     this.talks = this.heard = false; this.glance = null;
+    if (!this.holding) this.held = null;
     if (this.absent) return;
     const near = mate ? (mate.out ? this.mate.copy(mate.position).setY(mate.position.y + 1.3) : headOf(v, mate.place, this.mate)) : null;
     if (v.alight > 0.05 && this.injury < 1 && !this.dazed(ctx)) { this.scorch(ctx, near); return; }
@@ -170,7 +179,7 @@ export class Rider implements Mind {
       this.hands = !f.acted ? 'lap' : this.traits.nerve > 0.5 && f.hit - t > 0.45 ? 'point' : this.cling;
       return;
     }
-    const { steering } = this.driver, held = steering !== 'none' || t < this.clingUntil;
+    const { steering } = this.driver, held = t > this.clingFrom && (t < this.clingUntil || (steering !== 'none' && this.holding));
     this.stamp += ((steering === 'brake' ? 1 : 0) - this.stamp) * Math.min(1, dt * 6);
     this.hands = held ? this.cling : 'lap';
     if (t < this.stareUntil) {
@@ -192,8 +201,21 @@ export class Rider implements Mind {
   }
   private screamAt = 0;
 
-  /** Whatever there is to hold on to. */
-  private get cling(): Hands { return this.place.index === 1 && this.traits.reaction % 0.1 < 0.06 ? 'handle' : 'dash'; }
+  /** Whatever they have got hold of. They choose anew each time, and rather something else than whoever sits beside them. */
+  private get cling(): Hands {
+    if (!this.held) {
+      const taken = this.mates.map((m) => m.held);
+      let k = this.random() * HOLDS.reduce((s, [h, odds]) => s + (taken.includes(h) ? 0.15 : 1) * odds, 0);
+      this.held = 'handle';
+      for (const [h, odds] of HOLDS) if ((k -= (taken.includes(h) ? 0.15 : 1) * odds) < 0) { this.held = h; break; }
+    }
+    return this.held;
+  }
+  private held: Hands | null = null;
+  /** The other passengers. */
+  mates: readonly Rider[] = [];
+  /** Holding on to something. */
+  get holding(): boolean { return this.held !== null && this.hands === this.held; }
 
   /** Nothing is wrong. */
   private idle(ctx: GameContext, near: Vector3 | null): void {
@@ -230,7 +252,7 @@ export class Rider implements Mind {
     if (this.dazed(ctx)) { this.gaze = null; return; }
     const moving = this.car.speed > 4;
     this.mood = moving ? 'panic' : this.injury > 0.45 ? 'stunned' : 'alert';
-    this.hands = moving ? this.cling : this.injury > 0.12 ? 'head' : 'lap';
+    this.hands = moving ? this.cling : this.injury > 0.12 && this.wander % 2 < 1 ? 'head' : 'lap';
     const s = (t - this.stunUntil + this.wander) % 7;
     // Is the driver all right?
     if (moving) this.gaze = null; else if (near && (t - this.stunUntil < 2.2 || s < 2)) { this.gaze = near; this.talks = this.injury < 0.4 && s % 1.6 < 1; } else this.gaze = s < 4.5 ? null : this.car.toWorld(this.place.side * 9, 1.2, 4 * Math.sin(this.wander), this.seen);
@@ -242,6 +264,6 @@ export class Rider implements Mind {
     if (!v.crashed || dv < 3 || this.absent) return;
     const beside = Math.max(0, this.rush.dot(A.set(this.place.side, 0, 0).transformDirection(v.matrix))) / dv;
     this.injury = Math.max(this.injury, clamp(((dv - 3.5) / 16) * (0.9 + 0.4 * beside), 0, 1));
-    this.stunUntil = Math.max(this.stunUntil, ctx.time + Math.min(5, dv * 0.22));
+    this.stunUntil = Math.max(this.stunUntil, ctx.time + Math.min(5, dv * 0.22 * this.shaken));
   }
 }

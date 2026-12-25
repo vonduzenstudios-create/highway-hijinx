@@ -10,6 +10,8 @@ import { MOST } from './lampGlsl';
 
 /** What the weather looks like. The picture's light belongs to `Graphics`; this looks after the lamps and all that falls and splashes. */
 export class WeatherSystem implements System {
+  /** Seconds of the picture, which run on while the game stands still for the replay. */
+  private clock = 0;
   private halos!: Halos; private falling!: Falling; private spray!: Spray;
 
   constructor(private gfx: Graphics) {}
@@ -32,10 +34,11 @@ export class WeatherSystem implements System {
   /** Runs last of all that is seen, once cars and camera are where the picture has them. */
   render(ctx: GameContext, dt = 0): void {
     const { camera, weather, vehicles } = ctx, { position } = camera, { density } = ctx.scene.fog as FogExp2;
-    air[AIR.time] = ctx.time % 600;
-    this.gfx.lamps.update(ctx.vehicles, position, ctx.time);
-    this.halos.update(vehicles, position, ctx.time, density);
+    air[AIR.time] = (this.clock += dt) % 600;
+    this.gfx.lamps.update(ctx.vehicles, position, this.clock);
+    this.halos.update(vehicles, position, this.clock, density);
+    air[AIR.within] = this.gfx.mirrors?.car ? 1 : 0;
     this.falling.thick = density; this.falling.update(weather, camera, this.gfx.post.drawn.h, dt, this.gfx.mirrors?.car ?? null);
-    this.spray.update(weather, vehicles, position, ctx.time, density);
+    this.spray.update(weather, vehicles, position, this.clock, density);
   }
 }

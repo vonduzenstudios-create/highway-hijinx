@@ -1,0 +1,119 @@
+import { Vector3 } from 'three';
+import type { GameContext, System } from '../core/context';
+import { MAX_SPLATS, type Vehicle } from '../vehicles/vehicle';
+import type { Spill } from './catalog';
+import type { Item } from './item';
+import { STRIP } from './props';
+
+/** Oil on the road: where, and how wide. */
+export interface Slick { at: Vector3; radius: number; age: number }
+
+/** Puddles at most. The oldest goes first. */
+const MOST = 40;
+/** Grip left on oil, as a share of that on dry road: about what tyres have been measured to hold. */
+const OILY = 0.17;
+/** How fast an oily tyre wipes itself clean on dry road, share of its grip each second. */
+const DRIES = 0.75;
+/** A pool is this wide for a litre, metres, and grows with the root of the volume. */
+const SPREAD = 0.42;
+const P = new Vector3(), L = new Vector3();
+
+/**
+ * What some thrown things do beyond hitting hard: oil takes the grip off tyres, spikes burst them, and a big spill
+ * covers the windscreens of every car around. Runs without a screen; what it looks like is up to `Effects`.
+ */
+export class Tricks implements System {
+  readonly slicks: Slick[] = [];
+  private leaks: { item: Item; left: number; owed: number }[] = [];
+
+  init(ctx: GameContext): void {
+    ctx.events.on('itemBroke', ({ item, point, velocity }) => {
+      const { oil, spill } = item.def;
+      if (oil) this.gush(ctx, item, velocity, oil);
+      if (spill?.reach) this.shower(ctx, point, spill, spill.reach);
+    });
+  }
+
+  /** The drum gives way: most comes out at once, thrown forward, and the rest while it rolls on. */
+  private gush(ctx: GameContext, item: Item, velocity: Vector3, litres: number): void {
+    const p = item.position, s = Math.hypot(velocity.x, velocity.z) || 1, x = velocity.x / s, z = velocity.z / s, far = Math.min(4, 0.6 + s * 0.16);
+    for (const [along, share] of [[0, 0.28], [far * 0.5, 0.18], [far, 0.12]]) this.pool(ctx, P.set(p.x + x * along + (ctx.random() - 0.5) * 0.8, 0, p.z + z * along), litres * share);
+    this.leaks.push({ item, left: litres * 0.42, owed: 0 });
+  }
+
+  /** Oil on the road at a point. Running into a pool that is there makes that one bigger. */
+  pool(ctx: GameContext, at: Vector3, litres: number): void {
+    // The median barrier stops it.
+    const x = (Math.sign(at.x) || 1) * Math.max(0.5, Math.abs(at.x)), near = this.slicks.find((q) => Math.hypot(q.at.x - x, q.at.z - at.z) < q.radius * 0.35);
+    if (near) { near.radius = Math.min(3.2, Math.hypot(near.radius, SPREAD * Math.sqrt(litres))); return; }
+    if (this.slicks.length >= MOST) this.slicks.shift();
+    const q = { at: new Vector3(x, 0, at.z), radius: SPREAD * Math.sqrt(litres), age: 0 };
+    this.slicks.push(q);
+    ctx.events.emit('oilSpilt', { point: q.at, radius: q.radius });
+  }
+
+  /** What was in it comes down over everything near by, most of all over the windscreens in front of it. */
+  private shower(ctx: GameContext, at: Vector3, spill: Spill, reach: number): void {
+    const r = ctx.random;
+    for (const v of ctx.vehicles) {
+      v.toLocal(at, L);
+      const s = v.spec, gap = Math.hypot(Math.max(0, Math.abs(L.x) - s.width / 2), Math.max(0, Math.abs(L.z) - s.length / 2));
+      if (gap > reach || Math.abs(L.y) > 4) continue;
+      const k = 1 - 0.75 * (gap / reach);
+      // From ahead or above it lands on the glass, from the side on the doors, from behind on the boot.
+      const glass = L.z > s.roofFront - 0.6, x = Math.max(-s.width / 2, Math.min(s.width / 2, L.x));
+      if (v.splats.length >= MAX_SPLATS) v.splats.shift();
+      v.splats.push(glass ? { x: x * 0.5, y: (s.cowlY + s.height) / 2, z: (s.cowl + s.roofFront) / 2, radius: (0.55 + 0.4 * r()) * k + 0.15, color: spill.color, wet: 0.8 }
+        : { x, y: s.beltY, z: Math.max(-s.length / 2, Math.min(s.length / 2, L.z)), radius: (0.5 + 0.4 * r()) * k + 0.15, color: spill.color, wet: 0.8 });
+    }
+  }
+
+  postStep(ctx: GameContext, dt: number): void {
+    for (const l of this.leaks) {
+      l.owed += dt;
+      if (l.owed < 0.09 || l.item.position.y > 1.3) continue;
+      const out = Math.min(l.left, 14 * l.owed + 0.02 * l.left); l.owed = 0; l.left -= out;
+      this.pool(ctx, l.item.position, out);
+    }
+    this.leaks = this.leaks.filter((l) => l.left > 0.4 && ctx.items.includes(l.item));
+    for (const s of this.slicks) s.age += dt;
+    for (const v of ctx.vehicles) this.tyres(ctx, v, dt);
+  }
+
+  /** What the tyres of one car roll over. */
+  private tyres(ctx: GameContext, v: Vehicle, dt: number): void {
+    const oily = this.slicks.some((s) => Math.abs(s.at.x - v.position.x) < s.radius + 3 && Math.abs(s.at.z - v.position.z) < s.radius + 4 + v.speed * dt);
+    for (const w of v.wheels) {
+      if (!w.attached) continue;
+      if (oily && w.pos.y < v.spec.wheelRadius + 0.12) for (const s of this.slicks) {
+        // Between two steps a fast wheel travels half a metre, so look back along its way.
+        const x = w.pos.x - s.at.x, z = w.pos.z - s.at.z, u = v.velocity.x * dt, q = v.velocity.z * dt, l = u * u + q * q, t = l ? Math.max(0, Math.min(1, (x * u + z * q) / l)) : 0;
+        // It takes a moment to spread.
+        if (Math.hypot(x - u * t, z - q * t) < s.radius * Math.min(1, 0.45 + s.age * 0.6)) { w.hold = OILY; break; }
+      }
+      if (w.hold < 1) w.hold = Math.min(1, w.hold + dt * DRIES * Math.min(1, v.speed / 8));
+      if (w.flat && w.flat < 1) w.flat = Math.min(1, w.flat + dt * 1.6);
+    }
+    for (const it of ctx.items) if (it.def.spikes && it.position.y < 0.6 && Math.abs(it.position.z - v.position.z) < 6 && Math.abs(it.position.x - v.position.x) < 5) this.puncture(ctx, it, v, dt);
+  }
+
+  private puncture(ctx: GameContext, it: Item, v: Vehicle, dt: number): void {
+    const r = it.object.matrix.makeRotationFromQuaternion(it.object.quaternion).elements;
+    for (const w of v.wheels) {
+      if (!w.attached || w.flat || w.pos.y > v.spec.wheelRadius + 0.25) continue;
+      const x = w.pos.x - it.position.x, y = w.pos.y - v.spec.wheelRadius - it.position.y, z = w.pos.z - it.position.z;
+      const across = x * r[8] + y * r[9] + z * r[10], along = x * r[0] + y * r[1] + z * r[2];
+      const ux = v.velocity.x - it.velocity.x, uz = v.velocity.z - it.velocity.z, moved = (ux * r[8] + uz * r[10]) * dt, far = (ux * r[0] + uz * r[2]) * dt;
+      // Did the tread pass over the mat during this step?
+      const from = across - moved, lo = Math.min(across, from), hi = Math.max(across, from);
+      if (lo > STRIP.wide + 0.05 || hi < -STRIP.wide - 0.05 || Math.abs(along - far / 2) > STRIP.long + 0.08) continue;
+      w.flat = 0.15;
+      ctx.events.emit('tyreBurst', { vehicle: v, point: w.pos });
+    }
+  }
+
+  clear(ctx: GameContext): void {
+    this.slicks.length = this.leaks.length = 0;
+    for (const v of ctx.vehicles) for (const w of v.wheels) { w.hold = 1; w.flat = 0; }
+  }
+}

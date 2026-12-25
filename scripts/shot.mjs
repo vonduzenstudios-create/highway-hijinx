@@ -63,6 +63,13 @@ const SCENES = {
   blaze: 'const p = torch(); go(1.1); watch(p, 2.6, 1.5, 3.4)',
   roll: 'const p = torch(); until(() => p.state === "douse" && p.time > 1.8); watch(p, 2.2, 1.7, 2.9)',
   sooty: 'const p = torch(); until(() => p.state === "foot" && p.fume > 0); go(1.2); watch(p, 1.0, 1.6, 2.3)',
+  // Things that do more than hit: oil from a drum, a load over the windscreens, spikes, somebody who is not somebody, a big ball, a piano.
+  oil: 'lob("oil-drum"); go(2.2); still(new V(-14.5, 5.5, -8), new V(-8, 0, -26))',
+  potty: 'go(1); const v = pick(); drop("porta-potty", v, 0.9, 0.5, 4); go(0.35); follow(v, 3.4, 2.1, 6.2)',
+  spikes: 'go(1); const v = pick(); put("spike-strip", v.toWorld(0, 0.05, 12)); go(1.5); follow(v, 3.6, 0.9, 4.6)',
+  mannequin: 'lob("mannequin", 0.5); go(1.5); const i = ctx.items.find((q) => q.def.id === "mannequin") ?? ctx.items[0]; still(i.position.clone().add(new V(-2.4, 1.6, 4)), i.position)',
+  beach: 'lob("beach-ball"); go(2.6); const i = ctx.items.find((q) => q.def.id === "beach-ball"); still(i.position.clone().add(new V(-5, 2, 8)), i.position)',
+  piano: 'go(1); const v = pick(); drop("piano", v, 0.9, 0.8, 6); go(0.42); follow(v, 3.8, 2.4, 6)',
   // A minute of throwing everything at the road: looks for blow-ups.
   soak: 'for (let i = 0; i < 60; i++) { game.player.select(i % game.catalog.length); game.player.yaw = Math.sin(i) * 0.35; game.player.pitch = -0.35 - (i % 5) * 0.08; ctx.camera.rotation.set(game.player.pitch, game.player.yaw, 0, "YXZ"); ctx.camera.updateMatrixWorld(); game.player.throw(ctx, 0.6 + (i % 4) * 0.13); go(1); }',
   wall: 'go(1); const v = pick(); go(0.2); v.place(-10, v.position.z, 0.9, 27); go(1.2); follow(v, 3.6, 2.2, 4.6)',
@@ -121,6 +128,14 @@ for (const name of want.length ? want : ['view']) {
     };
     const still = (at, look) => { cam = () => { ctx.camera.position.copy(at); ctx.camera.lookAt(look); ctx.camera.children.forEach((c) => (c.visible = false)); }; };
     const bomb = (ahead = 0.9) => { go(1); const v = pick(); drop('molotov', v, ahead, 0.3, 6); return v; };
+    const find = (id) => game.catalog.find((d) => d.id === id);
+    /** Lays a thing on the road. */
+    const put = (id, at, turn = 0) => { const i = game.items.spawn(ctx, find(id), at, ctx.camera.quaternion.clone().setFromAxisAngle(new V(0, 1, 0), turn), new V(), new V()); i.airborne = false; ctx.events.emit('itemThrown', { item: i }); return i; };
+    /** Throws a thing the way the player does, `power` 0 to 1, down at the lanes that come towards the bridge. */
+    const lob = (id, power = 0.55, yaw = 0.3, pitch = -0.5) => {
+      go(2); const p = game.player; p.select(game.catalog.findIndex((d) => d.id === id)); p.yaw = yaw; p.pitch = pitch;
+      ctx.camera.rotation.set(pitch, yaw, 0, 'YXZ'); ctx.camera.updateMatrixWorld(); p.throw(ctx, power);
+    };
     const torch = () => {
       go(0.5); const v = pick(); v.pilot = 'player'; for (const w of [1, 2, 3]) game.traffic.closed.add(w);
       for (const c of ctx.vehicles) if (c !== v && c.dir > 0) c.place(c.position.x, c.position.z + 400, 0, 25);

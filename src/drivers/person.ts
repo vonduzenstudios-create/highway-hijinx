@@ -6,6 +6,7 @@ import { Cabin, thrownFrom, wayOut } from './eject';
 import type { Look } from './people/face';
 import { Ragdoll, type Block } from './people/ragdoll';
 import { doorOf, doorStuck, openDoor, placesIn, type Place } from './places';
+import { Flinch } from './flinch';
 import type { Mind } from './rider';
 
 /** Everyone who can turn up in a car, in the order the asset files load, and how likely they are to wear glasses. */
@@ -53,6 +54,8 @@ export interface Scene {
   ejectOdds: number;
   /** Burning petrol, on the road and on cars. */
   fires: readonly Blaze[];
+  /** Oil on the road. */
+  slicks: readonly { at: Vector3; radius: number }[];
 }
 
 /** Burning petrol: where, how wide, and how hot, 0..1. `car` is the one it burns on, if any. */
@@ -192,12 +195,14 @@ export class Person {
   readonly glasses: number;
   readonly tint: number;
 
+  /** What fright does to their body while they sit in the car. */
+  readonly flinch: Flinch;
   /** What the driver does with a passenger to talk to: the glance to the side, and whether they are speaking. */
   aside: Vector3 | null = null; talking = false;
 
   /** `cast` is a row of CAST, or OFFICER. `mate` is the driver, for someone who comes along. */
   constructor(readonly brain: Mind, readonly cast: number, random: () => number, readonly place: Place = placesIn(brain.car.spec)[0], readonly mate: Person | null = null) {
-    this.quirk = random(); this.pitch = castOf(cast)[1] === 'f' ? 180 + 60 * random() : 95 + 45 * random();
+    this.quirk = random(); this.flinch = new Flinch(this.quirk); this.pitch = castOf(cast)[1] === 'f' ? 180 + 60 * random() : 95 + 45 * random();
     // Older people more often, and people in cars with airbags, where they make the better picture.
     const [, sex, odds] = castOf(cast), r = (this.quirk * 7919) % 1, bags = (brain.car as { airbags?: boolean }).airbags !== false, k = (this.quirk * 104729) % 1;
     this.tint = Math.floor(this.quirk * 1e6) % 97;
@@ -222,7 +227,9 @@ export class Person {
       if (kind === 'scream' || kind === 'panic') this.screamUntil = ctx.time + seconds + 0.3;
     };
     switch (this.state) {
-      case 'seat': if (!this.hurled(ctx, scene, dt)) this.seated(ctx, scene); break;
+      case 'seat':
+        this.flinch.step(ctx.time, { nerve: this.brain.traits.nerve, driving: !this.place.index, dread: this.brain.dread(ctx), busy: this.brain.steering === 'swerve', limp: !this.conscious, dazed: this.brain.dazed(ctx) });
+        if (!this.hurled(ctx, scene, dt)) this.seated(ctx, scene); break;
       case 'exit': this.exiting(ctx, scene); break;
       case 'foot': this.onFoot(ctx, scene, dt); break;
       case 'fallen': this.lying(ctx, scene, dt); break;
@@ -351,7 +358,7 @@ export class Person {
   private seated(ctx: GameContext, scene: Scene): void {
     const v = this.car, t = ctx.time, [x, y, z] = this.place.seat;
     v.toWorld(x, y + 0.7, z, this.position);
-    const hot = v.alight > 0.2, stuck = hot ? v.speed < (this.leaveAt < Infinity ? 2.2 : 0.8) : v.crashed ? v.speed < 0.4 : this.brain.waiting > 14 + 20 * this.quirk && this.quirk < 0.45;
+    const hot = v.alight > 0.2, stuck = hot ? v.speed < (this.leaveAt < Infinity ? 2.2 : 0.8) : v.crashed || (this.mate?.brain ?? this.brain).lame ? v.speed < 0.4 : this.brain.waiting > 14 + 20 * this.quirk && this.quirk < 0.45;
     // Officers stay in as long as the car can still chase somebody.
     if (!stuck || (v.pilot === 'police' && v.engineAlive) || !this.conscious || this.brain.dazed(ctx)) { this.leaveAt = Infinity; return; }
     if (this.leaveAt === Infinity) { this.leaveAt = t + 0.9 + 3.2 * this.quirk + this.brain.injury * 5; return; }
@@ -471,6 +478,18 @@ export class Person {
     else this.begin(ctx, scene, 'refuge');
   }
 
+  /** Feet on oil: the faster they go, the sooner they are flat on their back. */
+  private slips(ctx: GameContext, scene: Scene): boolean {
+    const v = this.velocity, s = Math.hypot(v.x, v.z), p = this.position;
+    if (s < 0.5 || ctx.time < this.surefooted || !scene.slicks.some((q) => Math.hypot(q.at.x - p.x, q.at.z - p.z) < q.radius)) return false;
+    this.surefooted = ctx.time + 0.4;
+    if (ctx.random() > 0.12 + 0.2 * s) return false;
+    this.surefooted = ctx.time + 9;
+    this.knock(ctx, e.copy(v).multiplyScalar(1.15).setY(0.9), 0.25);
+    return true;
+  }
+  private surefooted = 0;
+
   /** The player ran: people nearby shout and point. */
   alarm(ctx: GameContext, scene: Scene): void {
     if (this.state === 'foot' && this.act !== 'cower' && this.act !== 'blaze' && scene.culprit && this.brain.traits.nerve > 0.15) this.begin(ctx, scene, 'rant');
@@ -479,6 +498,7 @@ export class Person {
   private onFoot(ctx: GameContext, scene: Scene, dt: number): void {
     const p = this.position, t = ctx.time, hurt = this.brain.injury > 0.35;
     if (this.struck(ctx, scene)) return;
+    if (this.slips(ctx, scene)) return;
     const mad = this.burning;
     if (mad && this.act !== 'blaze') { this.begin(ctx, scene, 'blaze'); this.dodge = 0; }
 

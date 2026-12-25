@@ -29,12 +29,12 @@ export function makeSky(map: Texture): Mesh<SphereGeometry, ShaderMaterial> {
       /** Points of light about a pixel wide, whatever the lens. */
       vec3 hhStars(vec3 d) {
         vec3 a = abs(d); vec2 q = a.y > a.x && a.y > a.z ? d.xz / a.y : a.x > a.z ? d.yz / a.x + 5. : d.xy / a.z + 11.;
-        vec3 sum = vec3(0.); float px = clamp(length(fwidth(d)) * .75, .0006, .004);
+        vec3 sum = vec3(0.); float px = clamp(length(fwidth(d)) * .55, .0005, .003);
         for (int k = 0; k < 2; k++) {
           float n = k == 0 ? 34. : 71.; vec2 c = floor(q * n), f = fract(q * n);
           float r = hhStar(vec3(c, float(k))), size = px * n;
           vec2 at = vec2(hhStar(vec3(c, 3.)), hhStar(vec3(c, 7.))) * .7 + .15, o = f - at;
-          float bright = pow(r, k == 0 ? 14. : 7.);
+          float bright = r < (k == 0 ? .75 : .82) ? 0. : pow((r - .7) / .3, k == 0 ? 9. : 6.) * (k == 0 ? 1. : .45);
           sum += mix(vec3(1., .82, .62), vec3(.72, .85, 1.), hhStar(vec3(c, 9.))) * bright * exp(-dot(o, o) / (size * size));
         }
         return sum;

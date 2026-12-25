@@ -73,13 +73,15 @@ export function worldMaterial(key: string, maps: Record<string, Surface>, body: 
     sh.fragmentShader = sh.fragmentShader.replace('#include <common>', `#include <common>\n${HEAD}\n${GROUND_HEAD}\n${decl}\n${opts.extra ?? ''}`)
       .replace('#include <map_fragment>', /* glsl */ `
         vec3 p = vHhP, N = normalize(vHhN), T, B; vec2 uv; hhAxes(N, p, uv, T, B);
-        float hhPx = max(length(dFdx(p)), length(dFdy(p))), hhMetal = metalness, hhDip = 0.; vec3 hhOwn = vec3(0.); Surf s;
+        float hhPx = max(length(dFdx(p)), length(dFdy(p))), hhMetal = metalness, hhDip = 0., hhMirror = 0.; vec3 hhOwn = vec3(0.); Surf s;
         ${body}
         ${ground(kind)}
         diffuseColor.rgb = max(s.c, 0.);`)
       .replace('#include <roughnessmap_fragment>', 'float roughnessFactor = clamp(s.r, .04, 1.);')
       .replace('#include <metalnessmap_fragment>', 'float metalnessFactor = hhMetal;')
       .replace('#include <emissivemap_fragment>', 'totalEmissiveRadiance += hhOwn;')
+      // Post reads there how much it mirrors.
+      .replace('#include <opaque_fragment>', '#include <opaque_fragment>\n#ifndef HH_SIMPLE\n gl_FragColor.a = 1. - hhMirror;\n#endif')
       .replace('#include <normal_fragment_maps>', `normal = normalize((viewMatrix * vec4(normalize(N + (T * s.n.x + B * s.n.y) * ${f(opts.bump ?? 1)}), 0.)).xyz);`);
   };
   m.customProgramCacheKey = () => `world-${key}`;

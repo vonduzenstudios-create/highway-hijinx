@@ -81,7 +81,7 @@ float hhBeside(vec3 w, int row, vec3 to) {
     // Seen from where the light has passed half the height of the car.
     vec2 q = w.xz + to.xz / max(.25, to.y) * b.z * .5 - a.xy; q = abs(vec2(dot(q, vec2(a.w, -a.z)), dot(q, a.zw))) - b.xy;
     float e = length(max(q, 0.)) + min(max(q.x, q.y), 0.);
-    k *= 1. - (1. - smoothstep(-.45, .55, e)) * b.w * smoothstep(.6, .1, w.y);
+    k *= 1. - (1. - smoothstep(-.55, .3, e)) * b.w * smoothstep(.6, .1, w.y);
   }
   return k;
 }
@@ -94,6 +94,7 @@ export const LAMP_LIT = /* glsl */ `
     vec3 hhW = (vec4(-vViewPosition, 0.) * viewMatrix).xyz + cameraPosition; hhW -= hhBend(hhW.z);
     vec3 hhWn = (vec4(normal, 0.) * viewMatrix).xyz, hhWv = (vec4(geometryViewDir, 0.) * viewMatrix).xyz, hhTo, hhLit;
     int hhRow2 = hhSlice(hhW);
+    if (${inAir('within')} > 0. && hhShareOfStreet == 1.) { float hhOut = smoothstep(1., 1.5, length(vViewPosition)); hhShareOfStreet = mix(.22, 1., hhOut); hhShareOfBeams = mix(.1, 1., hhOut); }
     if (${inAir('street')} > 0.) for (int i = 0; i < 3; i++) {
       hhLit = hhStreet(hhW, i, hhTo);
       if (hhLit.r > .0004) { hhLit *= hhBeside(hhW, hhRow2, hhTo) * hhShareOfStreet; hhShine(hhWn, hhWv, hhTo, hhLit, hhAlbedo, hhF0, hhGloss, hhCoated, 0., reflectedLight.directDiffuse, reflectedLight.directSpecular); }

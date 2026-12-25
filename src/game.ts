@@ -1,6 +1,6 @@
 import { EventBus } from './core/events';
 import { mulberry, type GameContext, type System } from './core/context';
-import { FORECASTS, nextForecast, setWeather, weatherOf, type Forecast } from './core/weather';
+import { FORECASTS, nextForecast, setWeather, WARMTH, weatherOf, type Forecast } from './core/weather';
 import { Drive } from './drive/drive';
 import { DriverSystem } from './drivers/drivers';
 import { GameAudio } from './fx/audio';
@@ -14,11 +14,14 @@ import { RoundSystem } from './round/round';
 import { CATALOG } from './throwing/catalog';
 import { ItemSystem } from './throwing/items';
 import { LOOT } from './throwing/loot';
+import { Tricks } from './throwing/tricks';
 import { Player } from './throwing/player';
 import { WindowThrower } from './throwing/window';
 import { DamageSystem } from './vehicles/damage';
 import { HAULS } from './vehicles/rig';
 import { POLICE } from './vehicles/spec';
+import { Ledger } from './shop/ledger';
+import type { Shop } from './shop/shop';
 import { gps } from './vehicles/carMaterial';
 import { Mirrors } from './vehicles/mirrors';
 import { Traffic } from './vehicles/traffic';
@@ -52,6 +55,8 @@ export class Game {
   readonly round: RoundSystem;
   /** The player at the wheel, the last part of a round. */
   readonly drive: Drive;
+  /** Oil, spikes and splashes. After everything has moved. */
+  readonly tricks = new Tricks();
   /** Burning petrol. After everyone has moved and the camera is placed; before effects and sound, which read it. */
   readonly burning = new Burning();
   readonly effects = new Effects(this.items, this.burning);
@@ -67,6 +72,15 @@ export class Game {
   /** Everything big that can come down the road. */
   readonly hauls = HAULS;
   readonly loot = LOOT;
+  /** Adds up what every round costs other people. */
+  readonly ledger = new Ledger();
+  /** The online store. Null for scripts that have everything anyway. */
+  shop: Shop | null = null;
+  /** The end of a round, and the moment he needs things to throw. For whoever keeps his money and his things. */
+  onSettle?: (round: number, busted: boolean) => void;
+  onSupply?: () => string | void;
+  /** After every round, before the next. Returns true to hold the next one until it calls `on`. */
+  onVisit?: (on: () => void) => boolean;
   /** Run order matters: drivers decide, traffic moves, then damage reads the contacts. */
   private systems: System[];
   /** What effects and sound listen to: live events, and recorded ones during the instant replay. */
@@ -86,7 +100,7 @@ export class Game {
     const seed = opts.seed ?? (Math.random() * 1e9) | 0;
     this.dice = mulberry(seed ^ 0x5eed); this.wanted = opts.forecast ?? null; this.outside = this.wanted ?? nextForecast(this.dice, null);
     this.gfx = new Graphics(canvas, opts);
-    this.drivers.fires = this.burning.hearths; this.burning.torches = () => this.drivers.torches(); this.burning.lamps = this.damage.fires;
+    this.drivers.fires = this.burning.hearths; this.drivers.slicks = this.tricks.slicks; this.burning.torches = () => this.drivers.torches(); this.burning.lamps = this.damage.fires;
     type Wreck = ReturnType<DamageSystem['snapshot']>;
     const { damage, burning } = this, wreckage = {
       snapshot: (): [Wreck, BurningFrame] => [damage.snapshot(), burning.snapshot()],
@@ -98,22 +112,24 @@ export class Game {
     this.round = new RoundSystem({
       player: this.player, environment: this.environment, gfx: this.gfx, restart: () => this.reset(),
       traffic: this.traffic, fleet: this.traffic.fleet, items: this.items, drivers: this.drivers, wreckage, stage: this.stage,
-      wipe: () => { this.effects.clear(); this.audio.clear(); }, settle: (dt) => this.effects.render(this.ctx, dt),
+      wipe: () => { this.effects.clear(); this.audio.clear(); }, drift: (dt) => this.effects.render(this.ctx, dt),
+      settle: (round, busted) => this.onSettle?.(round, busted), supply: () => this.onSupply?.(), visit: (on) => this.onVisit?.(on) ?? false,
     });
     this.drive = this.round.drive = new Drive({ environment: this.environment, traffic: this.traffic });
     this.drive.window = this.window; this.drive.chase = this.pursuit;
     this.gfx.mirrors = this.mirrors = new Mirrors(this.gfx.scene, [this.environment, this.effects]);
     this.sky = new WeatherSystem(this.gfx);
-    this.systems = [this.environment, this.drivers, this.drive, this.traffic, this.damage, this.items, this.player, this.window, this.round, this.burning, this.effects, this.sky, this.audio];
+    this.systems = [this.environment, this.drivers, this.drive, this.traffic, this.damage, this.items, this.player, this.window, this.round, this.tricks, this.burning, this.effects, this.sky, this.audio];
     this.ctx = {
       scene: this.gfx.scene, camera: this.gfx.camera, renderer: this.gfx.renderer, events: new EventBus(), physics: new PhysicsWorld(),
       vehicles: [], items: [], time: 0, timeScale: 1, random: mulberry(seed),
-      weather: weatherOf(...FORECASTS[this.outside]),
+      weather: weatherOf(...FORECASTS[this.outside]), daylight: (take) => this.gfx.daylight(take),
     };
   }
 
   async init(): Promise<void> {
     await this.gfx.init();
+    this.ledger.listen(this.ctx.events, () => this.round.enabled);
     this.ctx.events.heardBy.push(this.stage.effects, this.stage.audio);
     const hears = (events: EventBus): GameContext => Object.create(this.ctx, { events: { value: events } });
     for (const s of this.systems) await s.init?.(s === this.effects ? hears(this.stage.effects) : s === this.audio ? hears(this.stage.audio) : this.ctx);
@@ -140,6 +156,7 @@ export class Game {
     // The world holds its breath during the instant replay, and recorded frames are drawn instead.
     const step = this.round.replaying ? this.round.replay(this.ctx, realDt) : this.simulate(realDt * this.ctx.timeScale);
     for (const s of this.systems) s.render?.(this.ctx, step, realDt);
+    if (!this.round.replaying) this.ledger.watch(this.ctx.vehicles, step);
     this.seat(realDt);
     if (draw) this.gfx.draw();
   }
@@ -148,6 +165,9 @@ export class Game {
   private seat(dt: number): void {
     const m = this.mirrors, { drive, drivers } = this, own = drive.steering && this.round.phase === 'drive';
     m.car = own ? drive.car : drivers.pointOfView;
+    const w = this.ctx.weather;
+    this.traffic.fleet.within = w.rain || w.snow || w.hail ? m.car : null;
+    this.gps.outside = WARMTH[w.kind][w.night ? 1 : 0];
     this.gps.update(m.car, own ? drive.reports.ahead : null, dt);
     // The head of whoever looks out is missing, so the body must not be seen. Nor what he holds in front of the camera.
     m.hide = [this.ctx.camera, own && quality.level !== 'low' ? null : drivers.figures?.group, own ? this.round.figure?.group : null];
@@ -173,7 +193,9 @@ export class Game {
     this.traffic.restart(this.ctx);
     this.damage.clear(this.ctx);
     this.burning.clear();
+    this.tricks.clear(this.ctx);
     this.effects.clear();
     this.audio.clear();
+    this.ledger.clear();
   }
 }
