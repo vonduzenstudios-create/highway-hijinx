@@ -44,7 +44,7 @@ const HEAD_START = 260, HESITATION = 22;
 /** Seconds of the last look at him driving off, or at the wreck. */
 const LAST_LOOK = 6;
 /** How much of a bend the player has to steer against. The rest comes for free. */
-const PULL = 0.6;
+const PULL = 0.3;
 /** From the hips to the eyes, in the car's frame. */
 const EYES = new Vector3(0, 0.665, 0.09);
 const FADE = 0.6;
@@ -222,8 +222,10 @@ export class Drive implements DriveAct, System {
     P.set(x + EYES.x + side, y + EYES.y + 0.04 * over, z + EYES.z - 0.3 * over).add(lean);
     P.y += buzz * (Math.sin(t * 61) + Math.sin(t * 97 + 1)); P.x += buzz * 0.6 * Math.sin(t * 71 + 2);
     v.deform(P.x, P.y, P.z, view.pos);
-    const cy = Math.cos(look.yaw), cp = Math.cos(look.pitch - 0.035);
-    view.look.set(Math.sin(look.yaw) * cp, Math.sin(look.pitch - 0.035), cy * cp).transformDirection(v.matrix).multiplyScalar(20).add(view.pos);
+    // Eyes stay on where the road goes while the car points across it to change lanes.
+    const off = Math.atan2(v.forward.x * v.dir, v.forward.z * v.dir), steady = off * 0.45 * smooth((v.speed - 8) / 10) * (1 - smooth((Math.abs(off) - 0.35) / 0.4)) * (1 - smooth(Math.abs(look.yaw) / 1.2));
+    const yaw = look.yaw - steady, cy = Math.cos(yaw), cp = Math.cos(look.pitch - 0.035);
+    view.look.set(Math.sin(yaw) * cp, Math.sin(look.pitch - 0.035), cy * cp).transformDirection(v.matrix).multiplyScalar(20).add(view.pos);
     view.up = (view.up ?? new Vector3()).copy(v.up);
     view.fov = 66 + 8 * smooth((v.speed - 15) / 45);
   }

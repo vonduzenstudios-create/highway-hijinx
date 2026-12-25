@@ -92,6 +92,32 @@ describe('the wheel', () => {
     expect(car.crashed).toBe(false);
   }, 30000);
 
+  for (const v of [20, 35, 50]) it(`changes lanes without swinging back, at ${v} m/s`, () => {
+    const w = wheel(1, 1, true), { car, wish } = w;
+    w.run(0.2);
+    car.place(laneX(1, 1), car.position.z, 0, v); wish.gas = v > 45;
+    w.run(1.5);
+    const x = car.position.x;
+    let back = 0;
+    wish.left = true; w.run(0.5); wish.left = false;
+    w.run(2.5, () => { back = Math.min(back, w.yaw()); });
+    expect(car.position.x - x).toBeGreaterThan(1.8);
+    expect(back).toBeGreaterThan(-0.02);
+    expect(Math.abs(car.velocity.x)).toBeLessThan(0.35);
+  });
+
+  it('still runs straight once it is bent', () => {
+    const w = wheel(1, 1, true), { car, wish } = w;
+    w.run(0.2);
+    car.place(-3.4, car.position.z, 0.14, 33); wish.gas = true;
+    w.run(6);
+    expect(car.crashed).toBe(true);
+    let least = 9, most = -9;
+    w.run(4, () => { least = Math.min(least, w.yaw()); most = Math.max(most, w.yaw()); });
+    console.log('gone', least, most, car.speed, car.position.x);
+    expect(most - least).toBeLessThan(0.06);
+  });
+
   it('leaves a wall it was driven into, and backs up', () => {
     const w = wheel(2, 1, true), { wish, car } = w;
     wish.gas = wish.left = true;
