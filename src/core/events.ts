@@ -72,6 +72,8 @@ export interface GameEvents {
   pursuit: { state: 'chase' | 'escaped' | 'caught'; units: number };
   /** The GPS in the player's car warns of police ahead. `position` is the dashboard. */
   policeReported: { position: Vector3 };
+  /** `ctx.weather` is another one now: a new round, or the player picked one in the menu. */
+  weatherChanged: Record<string, never>;
   /** The film between rounds moved on: into his room, in front of the house, to the bridge. */
   home: { place: 'room' | 'yard' | 'road' };
   /** A small noise in that film: the mouse, a chair, the bed, the doorbell, the bike. */

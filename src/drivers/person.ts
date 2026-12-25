@@ -6,6 +6,7 @@ import { Cabin, thrownFrom, wayOut } from './eject';
 import type { Look } from './people/face';
 import { Ragdoll, type Block } from './people/ragdoll';
 import { doorOf, doorStuck, openDoor, placesIn, type Place } from './places';
+import { Flinch } from './flinch';
 import type { Mind } from './rider';
 
 /** Everyone who can turn up in a car, in the order the asset files load, and how likely they are to wear glasses. */
@@ -192,12 +193,14 @@ export class Person {
   readonly glasses: number;
   readonly tint: number;
 
+  /** What fright does to their body while they sit in the car. */
+  readonly flinch: Flinch;
   /** What the driver does with a passenger to talk to: the glance to the side, and whether they are speaking. */
   aside: Vector3 | null = null; talking = false;
 
   /** `cast` is a row of CAST, or OFFICER. `mate` is the driver, for someone who comes along. */
   constructor(readonly brain: Mind, readonly cast: number, random: () => number, readonly place: Place = placesIn(brain.car.spec)[0], readonly mate: Person | null = null) {
-    this.quirk = random(); this.pitch = castOf(cast)[1] === 'f' ? 180 + 60 * random() : 95 + 45 * random();
+    this.quirk = random(); this.flinch = new Flinch(this.quirk); this.pitch = castOf(cast)[1] === 'f' ? 180 + 60 * random() : 95 + 45 * random();
     // Older people more often, and people in cars with airbags, where they make the better picture.
     const [, sex, odds] = castOf(cast), r = (this.quirk * 7919) % 1, bags = (brain.car as { airbags?: boolean }).airbags !== false, k = (this.quirk * 104729) % 1;
     this.tint = Math.floor(this.quirk * 1e6) % 97;
@@ -222,7 +225,9 @@ export class Person {
       if (kind === 'scream' || kind === 'panic') this.screamUntil = ctx.time + seconds + 0.3;
     };
     switch (this.state) {
-      case 'seat': if (!this.hurled(ctx, scene, dt)) this.seated(ctx, scene); break;
+      case 'seat':
+        this.flinch.step(ctx.time, { nerve: this.brain.traits.nerve, driving: !this.place.index, dread: this.brain.dread(ctx), busy: this.brain.steering === 'swerve', limp: !this.conscious, dazed: this.brain.dazed(ctx) });
+        if (!this.hurled(ctx, scene, dt)) this.seated(ctx, scene); break;
       case 'exit': this.exiting(ctx, scene); break;
       case 'foot': this.onFoot(ctx, scene, dt); break;
       case 'fallen': this.lying(ctx, scene, dt); break;

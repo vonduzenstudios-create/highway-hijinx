@@ -1,4 +1,5 @@
 import './style.css';
+import { isForecast } from './core/weather';
 import { Game } from './game';
 import type { Level } from './graphics/quality';
 import { Menu } from './menu/menu';
@@ -13,12 +14,17 @@ const measuring = params.has('measure'); // times the parts of the picture and s
 const scripted = manual || measuring;
 let menu: Menu | undefined;
 
+/** The setting as the game wants it. */
+const asForecast = (w: Settings['weather']) => (w === 'any' ? null : w);
 const num = (k: string) => (params.has(k) ? Number(params.get(k)) : undefined);
 
 async function boot(): Promise<void> {
   const kept = load(), asked: Level | undefined = parse(JSON.stringify({ level: params.get('level') })).level;
+  // A clear day unless asked, until every weather can be seen.
+  const sky = params.get('weather'), outside = isForecast(sky) ? sky : 'clear';
   const game = new Game($<HTMLCanvasElement>('view'), {
     seed: num('seed'), pixelRatio: num('pr'), shadowSize: num('shadow'), adaptive: !scripted, level: asked ?? (scripted ? 'high' : kept.level),
+    forecast: asForecast(outside),
   });
   const { ctx, gfx, player, round } = game;
   round.enabled = !manual || params.has('rounds');
@@ -26,9 +32,9 @@ async function boot(): Promise<void> {
 
   if (!scripted) {
     $('loading').textContent = ''; // the menu says it
-    const first: Settings = { level: gfx.level, fps: rateFor(gfx.level), meter: false, ...kept, ...(asked && { level: asked, fps: rateFor(asked) }) };
+    const first: Settings = { level: gfx.level, fps: rateFor(gfx.level), meter: false, ...kept, weather: outside, ...(asked && { level: asked, fps: rateFor(asked) }) };
     menu = new Menu(first);
-    menu.onChange = (s) => { save(s); gfx.level = s.level; }; // while still loading
+    menu.onChange = (s) => { save(s); gfx.level = s.level; game.forecast = asForecast(s.weather); }; // while still loading
   }
   await game.init();
   Object.assign(window, { game });
@@ -107,14 +113,15 @@ function run(game: Game, menu: Menu, trays: Tray[], slow: () => boolean): void {
     gfx.renderer.setAnimationLoop(tick);
     if (!shopping()) grab();
   };
-  // A new level can need new shaders, which holds the page up for a moment. Say so first, and let that be painted.
+  // A new level can need new shaders, and new weather a new sky, which holds the page up for a moment. Say so first, and let that be painted.
   let waiting = false;
   const redraw = () => {
     if (waiting) return;
     waiting = true; menu.busy(true);
     requestAnimationFrame(() => setTimeout(() => {
       waiting = false;
-      gfx.level = menu.settings.level;
+      if (gfx.level !== menu.settings.level) gfx.level = menu.settings.level;
+      game.forecast = asForecast(menu.settings.weather);
       game.environment.render(ctx); // as many trees as the level has
       gfx.draw(true);
       menu.busy(false);
@@ -123,7 +130,7 @@ function run(game: Game, menu: Menu, trays: Tray[], slow: () => boolean): void {
   const apply = (settings: Settings) => {
     pace.fps = settings.fps; gfx.period = pace.period;
     meter.hidden = !settings.meter; meter.textContent = '';
-    if (gfx.level !== settings.level) redraw();
+    if (gfx.level !== settings.level || game.forecast !== asForecast(settings.weather)) redraw();
   };
   menu.onChange = (s) => { save(s); apply(s); };
   apply(menu.settings);

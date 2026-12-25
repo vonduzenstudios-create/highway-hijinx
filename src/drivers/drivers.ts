@@ -2,6 +2,7 @@ import { Vector3, type Quaternion } from 'three';
 import { mulberry, type GameContext, type System } from '../core/context';
 import type { Torch } from '../fx/burning';
 import type { Vehicle } from '../vehicles/vehicle';
+import { appraise, heft, Threat } from './appraise';
 import { DriverBrain } from './brain';
 import { DriverFigures, type PeopleFrame } from './figures';
 import { EjectLuck } from './eject';
@@ -43,7 +44,7 @@ export class DriverSystem implements System {
     ctx.events.on('petrolLit', (e) => {
       for (const b of this.brains.values()) if (b.car !== e.vehicle && b.car.position.distanceTo(e.point) < 60) { this.minds.get(b.car)?.forEach((r) => r.startle(ctx, e.point)); b.startle(ctx, e.point, false); }
     });
-    ctx.events.on('itemThrown', (e) => { this.unrest = !this.calm; this.scene.culprit = (this.scene.culprit ?? new Vector3()).copy(e.item.position); });
+    ctx.events.on('itemThrown', (e) => { this.scene.culprit = (this.scene.culprit ?? new Vector3()).copy(e.item.position); });
     ctx.events.on('roundPhase', (e) => {
       this.calm = e.phase === 'drive';
       this.playing = e.phase === 'play';
@@ -59,13 +60,13 @@ export class DriverSystem implements System {
         if (b.car === e.vehicle || d > 70) continue;
         this.minds.get(b.car)?.forEach((r) => r.startle(ctx, e.point));
         b.startle(ctx, e.point, false);
-        // A crash ahead makes some jerk the wheel without looking where to, if it is in their way or coming
-        // into it. In the next lane it makes them hit the brakes. Further off there is nothing to get away from.
+        // A crash ahead that is in their way or coming into it is something to get away from. In the next lane it
+        // is worth a dab on the brakes. Further off they only look.
         const ahead = (e.point.z - b.car.position.z) * b.car.dir;
         if (b.car.dir !== e.vehicle.dir || ahead < -3 || ahead > 32 || ctx.random() > 0.75 - 0.4 * b.traits.attention) continue;
         const seconds = Math.max(0.4, ahead / Math.max(5, b.car.speed)), x = e.point.x + e.vehicle.velocity.x * Math.min(1, seconds);
         const aside = Math.min(Math.abs(x - b.car.position.x), Math.abs(e.point.x - b.car.position.x));
-        if (aside < 4.4) b.dodge(ctx, e.vehicle.position, x, seconds, aside < 2.6 ? 0.8 : 0);
+        if (aside < 2.6) b.dodge(ctx, e.vehicle.position, x, e.vehicle.spec.width / 2, seconds, 0.9); else if (aside < 4.4) b.flinch(ctx, e.vehicle.position, Math.sign(b.car.position.x - x), 1);
       }
     });
     ctx.events.on('driverEjected', () => { if (this.playing) this.luck.flew(); });
@@ -77,6 +78,7 @@ export class DriverSystem implements System {
       if (dv <= 0.12) return;
       this.brains.get(v)?.onHit(ctx, dv, at);
       this.minds.get(v)?.forEach((r) => r.onHit(ctx, dv));
+      for (const p of [this.people.get(v), ...(this.riders.get(v) ?? [])]) if (p?.state === 'seat') p.flinch.hit(ctx.time, dv, { nerve: p.brain.traits.nerve, driving: !p.place.index });
     };
     ctx.events.on('driverReacted', (e) => { if (e.kind === 'brake' || e.kind === 'swerve') this.minds.get(e.vehicle)?.forEach((r) => r.thrownAbout(ctx, this.brains.get(e.vehicle)?.gaze ?? null)); });
     ctx.events.on('vehicleHit', (e) => hit(e.vehicle, e.impulse, e.point));
@@ -105,15 +107,21 @@ export class DriverSystem implements System {
       for (const b of this.brains.values()) {
         const v = b.car, ahead = (c.z - v.position.z) * v.dir;
         if (ahead < 1 || ahead > 90 || v.crashed) continue;
-        // Would the car be under it when it comes down, or run into it just after?
-        const miss = (p.z - v.position.z - v.velocity.z * t) * v.dir, side = Math.abs(p.x - v.position.x - v.velocity.x * t);
-        if (side > 2.6 || miss < -4 || miss > 34) continue;
+        // Where the car will be when it comes down, or gets there just after.
+        const miss = (p.z - v.position.z - v.velocity.z * t) * v.dir, off = v.position.x + v.velocity.x * Math.min(t, 1) - p.x;
+        if (Math.abs(off) > 8 || miss < -v.spec.length / 2 - 1.5 || miss > 34) continue;
         // The top of the windscreen hides what is still high up and close.
         if (c.y - 1.2 > 0.75 * ahead) continue;
         const left = t + Math.max(0, miss) / Math.max(5, v.speed);
-        if (ctx.random() < (0.35 + b.traits.attention) * dt * 9) b.dodge(ctx, c, p.x, left);
-        // Whoever sits beside a driver with their eyes elsewhere makes them look up.
-        for (const r of this.minds.get(v) ?? []) if (r.sees(dt) && r.notice(ctx, c, left)) b.startle(ctx, c, false);
+        if (ctx.random() < (0.35 + b.traits.attention) * dt * 9) b.see(ctx, it, it.def, c, off, left);
+        const minds = this.minds.get(v);
+        if (!minds) continue;
+        const as = appraise(Math.abs(off) - v.spec.width / 2 - it.def.size, heft(it.def));
+        for (const r of minds) {
+          if (as < Threat.glance || !r.sees(dt)) continue;
+          // Whoever sits beside a driver with their eyes elsewhere makes them look up.
+          if (as === Threat.coming) { if (r.notice(ctx, c, left)) b.startle(ctx, c, false); } else if (r.mood === 'calm') r.startle(ctx, c);
+        }
       }
     }
     for (const v of ctx.vehicles) S.blocks.push(this.blocks.get(v)!);
@@ -144,7 +152,10 @@ export class DriverSystem implements System {
     const random = mulberry(driver.quirk * 2 ** 32), seats = company(v.spec, random);
     if (!seats.length || this.people.size + this.passengers + seats.length > MAX_PEOPLE - 6) return;
     const minds = seats.map((p) => new Rider(b, p, random));
+    for (const m of minds) m.mates = minds.filter((o) => o !== m);
     this.minds.set(v, minds); this.riders.set(v, minds.map((m) => new Person(m, this.pick(random), random, m.place, driver)));
+    const all = [driver, ...this.riders.get(v)!].map((p) => p.flinch);
+    for (const f of all) f.mates = all.filter((o) => o !== f);
   }
   private get passengers(): number { let n = 0; for (const r of this.riders.values()) n += r.length; return n; }
 

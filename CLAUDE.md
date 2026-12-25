@@ -6,7 +6,7 @@ Three.js + TypeScript + Vite, WebGL 2. The goal is photoreal looks, realistic cr
 - `npm run check` runs types, tests and the build. CI runs the same on every PR.
 - `npm run build && npm run shot shots close wall` saves pictures of named scenes (`SCENES` in `scripts/shot.mjs`), or pass your own code as the scene. It fails on shader errors, page errors or NaN positions. Look at the pictures after any visual change. `LEVEL=low` in front draws at that graphics level. It uses software rendering, so ignore its draw speed. `STRICT=1` in front finds maths that software rendering forgives and some graphics cards do not: run it after any shader change.
 - Every merge to `main` is checked and published to https://vonduzenstudios-create.github.io/highway-hijinx/ by `.github/workflows/pages.yml`. The site sits in a subfolder, so load files by relative path.
-- Page options: `?seed=7` replays the same traffic, `?pr=1` sets pixel ratio, `?manual` stops the clock so scripts step it, and turns rounds off unless you add `?rounds`. `?level=low` picks a graphics level; `?manual` and `?measure` use high unless told. `?drive` starts at the wheel of the getaway car, with the usual odds of police (`?busted&drive` makes them certain). `window.game` is the running game.
+- Page options: `?seed=7` replays the same traffic, `?pr=1` sets pixel ratio, `?manual` stops the clock so scripts step it, and turns rounds off unless you add `?rounds`. `?level=low` picks a graphics level; `?manual` and `?measure` use high unless told. `?drive` starts at the wheel of the getaway car, with the usual odds of police (`?busted&drive` makes them certain). `?weather=night-rain` picks the weather (names in `FORECASTS`); scripts have a clear day unless they ask. `window.game` is the running game.
 
 ## Who owns what
 Work is split across parallel threads. Stay in your folders. If you need a change elsewhere, keep it small and additive.
@@ -21,6 +21,7 @@ Work is split across parallel threads. Stay in your folders. If you need a chang
 | Police chase | `src/police`, `src/vehicles/policeCar.ts` | `Pursuit`, `Officer` |
 | Driving the getaway car | `src/drive`, `src/world/bend.ts` | `Drive`, `Handling`, `DriveHud` |
 | Menu, settings, main loop | `src/menu`, `src/main.ts` | `Menu`, `Settings`, `Pace` |
+| Weather: look, sound, who chooses | `src/weather`, `src/core/weather.ts` | `ctx.weather`, `Game.forecast` |
 | Shared | `src/core`, `src/game.ts`, `src/world/road.ts` | `GameContext`, `System`, `GameEvents` |
 
 ## How modules talk
@@ -37,6 +38,11 @@ Work is split across parallel threads. Stay in your folders. If you need a chang
 - Use `ctx.random()`, not `Math.random()`, for anything that affects play, so seeds replay.
 - Lane and bridge numbers come from `src/world/road.ts`. Visuals and physics both read it.
 - `src/physics` and all driving logic must run without a DOM, so tests can use them.
+
+## How the weather works
+- `ctx.weather` (`src/core/weather.ts`, no DOM) is one object that everybody reads: `kind`, `night`, how hard it falls, `wet`, `cover`, `sight`, `wind`. It holds still during a round. `Game.reset()` changes it before traffic is refilled, the menu at any moment through `game.forecast`. `weatherChanged` tells.
+- Round 1 is a clear day, then `nextForecast()` draws one, never the same twice in a row. It has dice of its own, so a seed gives the same traffic in any weather.
+- `coverAt(weather, x)` says how white the road is at `x`. Tyres and the road's shader both follow it.
 
 ## How crashes work
 - Untouched cars are `driven`: a cheap tyre model moves them. First contact hands the body to the solver (`soft`), with the same tyre model, so an injured car can still brake and steer.
@@ -120,9 +126,10 @@ Work is split across parallel threads. Stay in your folders. If you need a chang
 
 ## How drivers work
 - `DriverBrain` drives. `Person` is the same human's body and will: in the seat, climbing out, on foot, knocked down (`Ragdoll`) or getting up. Both run without a DOM. `DriverFigures` turns a `Person` into a pose and draws it.
-- Until something is thrown (`unrest` false) people drive well and never crash. After that they misread stopped cars, look away and follow too closely, which is what makes pile-ups. Tune with `looms`, `headway` and the lapses, and measure: one throw should wreck 6 to 7 cars in 15 seconds on average, and calm traffic none.
-- `steerTo()` aims from where the car is about to be (`LAG`), because a car answers the wheel later the faster it goes. Without that, cars above 30 m/s weave until they hit the side. People wrench the wheel only for something in their own way: a thrown thing, or a crash in their lane or coming into it. A crash in the next lane makes them brake, further off they only look.
-- `brain.dodge()` is the fright: eyes lock on the thing ('notice'), then foot and hands go ('panic'), usually too late. `driverReacted` reports the moments, `voice` the cries.
+- Until something crashes (`unrest` false) people drive well. A throw that hits nobody is no reason for a pile-up. After a crash they misread stopped cars, look away and follow too closely, which is what makes pile-ups. Tune with `looms`, `headway` and the lapses, and measure: one throw that hits a car should wreck 5 to 6 in 15 seconds on average, a melon that lands beside the cars none, and calm traffic none.
+- `steerTo()` aims from where the car is about to be (`LAG`), because a car answers the wheel later the faster it goes. Without that, cars above 30 m/s weave until they hit the side. Never steer by a fixed angle: at 30 m/s a tenth of a radian is a spin.
+- `brain.see()` decides what a thing in the air means to a driver, from how far beside the car it will land and its `heft` (`appraise.ts`). Far enough off: a look. Close: `flinch()`, a dab on the brake and a little room within the lane. Coming at them: `dodge()`, the fright: eyes lock on the thing ('notice'), then the foot goes ('panic'), usually too late. Most only brake; the bold also steer around it, as far as needed and if there is room. A new item needs nothing here: `mass`, `size` and `petrol` say how bad it looks.
+- A crash in their lane, or coming into it, is a `dodge()`, in the next lane a `flinch()`, further off they only look. `driverReacted` reports the moments, `voice` the cries.
 - A pose is one rotation per bone, relative to rest, in the person's own frame (`people/rig.ts`). `SeatedBody` is springs and arm reaches driven by `vehicle.accel`; `FootBody` plays motion capture with reaches on top. To reuse the bodies elsewhere, start from `Crowd` (`load()`, `draw(figures, camera)`).
 - To replay: `drivers.capture()` after each drawn frame, then set `drivers.replay = { a, b, t }`. `drivers.eyes()` gives a driver's view and `drivers.pointOfView` hides that driver's head.
 - People open the door with `controls.door` (0 to 1) and stay in if `vehicle.doorJammed`. They belong to their car and vanish with it.
@@ -134,6 +141,7 @@ Work is split across parallel threads. Stay in your folders. If you need a chang
 - Hair swings in a crash (`hhFlesh` in `crowd.ts`) only where it hangs free, and stops at the head and clothes. The limits are in the fourth numbers of position and normal, and skin under hair is sunk; both come from `scripts/people/hair.py`. A person without that step does not load.
 - Passengers: `places.ts` says where people can sit in each model, which door is theirs and how often somebody comes along (`ROOM`, a bit under half of the cars). Models that are not in `ROOM`, patrol cars and any car whose `pilot` is not 'traffic' when it appears carry a driver only, so the seat beside the player stays free. `drivers.people` holds the drivers, `drivers.riders` the passengers, `drivers.everyone()` both. Who comes along follows from the driver's `quirk`, so seeds replay.
 - A `Rider` (`rider.ts`) is a passenger's head: looks out, chats, phones, dozes or films, sometimes sees the falling thing before the driver and cries out, then braces. It and `DriverBrain` both fill `Mind`, which is all a `Person` knows about either. Seat 0 is the driver in the `seat` of `driverEjected`, `bodyLanded` and `voice`, and in `drivers.body()`.
+- What fright does to somebody in a seat is `Flinch` (`flinch.ts`, `person.flinch`): each person draws their own moment, reflex (`cover`, `shield`, `turn`, `grip`, `freeze`), leading hand and length, and `mates` keeps two people in one car from raising their arms together. Do not drive arms from `mood` or `dread` directly: those change for the whole car in the same frame. `ArmTraits` in `seated.ts` makes limp arms differ, and `HOLDS` in `rider.ts` is what passengers grab.
 - After a crash passengers leave by their own door, and unhurt ones go to see how the driver is (`tend`). `drivers.vacant` leaves the seat beside a driver empty for a camera that sits there. On low, passengers beyond 80 m are not drawn.
 - `scripts/people` builds the assets; read its README first.
 
