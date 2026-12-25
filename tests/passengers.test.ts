@@ -133,6 +133,31 @@ describe('a passenger', () => {
   });
 });
 
+describe('a car full of people in a crash', () => {
+  it('does not move like a chorus line: other moments, other holds, never two with their arms up', () => {
+    let apart = 0, cars = 0;
+    for (const speed of [7, 8, 9, 10, 11, 12, 14, 20]) {
+      const { cars: [v], drivers, run, all } = road(2, [1, -60, speed], [1, -38, 0]), people = [drivers.people.get(v)!, ...all];
+      const from = new Map<object, number>(); let clock = 0;
+      run(() => {
+        clock += DT;
+        const up = people.filter((p) => p.state === 'seat' && (p.flinch.arms[0] || p.flinch.arms[1]));
+        expect(up.length).toBeLessThan(2);
+        for (const p of people) if (p.flinch.reflex && !from.has(p)) from.set(p, clock);
+        const [a, b] = all.map((p) => p.brain as Rider);
+        if (a.holding && b.holding && a.hands === b.hands) same++;
+        steps++;
+        return false;
+      }, 5);
+      const t = [...from.values()].sort((a, b) => a - b);
+      if (t.length > 1) { cars++; if (t.every((x, i) => !i || x - t[i - 1] > 0.07)) apart++; }
+    }
+    expect(cars).toBeGreaterThan(2); expect(apart).toBeGreaterThanOrEqual(cars - 1);
+    expect(same / steps).toBeLessThan(0.2);
+  });
+  let same = 0, steps = 0;
+});
+
 describe('a mirrored pose', () => {
   it('puts every hand and foot where the other one was', async () => {
     const b = await new Response((await fetch(dan)).body!.pipeThrough(new DecompressionStream('gzip'))).arrayBuffer();
