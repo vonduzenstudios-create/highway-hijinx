@@ -14,7 +14,7 @@ function car(seed: number, n: number) {
     let both = 0;
     for (let t = from; t < from + seconds; t += DT) {
       all.forEach((f, i) => {
-        f.step(t, { nerve: nerve[i], driving: i === 0, dread: dread(t), busy: false, limp });
+        f.step(t, { nerve: nerve[i], driving: i === 0, dread: dread(t), busy: false, limp, dazed: false });
         if (f.reflex) { log[i].reflex ??= f.reflex; log[i].from ??= t; log[i].down = t; }
         f.arms.forEach((a, k) => { if (a) log[i].arms[k] ??= t; });
       });

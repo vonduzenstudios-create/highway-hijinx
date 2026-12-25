@@ -226,7 +226,7 @@ export class Person {
     };
     switch (this.state) {
       case 'seat':
-        this.flinch.step(ctx.time, { nerve: this.brain.traits.nerve, driving: !this.place.index, dread: this.brain.dread(ctx), busy: this.brain.steering === 'swerve', limp: !this.conscious || this.brain.dazed(ctx) });
+        this.flinch.step(ctx.time, { nerve: this.brain.traits.nerve, driving: !this.place.index, dread: this.brain.dread(ctx), busy: this.brain.steering === 'swerve', limp: !this.conscious, dazed: this.brain.dazed(ctx) });
         if (!this.hurled(ctx, scene, dt)) this.seated(ctx, scene); break;
       case 'exit': this.exiting(ctx, scene); break;
       case 'foot': this.onFoot(ctx, scene, dt); break;

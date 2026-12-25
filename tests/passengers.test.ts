@@ -137,7 +137,7 @@ describe('a car full of people in a crash', () => {
   it('does not move like a chorus line: other moments, other holds, never two with their arms up', () => {
     let apart = 0, cars = 0;
     for (const speed of [7, 8, 9, 10, 11, 12, 14, 20]) {
-      const { cars: [v], drivers, run, all } = road(2, [1, -60, speed], [1, -38, 0]), people = [drivers.people.get(v)!, ...all];
+      const { cars: [v], drivers, run, all } = road(2, [1, -46, speed], [1, -38, 0]), people = [drivers.people.get(v)!, ...all];
       const from = new Map<object, number>(); let clock = 0;
       run(() => {
         clock += DT;

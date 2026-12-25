@@ -15,6 +15,8 @@ const SHRINK: Record<Reflex, number> = { cover: 0.75, shield: 0.55, turn: 1, gri
 const TENSE: Record<Reflex, number> = { cover: 0.2, shield: 0.4, turn: 0.4, grip: 1, freeze: 0.7 };
 /** Speed change, m/s, below which a knock only makes people wince. */
 const KNOCK = 1.1;
+/** Speed change, m/s, that leaves nobody the wits to flinch: until the daze has passed, arms and head go where the car throws them. */
+const STUNS = 6;
 /** People in one car start at least this far apart, seconds. */
 const APART = 0.13;
 
@@ -27,8 +29,10 @@ export interface Nerves {
   dread: number;
   /** Hands are needed for something else, such as wrenching the wheel. */
   busy: boolean;
-  /** Out cold, asleep or too dazed to do anything. */
+  /** Out cold. */
   limp: boolean;
+  /** Shaken by a blow. Only a hard one keeps them from doing anything. */
+  dazed: boolean;
 }
 
 /**
@@ -50,6 +54,7 @@ export class Flinch {
   /** When this fright begins, when it is over, and which arm is late by how much. */
   private plan: { reflex: Reflex; from: number; until: number; late: 0 | 1; gap: number } | null = null;
   private winceFrom = 0; private winceUntil = 0;
+  private shock = 0; private lastHit = -9;
   private restless = -Infinity;
   private warned = false;
   private readonly random: () => number;
@@ -59,6 +64,7 @@ export class Flinch {
   /** The car was hit; `severity` is roughly the speed change, m/s. */
   hit(t: number, severity: number, n: Pick<Nerves, 'nerve' | 'driving'>): void {
     const r = this.random, p = this.plan;
+    this.shock = t > this.lastHit + 1 ? severity : Math.max(this.shock, severity); this.lastHit = t;
     this.winceFrom = Math.max(this.winceFrom, t + 0.05 + 0.2 * r());
     this.winceUntil = Math.max(this.winceUntil, this.winceFrom + 0.3 + 0.8 * r());
     // Already at it: they stay down a little longer.
@@ -83,8 +89,9 @@ export class Flinch {
   }
 
   step(t: number, n: Nerves): void {
+    const limp = n.limp || (n.dazed && this.shock > STUNS);
     if (n.dread <= 0) this.warned = false;
-    else if (!this.warned && !n.limp) {
+    else if (!this.warned && !limp) {
       this.warned = true;
       // How long until it lands follows from how frightened they are. Some start early, some hardly in time.
       const left = (1.25 - n.dread) / 1.6;
@@ -92,10 +99,10 @@ export class Flinch {
     }
     const p = this.plan;
     if (p && t >= p.until) this.plan = null;
-    const on = p !== null && t >= p.from && t < p.until && !n.limp;
+    const on = p !== null && t >= p.from && t < p.until && !limp;
     this.reflex = on ? p.reflex : null;
     this.duck = on ? SHRINK[p.reflex] : 0; this.stiff = on ? TENSE[p.reflex] : 0;
-    this.wince = !n.limp && ((on && p.reflex !== 'freeze') || (t >= this.winceFrom && t < this.winceUntil));
+    this.wince = !limp && ((on && p.reflex !== 'freeze') || (t >= this.winceFrom && t < this.winceUntil));
     for (const i of [0, 1] as const) {
       const late = i === p?.late, up = on && !n.busy && (p.reflex === 'cover' || (p.reflex === 'shield' && !late));
       // One hand goes up first and the same one comes down last.
