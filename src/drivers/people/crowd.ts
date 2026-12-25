@@ -41,6 +41,8 @@ attribute vec4 aJoint;
 attribute vec4 aWeight;
 attribute vec2 aInfo;   // what it is made of, row in the face table
 attribute float aWho;
+attribute vec4 aRoom;   // position again: w is how far hair can move in before it meets the head or clothes
+attribute vec4 aLoose;  // normal again: w is how loosely it hangs, 0 at the roots
 uniform highp sampler2D uBones;
 uniform highp sampler2D uFace;
 uniform vec3 uEyes;     // between the eyes, rest pose
@@ -56,20 +58,29 @@ mat4 hhBone(float b) {
 mat4 hhSkin() { return hhBone(aJoint.x) * aWeight.x + hhBone(aJoint.y) * aWeight.y + hhBone(aJoint.z) * aWeight.z + hhBone(aJoint.w) * aWeight.w; }
 // A face that has been hit: flattened against the bag, cheeks and lips lagging behind the skull, waves running back over the skin.
 vec3 hhLean;
+// Away from the middle of the skull and the axis of the neck. outward() in scripts/people/hair.py is the same.
+vec3 hhOut(vec3 q) { return normalize(q - vec3(0., clamp(q.y, -.35, .03), -.09)); }
 vec3 hhFlesh(vec3 p) {
   hhLean = vec3(0.);
   vec3 q = p - uEyes;
   int stuff = int(aInfo.x + .5), y = int(aWho);
-  if (q.y < -.2 || stuff == 1 || stuff == 4) return p;
+  if (q.y < -.2 && stuff != 2 || stuff == 1 || stuff == 4) return p;
   vec4 f = texelFetch(uBones, ivec2(${FLESH_AT}, y), 0);
   if (f.x + f.y < .004 && f.w < .004) return p;
   vec3 lag = texelFetch(uBones, ivec2(${FLESH_AT + 1}, y), 0).xyz;
   float front = smoothstep(-.105, -.045, q.z), low = smoothstep(-.012, -.045, q.y) * smoothstep(-.165, -.12, q.y);
-  if (stuff == 2) { p += lag * 1.5 * smoothstep(-.05, -.13, q.z) * smoothstep(.09, -.12, q.y); front *= .0; low = 0.; }
-  float soft = stuff == 0 ? front * low * (1. - .55 * exp(-pow(length(q.xy - vec2(0., -.03)) / .022, 2.))) : 0.;
-  p += lag * soft;
+  float soft = stuff == 0 || stuff == 2 ? front * low * (1. - .55 * exp(-pow(length(q.xy - vec2(0., -.03)) / .022, 2.))) : 0.;
+  // Lips give way only as far as the teeth.
+  vec3 skin = vec3(lag.xy, max(lag.z, -.005)) * soft;
+  p += skin;
+  if (stuff == 2) {
+    // Hair swings where it hangs free, stays put at the roots, and lies on the head instead of going into it.
+    vec3 swing = (lag * 1.5 * smoothstep(.09, -.12, q.y) - skin) * aLoose.w, away = hhOut(q);
+    p += swing + away * max(0., -dot(swing, away) - max(0., aRoom.w * 2.2 - .004));
+    soft = 0.;
+  }
   // Pressed flat: whatever stands out furthest gives way first, and what is squeezed goes sideways.
-  float wall = mix(.07, .026, f.x), over = max(0., q.z - wall);
+  float wall = mix(.07, .026, f.x), over = q.y < -.2 ? 0. : max(0., q.z - wall);
   p.z -= over * .8; hhLean.z += over * 40. * f.x;
   p.xy += normalize(q.xy + vec2(1e-4, .03)) * f.x * (.0075 * soft + over * .35);
   p.z -= f.x * .006 * soft;
@@ -99,8 +110,8 @@ vec3 hhAt = hhShape(position);
 vec3 hhN = normal;
 if (int(aInfo.x + .5) == 2) {
   // Hair is flat strips. Lit as one rounded mass it stops looking like tiles; brows and lashes keep their own slope.
-  vec3 q = position * 2.2 - uEyes, r = q - vec3(0., clamp(q.y, -.35, .03), -.09);
-  hhN = normalize(mix(normal, normalize(r), .8 * smoothstep(.01, -.02, q.z)));
+  vec3 q = position * 2.2 - uEyes;
+  hhN = normalize(mix(normal, hhOut(q), .8 * smoothstep(.01, -.02, q.z)));
 }
 vec3 objectNormal = normalize(mat3(hhM) * (hhN + hhLean));
 vFlush = texelFetch(uBones, ivec2(${FLESH_AT}, int(aWho)), 0).w * exp(-pow(length((position * 2.2 - uEyes - vec3(0., -.035, .03)) * vec3(1., .8, 1.)) / .062, 4.));
@@ -190,6 +201,7 @@ export class Crowd {
       uv: new BufferAttribute(at('uv', Uint16Array), 2, true), aJoint: new BufferAttribute(at('ji', Uint8Array), 4), aWeight: new BufferAttribute(at('jw', Uint8Array), 4, true),
       aInfo: new BufferAttribute(at('info', Uint16Array), 2),
     };
+    attrs.aRoom = attrs.position; attrs.aLoose = attrs.normal;
     const idx = at('idx', Uint16Array), mo = at('morph', Int16Array), face = new Float32Array((mo.length / 3) * 4);
     for (let i = 0; i < mo.length / 3; i++) for (let k = 0; k < 3; k++) face[i * 4 + k] = mo[i * 3 + k] * 1e-5;
     const ft = new DataTexture(face, h.moved, FACE.length, RGBAFormat, FloatType);
@@ -205,8 +217,7 @@ export class Crowd {
       sh.vertexShader = sh.vertexShader.replace('#include <common>', '#include <common>\n' + vertexHead)
         .replace('#include <begin_vertex>', `vec3 transformed = texelFetch(uBones, ivec2(${TINT_AT}, int(aWho)), 0).a > .5 ? vec3(0.) : (hhSkin() * vec4(hhShape(position), 1.)).xyz;`);
     };
-    const model: PersonModel = { id: h.id, sex: h.sex, age: h.age, skeleton: sk, glasses: { bridge: new Vector3(0, eyes.y, -9), half: 0, ears: 0 } };
-    this.measure(model.glasses, attrs, idx.subarray(0, h.lods[0]), eyes);
+    const model: PersonModel = { id: h.id, sex: h.sex, age: h.age, skeleton: sk, glasses: { bridge: new Vector3(0, eyes.y, h.glasses.bridge), half: h.glasses.half, ears: h.glasses.ears } };
     const meshes: Mesh[] = [], who: InstancedBufferAttribute[] = [];
     let start = 0;
     for (const n of h.lods as number[]) {
@@ -219,16 +230,6 @@ export class Crowd {
       this.group.add(m); meshes.push(m); who.push(w);
     }
     this.models.push(model); this.batches.push({ model, meshes, who });
-  }
-
-  /** Finds the bridge of the nose and the ears on the bare skin. */
-  private measure(g: PersonModel['glasses'], a: Record<string, BufferAttribute>, idx: Uint16Array, eyes: Vector3): void {
-    for (const i of idx) {
-      if (a.aInfo.getX(i) !== 0) continue;
-      const x = Math.abs(a.position.getX(i) * 2.2), y = a.position.getY(i) * 2.2 - eyes.y, z = a.position.getZ(i) * 2.2;
-      if (x < 0.006 && Math.abs(y) < 0.008) g.bridge.z = Math.max(g.bridge.z, z);
-      if (Math.abs(y) < 0.03 && x > g.half && z < eyes.z - 0.03 && z > eyes.z - 0.16) { g.half = x; g.ears = eyes.z - z; }
-    }
   }
 
   /** How many of each model at each level, and whether any of those is outdoors. */
