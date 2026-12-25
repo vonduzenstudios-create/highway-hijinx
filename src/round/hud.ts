@@ -70,7 +70,7 @@ export class RoundHud {
   report(t: Tally | null): void {
     this.tally.classList.toggle('on', !!t);
     if (!t) return;
-    const small = [t.windows && many(t.windows, 'window') + ' smashed', t.wheels && many(t.wheels, 'wheel') + ' torn off',
+    const small = [t.flown && many(t.flown, 'driver') + ' thrown out', t.windows && many(t.windows, 'window') + ' smashed', t.wheels && many(t.wheels, 'wheel') + ' torn off',
       t.fastest > 3 && `Hardest hit ${Math.round(t.fastest * 3.6)} km/h`].filter(Boolean) as string[];
     const big = document.createElement('strong');
     big.textContent = `${many(t.wrecked, 'car')} crashed`;
