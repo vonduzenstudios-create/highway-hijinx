@@ -9,7 +9,6 @@ import { Effects } from './fx/effects';
 import { Graphics, type GraphicsOptions } from './graphics/graphics';
 import { quality } from './graphics/quality';
 import { Home } from './home/home';
-import { BRAND, CLICKED, Shop } from './home/standin';
 import { Pursuit } from './police/pursuit';
 import { H, PhysicsWorld } from './physics/world';
 import { RoundSystem } from './round/round';
@@ -22,11 +21,17 @@ import { WindowThrower } from './throwing/window';
 import { DamageSystem } from './vehicles/damage';
 import { HAULS } from './vehicles/rig';
 import { POLICE } from './vehicles/spec';
+import { Ledger } from './shop/ledger';
+import { BRAND } from './shop/brand';
+import { CLICKED } from './shop/film';
+import type { Shop } from './shop/shop';
 import { gps } from './vehicles/carMaterial';
 import { Mirrors } from './vehicles/mirrors';
 import { Traffic } from './vehicles/traffic';
 import { Environment } from './world/environment';
 
+/** Products that must have their picture before he goes shopping. */
+const ON_FILM = 12;
 /** Most substeps in one frame. Past this the game slows down instead of stuttering. */
 const MAX_SUBSTEPS = 40;
 
@@ -64,12 +69,18 @@ export class Game {
   readonly mirrors: Mirrors;
   /** The map in the dashboards. */
   readonly gps = gps();
-  readonly shop = new Shop();
   readonly catalog = CATALOG;
   readonly police = POLICE;
   /** Everything big that can come down the road. */
   readonly hauls = HAULS;
   readonly loot = LOOT;
+  /** Adds up what every round costs other people. */
+  readonly ledger = new Ledger();
+  /** The online store. Null for scripts that have everything anyway. */
+  shop: Shop | null = null;
+  /** The end of a round, and the moment he needs things to throw. For whoever keeps his money and his things. */
+  onSettle?: (round: number, busted: boolean) => void;
+  onSupply?: () => string | void;
   /** Run order matters: drivers decide, traffic moves, then damage reads the contacts. */
   private systems: System[];
   /** What effects and sound listen to: live events, and recorded ones during the instant replay. */
@@ -101,7 +112,8 @@ export class Game {
     this.round = new RoundSystem({
       player: this.player, environment: this.environment, gfx: this.gfx, restart: () => this.reset(),
       traffic: this.traffic, fleet: this.traffic.fleet, items: this.items, drivers: this.drivers, wreckage, stage: this.stage,
-      wipe: () => { this.effects.clear(); this.audio.clear(); }, settle: (dt) => this.effects.render(this.ctx, dt),
+      wipe: () => { this.effects.clear(); this.audio.clear(); }, drift: (dt) => this.effects.render(this.ctx, dt),
+      settle: (round, busted) => this.onSettle?.(round, busted), supply: () => this.onSupply?.(),
     });
     this.drive = this.round.drive = new Drive({ environment: this.environment, traffic: this.traffic });
     this.drive.window = this.window; this.drive.chase = this.pursuit;
@@ -116,6 +128,7 @@ export class Game {
 
   async init(): Promise<void> {
     await this.gfx.init();
+    this.ledger.listen(this.ctx.events, () => this.round.enabled);
     this.ctx.events.heardBy.push(this.stage.effects, this.stage.audio);
     const hears = (events: EventBus): GameContext => Object.create(this.ctx, { events: { value: events } });
     for (const s of this.systems) await s.init?.(s === this.effects ? hears(this.stage.effects) : s === this.audio ? hears(this.stage.audio) : this.ctx);
@@ -123,12 +136,13 @@ export class Game {
 
   /** Builds his place and gets its shaders ready. Needs the picture's size, and leaves the road on screen. */
   async furnish(): Promise<void> {
-    const { round, ctx, gfx, player } = this;
-    if (!round.enabled) return;
+    const { round, ctx, gfx, player, shop } = this;
+    if (!round.enabled || !shop) return;
     const home = new Home(round.figure!, {
-      shop: this.shop, brand: BRAND, clicked: CLICKED, player, stage: (s) => { gfx.stage = s; },
+      shop, brand: { ...BRAND, dark: BRAND.teal, accent: BRAND.pink }, clicked: CLICKED, player, stage: (s) => { gfx.stage = s; },
     }, ctx);
     await home.load();
+    for (let i = 0; i < ON_FILM && shop.paint(); i++); // what is seen on his monitor in the opening
     gfx.draw(true); // the surroundings are photographed with the first picture of the road
     home.warm(ctx, gfx.renderer, () => { this.environment.render(ctx); gfx.draw(true); });
     this.environment.render(ctx); gfx.draw(true);
@@ -157,6 +171,7 @@ export class Game {
     if (this.round.away) { this.indoors(realDt, draw); return; }
     const step = this.round.replaying ? this.round.replay(this.ctx, realDt) : this.simulate(realDt * this.ctx.timeScale);
     for (const s of this.systems) s.render?.(this.ctx, step, realDt);
+    if (!this.round.replaying) this.ledger.watch(this.ctx.vehicles, step);
     this.seat(realDt);
     if (draw) this.gfx.draw();
   }
@@ -203,5 +218,6 @@ export class Game {
     this.tricks.clear(this.ctx);
     this.effects.clear();
     this.audio.clear();
+    this.ledger.clear();
   }
 }

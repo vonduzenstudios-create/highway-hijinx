@@ -35,8 +35,12 @@ export interface RoundHost extends Stage {
   restart(): void;
   /** Clears smoke, debris and sound, for a jump in time. */
   wipe(): void;
+  /** The round is over, however it ended: time to add up the damage. */
+  settle?(round: number, busted: boolean): void;
+  /** He needs something to throw: at the start of a round, and when everything missed. Returns what to say about it. */
+  supply?(): string | void;
   /** Moves smoke and debris on without drawing them. */
-  settle(dt: number): void;
+  drift(dt: number): void;
 }
 
 const FADE = 0.7, DIP = 0.22;
@@ -90,6 +94,14 @@ export class RoundSystem implements System {
   fate: boolean | null = null;
 
   constructor(private host: RoundHost) { this.tape = new Tape(host); }
+
+  /** A good moment for a picture of the pile-up: well into a shot from outside the cars. */
+  get photogenic(): boolean {
+    const a = this.show?.angle;
+    return a ? !a.seat && !a.beside && a.name !== 'Going down' && this.clockIn(a) > 0.6 : !!this.reveal && this.clock > 0.5;
+  }
+  private now = 0;
+  private clockIn(a: { from: number; to: number }): number { return (this.now - a.from) / (a.to - a.from); }
 
   /** While true the simulation stands still and `replay` supplies the picture. */
   get replaying(): boolean { return !!this.show; }
@@ -181,11 +193,13 @@ export class RoundSystem implements System {
     this.set(ctx, 'play');
     const p = this.host.player;
     p.enabled = p.armed = true;
+    const found = this.host.supply?.();
     this.figure!.group.visible = false;
     ctx.camera.fov = this.playFov; ctx.camera.updateProjectionMatrix();
     this.focus(null);
     this.hud!.cinematic(false); this.hud!.driving(false); this.hud!.report(null); this.hud!.say('');
     this.hud!.round(this.number, bustChance(this.number)); this.hud!.throws(this.rules.left);
+    if (found) { this.hud!.say(found); this.hintUntil = ctx.time + 5; }
     this.skipAsked = this.stepAsked = this.nextAsked = false;
   }
 
@@ -213,7 +227,7 @@ export class RoundSystem implements System {
     const show = this.show!, dt = Math.min(0.1, realDt), before = show.angle;
     if (this.skipAsked) { this.skipAsked = false; this.endReplay(ctx); return 0; }
     if (this.stepAsked) { this.stepAsked = false; show.skip(); }
-    const step = show.step(ctx, dt);
+    const step = show.step(ctx, dt); this.now = ctx.time;
     if (show.done) { this.endReplay(ctx); return 0; }
     if (show.angle !== before) this.hud!.angle(show.angle!.name, show.number, show.angles.length);
     return step;
@@ -227,7 +241,7 @@ export class RoundSystem implements System {
     this.show = null;
     this.host.wipe();
     tape.seek(ctx, tape.end - 9);
-    for (let t = tape.end - 9; t < tape.end; t += 0.12) { tape.play(ctx, t, true); this.host.settle(0.12); }
+    for (let t = tape.end - 9; t < tape.end; t += 0.12) { tape.play(ctx, t, true); this.host.drift(0.12); }
     tape.close(ctx);
     ctx.timeScale = 1;
     this.hud!.angle('');
@@ -304,11 +318,12 @@ export class RoundSystem implements System {
 
   /** The end of the story, seen or skipped. A bust starts the count again. */
   private finish(ctx: GameContext, busted: boolean): void {
+    this.host.settle?.(this.number, busted);
     this.veil = 1;
     const unseen = busted && !this.act!.told;
     this.number = busted ? 1 : this.number + 1;
     this.act!.clear(); this.act = null;
-    if (this.home) { this.goHome(ctx, false); return; }
+    if (this.home?.wanted()) { this.goHome(ctx, false); return; }
     this.renew(ctx); this.ready(ctx);
     if (unseen) { this.hud!.say('Busted! Back to round 1.'); this.hintUntil = ctx.time + 3.5; }
   }
@@ -341,7 +356,7 @@ export class RoundSystem implements System {
     const verdict = r.verdict(t), seen = r.tally.wrecked > 0;
     if (verdict === 'missed') {
       r.refill(); this.hud!.throws(r.left);
-      this.hud!.say('Clean miss. Grab some more.'); this.hintUntil = t + 3.5;
+      this.hud!.say(`Clean miss. ${this.host.supply?.() || 'Grab some more.'}`); this.hintUntil = t + 3.5;
     } else if ((verdict === 'aftermath' && p.charge === 0) || (ask && seen)) {
       // Someone is still flying: see it out first.
       if (this.witness.waiting(t)) { this.nextAsked = ask; return; }

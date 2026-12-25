@@ -5,6 +5,8 @@ import type { Level } from './graphics/quality';
 import { Menu } from './menu/menu';
 import { Pace } from './menu/pace';
 import { load, parse, rateFor, save, type Settings } from './menu/settings';
+import { Bank } from './shop/bank';
+import { Shop } from './shop/shop';
 import { Tray } from './throwing/tray';
 
 const $ = <T extends HTMLElement>(id: string) => document.getElementById(id) as T;
@@ -32,16 +34,21 @@ async function boot(): Promise<void> {
 
   if (!scripted) {
     $('loading').textContent = ''; // the menu says it
-    const first: Settings = { level: gfx.level, fps: rateFor(gfx.level), meter: false, ...kept, weather: outside, ...(asked && { level: asked, fps: rateFor(asked) }) };
+    const first: Settings = { level: gfx.level, fps: rateFor(gfx.level), meter: false, free: false, ...kept, weather: outside, ...(asked && { level: asked, fps: rateFor(asked) }) };
     menu = new Menu(first);
     menu.onChange = (s) => { save(s); gfx.level = s.level; game.forecast = asForecast(s.weather); }; // while still loading
   }
+  // His money and his things. Scripts have everything without end, unless they ask to go shopping.
+  const shop = !scripted || params.has('shop') ? new Shop(new Bank()) : null;
+  game.shop = shop;
   await game.init();
+  if (shop) shop.ctx = ctx;
   Object.assign(window, { game });
 
   const tray = new Tray($('items'), game.catalog, (i) => player.select(i)), loot = new Tray($('loot'), game.loot, (i) => game.window.select(i));
   player.onSelect = (i) => tray.select(i);
   player.onSelect(player.selected);
+  if (shop) stock(game, shop, tray, () => !!menu?.settings.free);
   game.window.onChange = () => {
     document.body.classList.toggle('driving', game.window.active);
     loot.stock(game.window.left); loot.select(game.window.selected);
@@ -63,15 +70,34 @@ async function boot(): Promise<void> {
   game.frame(0, false); fit();
   await game.furnish();
   if (params.has('drive')) round.takeWheel(ctx); // straight into the getaway car, to try it out
-  run(game, menu, [tray, loot], () => slow);
+  run(game, menu, shop!, [tray, loot], () => slow);
   // One still picture of the road stands behind the menu.
   game.frame(0, false);
   addEventListener('resize', fit); fit();
   menu.ready();
 }
 
+/** Ties what he owns to what he can throw, and what he wrecks to what he earns. */
+function stock(game: Game, shop: Shop, tray: Tray, free: () => boolean): void {
+  const { player, ledger, catalog } = game, { bank } = shop;
+  const deal = () => {
+    player.supplies = free() ? null : bank;
+    tray.stock(free() ? catalog.map(() => 1) : bank.stock);
+    player.restock();
+  };
+  bank.onChange = () => tray.stock(free() ? catalog.map(() => 1) : bank.stock);
+  game.onSettle = (round, busted) => { if (!free()) shop.settle(ledger.bill(), busted, round, ledger.thing); };
+  game.onSupply = () => {
+    const found = free() ? 0 : bank.scrounge();
+    deal();
+    return found ? `You found ${found === 1 ? 'a bottle' : `${found} bottles`} by the road.` : undefined;
+  };
+  shop.onForget = () => location.reload();
+  game.onSupply();
+}
+
 /** Plays while the menu is closed, and draws nothing at all while it is open. */
-function run(game: Game, menu: Menu, trays: Tray[], slow: () => boolean): void {
+function run(game: Game, menu: Menu, shop: Shop, trays: Tray[], slow: () => boolean): void {
   const { ctx, gfx, player, round, drive, audio } = game, view = gfx.renderer.domElement, pace = new Pace(), meter = $('meter');
   let last = 0, drawn = 0, since = 0;
 
@@ -82,7 +108,8 @@ function run(game: Game, menu: Menu, trays: Tray[], slow: () => boolean): void {
     if (round.cinematic && slow()) player.onSlow!();
     ctx.timeScale += ((slow() ? 0.14 : 1) - ctx.timeScale) * Math.min(1, dt * 9);
     game.frame(dt);
-    trays.some((t) => t.paint(ctx)); // one picture a frame
+    if (round.photogenic && !shop.snapped) shop.snap(view);
+    if (!trays.some((t) => t.paint(ctx))) shop.paint(); // one picture a frame
     $('charge').style.transform = `scaleX(${player.charge || game.window.charge})`;
     document.body.classList.toggle('leaning', game.window.leaning > 0.6);
     drawn++;
@@ -103,10 +130,11 @@ function run(game: Game, menu: Menu, trays: Tray[], slow: () => boolean): void {
   // The first time, the story starts at his computer. In the store the mouse belongs to the page.
   let begun = drive.steering || round.phase !== 'play';
   const shopping = () => !!round.home?.shopping;
+  if (round.home) round.home.wanted = () => !menu.settings.free;
   if (round.home) round.home.onShopping = (on) => { document.body.classList.toggle('shopping', on); if (!on) grab(); else if (document.pointerLockElement) document.exitPointerLock(); };
   menu.onPlay = () => {
     menu.close();
-    if (!begun && round.home) round.goHome(ctx, game.shop.fresh);
+    if (!begun && round.home?.wanted()) round.goHome(ctx, shop.fresh);
     begun = true;
     audio.start();
     last = 0; since = performance.now(); drawn = 0;
@@ -132,7 +160,8 @@ function run(game: Game, menu: Menu, trays: Tray[], slow: () => boolean): void {
     meter.hidden = !settings.meter; meter.textContent = '';
     if (gfx.level !== settings.level || game.forecast !== asForecast(settings.weather)) redraw();
   };
-  menu.onChange = (s) => { save(s); apply(s); };
+  let free = menu.settings.free;
+  menu.onChange = (s) => { save(s); apply(s); if (s.free !== free) { free = s.free; game.onSupply?.(); } };
   apply(menu.settings);
 
   // Esc frees the mouse, and the browser keeps that key to itself. Looking at something else pauses too.

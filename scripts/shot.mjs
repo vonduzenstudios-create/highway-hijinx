@@ -113,8 +113,8 @@ for (const name of want.length ? want : ['view']) {
   page.on('console', (m) => { if (['error', 'warning'].includes(m.type()) && !/GPU stall|swiftshader/i.test(m.text())) { console.log(name, m.type(), m.text().slice(0, 1500)); if (m.type() === 'error' && !/favicon|404/.test(m.text())) failed = true; } });
   page.on('pageerror', (e) => { failed = true; console.log(name, 'pageerror', e.message); });
   if (process.env.STRICT) await page.addInitScript(strict);
-  await page.goto(`http://localhost:${server.address().port}/?manual${/\bhome\(/.test(SCENES[name] ?? name) ? '&rounds' : ''}&seed=${process.env.SEED ?? 7}${process.env.LEVEL ? `&level=${process.env.LEVEL}` : '&pr=1&shadow=2048'}`);
-  await page.waitForFunction(() => window.game && (window.game.round.home || !window.game.round.enabled), null, { timeout: 120000 });
+  await page.goto(`http://localhost:${server.address().port}/?manual${/\bhome\(/.test(SCENES[name] ?? name) ? '&rounds&shop' : ''}&seed=${process.env.SEED ?? 7}${process.env.LEVEL ? `&level=${process.env.LEVEL}` : '&pr=1&shadow=2048'}`);
+  await page.waitForFunction(() => window.game && (window.game.round.home || !location.search.includes('shop')), null, { timeout: 120000 });
   const res = await page.evaluate(async (code) => {
     const { game } = window, { ctx } = game;
     let cam = null, sim = 0, frames = 0;

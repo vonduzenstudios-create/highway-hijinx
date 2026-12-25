@@ -15,6 +15,7 @@ import { Bike } from './bike';
 import { DOOR, House, PORCH } from './house';
 import { boxesFor, Packing, type Bought, type Box, type Brand } from './parcels';
 import { BED, FLOOR, Room, SCREEN } from './room';
+import type { Pointer } from '../shop/film';
 import { surface, Things } from './things';
 
 /** The online shop, as far as his computer needs to know it. */
@@ -29,8 +30,8 @@ export interface Store {
   readonly fresh: boolean;
   /** What he orders in the opening. */
   readonly starter: Bought[];
-  /** Draws the screen while he shops by himself, `t` seconds in. Below 0 it is the plain front page. May tell where the pointer is, 0 to 1. */
-  film(g: CanvasRenderingContext2D, t: number): { x: number; y: number; press?: boolean } | void;
+  /** Draws the screen while he shops by himself, `t` seconds in. Below 0 it is the plain front page. Tells where the pointer is. */
+  film(g: CanvasRenderingContext2D, t: number): Pointer;
 }
 export interface HomeHost {
   shop: Store; brand: Brand;
@@ -61,6 +62,8 @@ export class Home implements Act {
   told = false; done = false; dark = 0; shake = 0.6;
   /** What he bought last. */
   bought: Bought[] = [];
+  /** Whether he goes home between rounds at all. */
+  wanted: () => boolean = () => true;
   /** The page is open and the mouse belongs to the player. */
   shopping = false;
   /** The page has opened or closed. */
@@ -251,14 +254,14 @@ export class Home implements Act {
   }
 
   /** Redraws the monitor, no more often than anyone would notice. */
-  private show(t: number): { x: number; y: number; press?: boolean } | void {
+  private show(t: number): Pointer {
     if (t >= 0 && t - this.drawnFilm < 0.045) return this.pointer;
     this.drawnFilm = t;
-    this.pointer = this.host.shop.film(this.room.canvas.getContext('2d')!, t) ?? undefined;
+    this.pointer = this.host.shop.film(this.room.canvas.getContext('2d')!, t);
     this.room.repaint();
     return this.pointer;
   }
-  private pointer: { x: number; y: number; press?: boolean } | undefined;
+  private pointer: Pointer = { x: 0.5, y: 0.5, press: false };
 
   // ---- playing it
 
@@ -287,21 +290,20 @@ export class Home implements Act {
 
   private look(v: View, pos: Vector3, look: Vector3, fov: number): void { v.pos.copy(pos); v.look.copy(look); v.fov = fov; }
 
-  private screening(t: number, dt: number): void {
-    const p = this.show(t), c = this.host.clicked;
-    // Without a word from the page, the pointer wanders.
-    const x = p ? p.x * 2 - 1 : 0.7 * Math.sin(t * 1.3) * Math.sin(t * 0.7), y = p ? p.y * 2 - 1 : 0.6 * Math.cos(t * 1.1), press = p?.press || Math.abs(t - c) < 0.09 ? 1 : 0;
-    this.hx += (x - this.hx) * Math.min(1, dt * 14); this.hy += (y - this.hy) * Math.min(1, dt * 14);
+  /** His hand follows the pointer. Returns true at the moment he clicks. */
+  private screening(t: number, dt: number): boolean {
+    const was = this.pointer.press, p = this.show(t), c = this.host.clicked, press = p.press ? 1 : 0;
+    this.hx += (p.x * 2 - 1 - this.hx) * Math.min(1, dt * 14); this.hy += (p.y * 2 - 1 - this.hy) * Math.min(1, dt * 14);
     this.room.point(this.hx, this.hy);
     atDesk(this.hx, this.hy, press, 0.5 + 0.5 * smooth((t - c + 2) / 2), t, this.stance);
+    return p.press && !was;
   }
   private hx = 0; private hy = 0;
 
   private 'film'(ctx: GameContext, dt: number, t: number, v: View, at: At, say: Say): void {
     void ctx;
     const c = this.host.clicked, m = A.set(SCREEN.x + 0.3, FLOOR + 0.84, -1.05);
-    this.screening(t, dt);
-    if (at(c)) say('click', m);
+    if (this.screening(t, dt)) say('click', m);
     if (t > c + 0.3) CHEER.at(t - c - 0.3, ROOM_FRAME, this.stance);
     if (at(c + 0.55)) ctx.events.emit('voice', { kind: 'laugh', position: B.set(SCREEN.x, FLOOR + 1.3, -0.6).clone(), pitch: 125, seconds: 1.4, seed: 3 });
     // Over his right shoulder, creeping in until he orders, then back out to give him room.
