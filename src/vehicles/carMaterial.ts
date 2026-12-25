@@ -270,7 +270,7 @@ float hhLine(float d, float w) { float e = min(fwidth(d), .03) * .75; return 1. 
 /** 1 while a pattern of this many cells per metre is wider than a pixel, falling to 0 as it gets too fine to draw. */
 float hhSeen(float perMetre) { return 1. - smoothstep(.25, .8, length(fwidth(vRest)) * perMetre); }
 float hhHex(vec2 p) { p.x *= 1.1547; p.y += mod(floor(p.x), 2.) * .5; p = abs(mod(p, 1.) - .5); return abs(max(p.x * 1.5 + p.y, p.y * 2.) - 1.); }
-float hhRough, hhMetal, hhCoat, hhFlake = 0., hhOpen = 1.; // hhOpen: share of the sky that reaches a place inside
+float hhRough, hhMetal, hhCoat, hhFlake = 0., hhRoom = 1.; // hhRoom: share of the sky that reaches a place inside
 vec3 hhGlow = vec3(0.), hhBump = vec3(0.);
 /** Paint, juice, flour. Returns colour and cover; wet ones run down the side. */
 vec4 hhSplatter(vec3 p, vec3 n, out float wet) {
@@ -431,7 +431,7 @@ const fragmentShell = /* glsl */ `
   if (inside) {
     // Light comes in through the windows: little of it gets down to the floor, more onto what lies under the glass.
     float h = smoothstep(uSize.w + .1, uCab.x + .12, p.y); vec3 n = normalize(vRestN) * (back ? -1. : 1.);
-    hhOpen = mix(.2, .72, h) * (.8 + .2 * n.y) + .22 * smoothstep(uCab.z - .75, uCab.z - .3, p.z) * h * max(0., n.y);
+    hhRoom = mix(.2, .72, h) * (.8 + .2 * n.y) + .22 * smoothstep(uCab.z - .75, uCab.z - .3, p.z) * h * max(0., n.y);
   }
   if (lining) {}
   else if (back) { col = kind == ${m('paint')} || kind == ${m('inner')} ? vPaint * .25 + .01 : col * .5; hhRough = .88; hhMetal = 0.; hhCoat = 0.; hhGlow = vec3(0.); hhFlake = 0.; }
@@ -543,11 +543,11 @@ function patchFragment(sh: WebGLProgramParametersWithUniforms, body: string): vo
         if (hhFlake > 0.) { vec3 k = floor(vRest * 900.); float near = smoothstep(.0016, .0004, length(fwidth(vRest))); normal = normalize(normal + (vec3(hhHash(k), hhHash(k + 7.), hhHash(k + 13.)) - .5) * .05 * near * hhFlake); }
       }`)
     .replace('#include <aomap_fragment>', `#include <aomap_fragment>
-      if (hhOpen < 1.) {
+      if (hhRoom < 1.) {
         // Sunlight that has bounced about in the cabin is warm.
-        reflectedLight.indirectDiffuse = reflectedLight.indirectDiffuse * hhOpen + diffuseColor.rgb * vec3(.62, .58, .52) * hhOpen; reflectedLight.indirectSpecular *= hhOpen * .8;
+        reflectedLight.indirectDiffuse = reflectedLight.indirectDiffuse * hhRoom + diffuseColor.rgb * vec3(.62, .58, .52) * hhRoom; reflectedLight.indirectSpecular *= hhRoom * .8;
         #ifdef USE_CLEARCOAT
-          clearcoatSpecularIndirect *= hhOpen * .8;
+          clearcoatSpecularIndirect *= hhRoom * .8;
         #endif
       }`)
     .replace('#include <opaque_fragment>', '// A glint on something thinner than a pixel turns into a row of white dots. Far away, no glint outshines white paint.\nif (!hhBroken(vec4(outgoingLight, 1.))) outgoingLight = min(outgoingLight, hhGlow + mix(90., 1.6, smoothstep(6., 22., vViewPosition.z)));\n#include <opaque_fragment>')

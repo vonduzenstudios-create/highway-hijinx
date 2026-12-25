@@ -136,8 +136,9 @@ function roofAt(sh: Shape, x: number, z: number): number {
 /** The outline of the dashboard at a place across the car, from the windscreen over the edge and down to the feet. */
 function outline(sh: Shape, x: number, D: number, T: number): Knot[] {
   const s = sh.s, u = Math.abs(x) / (s.width / 2), y0 = s.cowlY + 0.025 - 0.06 * u * u, d = D + 0.025 - 0.05 * u * u, g = Math.max(glassAt(sh, x, y0, 0.004), d + 0.12);
+  const side = Math.sign(x) * Math.min(Math.abs(x), sh.halfAt(y0, g) - 0.03);
   return rounded([
-    [x, y0, g, 0], [x, (y0 + T) / 2 - 0.004, (g + d) / 2 + 0.03, 1], [x, T + 0.002, d + 0.05, 2], [x, T - 0.008, d + 0.004, 3], [x, T - 0.034, d - 0.004, 4], [x, T - 0.046, d + 0.012, 5],
+    [side, y0, g, 0], [x, (y0 + T) / 2 - 0.004, (g + d) / 2 + 0.03, 1], [x, T + 0.002, d + 0.05, 2], [x, T - 0.008, d + 0.004, 3], [x, T - 0.034, d - 0.004, 4], [x, T - 0.046, d + 0.012, 5],
     [x, T - 0.05, d + 0.034, 6], [x, T - 0.118, d + 0.03, 7], [x, T - 0.123, d + 0.004, 8], [x, T - 0.145, d - 0.012, 9], [x, T - 0.24, d - 0.002, 10], [x, T - 0.32, d + 0.05, 11], [x, T - 0.355, d + 0.13, 12],
     [x, T - 0.36, d + 0.3, 13],
   ]);
@@ -164,7 +165,7 @@ function gauges(shell: Builder, s: VehicleSpec, D: number, T: number, eye: numbe
   const [sx, sy] = s.seat, cy = dialsAt(s, T), top = Math.max(cy + 0.078, T + 0.026), zf = D + 0.03;
   // The cowl: an arch that starts over the wheel and melts into the top of the dashboard.
   const half = 0.183, arch = (t: number, grow: number, drop: number): Knot[] => range(26, -1, 1).map((t0): Knot => {
-    const a = Math.sign(t0) * (1 - (1 - Math.abs(t0)) ** 1.8), e = Math.pow(Math.abs(a), 11), low = cy - 0.075;
+    const a = Math.sign(t0) * (1 - (1 - Math.abs(t0)) ** 1.8), e = Math.pow(Math.abs(a), 24), low = cy - 0.075;
     return [sx + a * (half + grow), low + (top + grow - low) * (1 - e) - drop, D - 0.012 + t + 0.022 * a * a, a];
   });
   const rows = [arch(0.115, -0.012, 0.0), arch(0.05, -0.012, 0), arch(0.006, -0.011, 0), arch(-0.004, -0.005, 0), arch(0.002, 0.001, 0), arch(0.04, 0.003, 0.001), arch(0.13, 0, 0.006), arch(0.24, -0.02, 0.035)];
@@ -173,7 +174,7 @@ function gauges(shell: Builder, s: VehicleSpec, D: number, T: number, eye: numbe
   face([sx, cy - 0.004, zf], 0.342, 0.128, 0.16, Mat.dials);
   box(0, Mat.plastic, [sx, cy - 0.072, D + 0.036], [0.36, 0.01, 0.075], 0.004);
   // Dark all round the dials, up to the cowl.
-  box(0, Mat.plastic, [sx, (cy - 0.07 + top) / 2, zf + 0.009], [0.352, top - cy + 0.066, 0.008], 0.002);
+  box(0, Mat.plastic, [sx, (cy - 0.07 + top) / 2, zf + 0.009], [0.33, top - cy + 0.062, 0.008], 0.002);
   void eye;
   // Column and its two stalks. The wheel stands in front of them.
   const wy = sy + 0.36, wz = s.seat[2] + 0.4;
@@ -269,9 +270,11 @@ function seats(shell: Builder, s: VehicleSpec): void {
     };
     const across = (q: Pt) => Math.min(...middles.map((c) => Math.abs(q.x - cx - c))) - reach, along = (q: Pt) => q.y * 0.97 - q.z * 0.97;
     shell.add(solid(f, [cx - w / 2 - 0.08, sy - 0.2, cz - 0.62], [cx + w / 2 + 0.08, sy + 0.76, cz + 0.38], cell), 0, Mat.seat, along, across);
+    // Pushed down on the back seat of a sedan, whose rear window comes low.
+    const low = bench && s.id === 'sedan' ? 0.115 : 0;
     for (const h of middles) {
-      shell.add(solid((x, y, z) => rbox(cx + h, sy + 0.785, cz - 0.45, 0.25, 0.165, 0.1, 0.045, 0.2)(x, y, z + (x - cx - h) ** 2 * 0.9), [cx + h - 0.17, sy + 0.67, cz - 0.57], [cx + h + 0.17, sy + 0.9, cz - 0.35], 0.03), 0, Mat.seat, one, (q) => Math.abs(q.x - cx - h) + 0.02);
-      for (const k of [-0.055, 0.055]) shell.add(tube([[cx + h + k, sy + 0.6, cz - 0.41], [cx + h + k, sy + 0.74, cz - 0.445]], 0.006, 6), 0, Mat.chrome, one, one);
+      shell.add(solid((x, y, z) => rbox(cx + h, sy + 0.785 - low, cz - 0.45 + low * 0.3, 0.25, 0.165, 0.1, 0.045, 0.2)(x, y, z + (x - cx - h) ** 2 * 0.9), [cx + h - 0.17, sy + 0.67 - low, cz - 0.57 + low * 0.3], [cx + h + 0.17, sy + 0.9 - low, cz - 0.35 + low * 0.3], 0.03), 0, Mat.seat, one, (q) => Math.abs(q.x - cx - h) + 0.02);
+      if (!low) for (const k of [-0.055, 0.055]) shell.add(tube([[cx + h + k, sy + 0.6, cz - 0.41], [cx + h + k, sy + 0.74, cz - 0.445]], 0.006, 6), 0, Mat.chrome, one, one);
     }
     if (bench) return;
     for (const k of [-1, 1]) shell.add(solid(rbox(cx + k * (w / 2 + 0.004), sy - 0.105, cz - 0.02, 0.03, 0.085, 0.46, 0.013), [cx + k * (w / 2 + 0.004) - 0.03, sy - 0.17, cz - 0.27], [cx + k * (w / 2 + 0.004) + 0.03, sy - 0.04, cz + 0.23], 0.022), 0, Mat.plastic, one, one);
@@ -366,7 +369,7 @@ function overhead(shell: Builder, sh: Shape, eye: number[], box: Box): void {
   const m = mirrorPlan(s)[0], at = (x: number, y: number, z: number) => [0, 1, 2].map((i) => m.at[i] + m.right[i] * x + m.up[i] * y + m.n[i] * z);
   const local = (x: number, y: number, z: number) => [m.right, m.up, m.n].map((a) => (x - m.at[0]) * a[0] + (y - m.at[1]) * a[1] + (z - m.at[2]) * a[2]);
   const shape = rbox(0, 0, -0.012, m.w + 0.012, m.h + 0.012, 0.046, 0.021);
-  const cut = (x: number, y: number, z: number) => { const [a, b, c] = local(x, y, z); return smax(shape(a, b, c), c - 0.0005, 0.003); }, t = solid(cut, m.at.map((v, i) => v - [0.15, 0.07, 0.11][i]), m.at.map((v, i) => v + [0.15, 0.07, 0.11][i]), 0.011);
+  const cut = (x: number, y: number, z: number) => { const [a, b, c] = local(x, y, z); return smax(shape(a, b, c), c + 0.0015, 0.003); }, t = solid(cut, m.at.map((v, i) => v - [0.15, 0.07, 0.11][i]), m.at.map((v, i) => v + [0.15, 0.07, 0.11][i]), 0.011);
   shell.add(t, 0, Mat.gloss, one, one);
   // Until somebody looks into it the glass only shines.
   const g = [[-1, -1], [1, -1], [1, 1], [-1, 1]].map(([a, b]) => Object.assign(point(at((a * (m.w - 0.02)) / 2, (b * (m.h - 0.012)) / 2, 0.0008)), { nx: m.n[0], ny: m.n[1], nz: m.n[2] }));
