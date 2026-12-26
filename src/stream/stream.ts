@@ -1,5 +1,6 @@
 import { mulberry, type GameContext, type System } from '../core/context';
-import type { GameEvents } from '../core/events';
+import type { Footage, GameEvents } from '../core/events';
+import { plain } from '../core/words';
 import type { ItemDef } from '../throwing/catalog';
 import type { Vehicle } from '../vehicles/vehicle';
 import { Channel } from './channel';
@@ -49,18 +50,27 @@ const LEAVE = 0.08;
 const LOYAL = 0.05, FAITH = 10;
 /** Seconds between two times that somebody in chat gives him away to the police, how nearly he has to have lost them, and how often at most. */
 const LEAKS = 9, NEARLY = 0.4, TRAITOR = 2;
+/** How many more people tune in while he shows what his cameras have filmed, as a share, and in how many seconds. */
+const TELLS = 0.4, SPREADS = 20;
+/** Seconds of one camera in the replay that count as watched, and what that is worth, see `thrill()`. */
+const SEEN = 3, TREAT = 0.015;
+/** How thrilled those are who wait for him on the bridge. */
+const EAGER = 0.12;
 /** Lines kept, and those that may wait at once. */
 const KEPT = 12, WAITING = 14;
 /** The same topic starts again only after so many seconds. */
 const REST = 3.5;
 const BIG: Record<string, string> = { semi: 'semi truck', box: 'semi trailer', coach: 'bus', motorhome: 'RV', camper: 'camper', boat: 'boat', cradle: 'boat trailer' };
 const called = ({ spec }: Vehicle): string => (spec.look === 'police' ? 'cop car' : BIG[spec.id] ?? (spec.id === 'suv' ? 'SUV' : spec.id));
-const plain = (d: { name: string }): string => (d.name === d.name.toUpperCase() ? d.name : d.name[0].toLowerCase() + d.name.slice(1));
 
 /** How freely people give, by the size of the channel: 1 on the first day, about 4 at ten thousand followers, 7 at a million. */
 export const generosity = (followers: number): number => 1 + 1.3 * Math.log10(1 + followers / 30);
 /** Who watches when nothing happens, and how many more while it does. */
 export const audience = (followers: number, hype: number): number => (4 + 0.35 * followers ** 0.8) * (0.35 + 1.6 * hype) + 260 * hype * hype;
+/** How the number of viewers wobbles in a scene that one can only watch, `t` seconds into it: up and back, never below what it was. */
+const flutter = (t: number): number => 0.045 * (1 - Math.cos(t * 0.83)) * (0.75 + 0.25 * Math.sin(t * 2.1));
+/** The topic for each of his cameras. */
+const CAMERAS: Record<Footage, Topic> = { fall: 'camFall', seat: 'camSeat', verge: 'camVerge', smash: 'camSmash', wall: 'camWall', bag: 'camBag', flight: 'camFlight', fire: 'camFire' };
 /** Whole dollars as people give them: small sums exact, larger ones round. */
 export const tidy = (n: number): number => Math.max(1, n < 10 ? Math.round(n) : n < 100 ? Math.round(n / 5) * 5 : Math.round(n / 25) * 25);
 
@@ -137,6 +147,10 @@ export class Stream implements System {
   private stage: GameEvents['heat']['stage'] = 'cold';
   private phase: Phase = 'play';
   private now = 0;
+  /** Seconds of play: they pass slower in slow motion or on a slow computer, and not at all while he only watches. What he has to do in time goes by them. */
+  private clock = 0;
+  /** Seconds in a scene that the player can only watch, and seconds that the same camera has been on in the replay, or -1. */
+  private aired = 0; private shot = -1;
   private queue: { at: number; line: ChatLine }[] = [];
   private spoke = 0;
   private gifts: GameEvents['donation'][] = [];
@@ -173,6 +187,8 @@ export class Stream implements System {
     for (let i = 0; i < 40; i++) this.crowd.push(stranger(this.dice));
   }
 
+  /** The number of viewers for the screen. */
+  get watching(): number { return this.viewers * (1 + flutter(this.aired)); }
   get name(): string { return this.channel.name; }
   get followers(): number { return Math.max(1, this.channel.followers + Math.floor(this.won)); }
   /** Days on end without a second off the air, and how much more people give for it. */
@@ -189,9 +205,9 @@ export class Stream implements System {
     e.on('home', ({ part, first }) => { if (this.phase === 'home' && part) this.part(part, !!first); });
     on('itemThrown', ({ item }) => {
       if (this.phase !== 'play') return;
-      this.flown = { item: item.def, at: this.now, hit: false }; this.quiet = 0;
+      this.flown = { item: item.def, at: this.clock, hit: false }; this.quiet = 0;
       this.react('throw', 1, { item: plain(item.def) });
-      if (this.request?.item?.id === item.def.id) this.tried = this.now;
+      if (this.request?.item?.id === item.def.id) this.tried = this.clock;
       this.dares.thrown(item.def);
     });
     on('itemHitVehicle', ({ item, vehicle, point }) => {
@@ -229,6 +245,8 @@ export class Stream implements System {
     on('bolts', ({ seconds }) => this.dares.bolts(seconds));
     on('stunt', ({ state }) => this.stunt(state));
     on('clipped', (c) => this.cut(c));
+    // To those who watch, every angle of the replay is another camera that he has put somewhere.
+    on('footage', ({ shows, vehicle, item }) => { this.shot = shows ? 0 : -1; if (shows) this.react(CAMERAS[shows], 3, { car: vehicle && called(vehicle), item: item ? plain(item.def) : 'thing' }); });
     // Those who like him pay for his lawyer, all at once.
     on('tackle', () => { this.thrill(0.4, 'caught'); this.react('caught', 5); if (this.counts) for (let i = 0; i < 1 + Math.log10(1 + this.viewers); i++) this.give('caught'); });
     on('fart', () => { this.thrill(0.1, 'caught'); this.react('fart', 3); });
@@ -245,14 +263,21 @@ export class Stream implements System {
     if (phase === was && phase !== 'home') return;
     if (this.dark && phase !== 'drive') this.light();
     if (phase === 'play') {
-      this.open = true; this.wrecked.clear(); this.flown = null; this.nextAsk = Math.max(this.nextAsk, this.now + 5);
-      if (was === 'home') { this.morning(); this.hail(); }
+      this.open = true; this.wrecked.clear(); this.flown = null; this.nextAsk = Math.max(this.nextAsk, this.clock + 5);
+      if (was === 'home') {
+        this.morning();
+        // However long he took at home, the same people wait for him here.
+        this.hype = EAGER; this.viewers = this.draw;
+        this.hail();
+      }
     } else {
       this.drop(); this.poll = null;
-      // To wait for the police is a dare that goes on through the replay.
-      if (!(phase === 'aftermath' && this.dares.now?.taken && this.dares.now.id === 'late')) this.dares.drop();
+      // To wait for the police is a dare that goes on through the replay. The others are off, and lost only if he has had all his throws: nobody pays for wanting to see the replay.
+      const d = this.dares.now;
+      if (d?.taken && was === 'play' && d.id !== 'late' && this.throws() <= 0) this.dares.drop();
+      else if (!(phase === 'aftermath' && d?.taken && d.id === 'late')) this.dares.now = null;
     }
-    if (phase !== 'drive') this.hunted = -1; else { this.leaks = 0; this.nextAsk = this.now + 16; }
+    if (phase !== 'drive') this.hunted = -1; else { this.leaks = 0; this.nextAsk = this.clock + 16; }
     if (phase !== 'ride') { this.hands = -1; this.may = false; }
     if (phase === 'home') { if (this.open) this.settle(false); this.react('still', 3); }
     this.enter(sceneOf(phase));
@@ -270,15 +295,17 @@ export class Stream implements System {
   private enter(scene: SceneName): void {
     this.quiet = 0;
     if (scene === this.scene) return;
+    this.viewers = this.watching; this.aired = 0; this.shot = -1;
     this.scene = scene; this.changes++;
+    if (scene === 'replay') this.queue.length = 0; // from here on they talk about the footage
     if (scene !== 'bridge') this.react(SCENES[scene].talk, 3);
   }
 
   /** On air, and from now on for good. */
   private begin(): void {
     this.live = true;
-    this.hype = 0.12; this.viewers = audience(this.followers, 0) * 0.6;
-    this.nextAsk = this.now + 7; this.changes++;
+    this.hype = EAGER; this.viewers = audience(this.followers, 0) * 0.6;
+    this.nextAsk = this.clock + 7; this.changes++;
     if (this.phase === 'play') this.hail();
   }
 
@@ -342,7 +369,7 @@ export class Stream implements System {
   /** Something came of the last throw, if only by way of fright or oil. */
   private landed(): void {
     if (this.flown) this.flown.hit = true;
-    if (this.request?.item && this.now - this.tried < FLIES) this.fill();
+    if (this.request?.item && this.clock - this.tried < FLIES) this.fill();
   }
 
   /** Something worth watching happened. All that happens in one good round comes to about 1. */
@@ -384,7 +411,7 @@ export class Stream implements System {
   private ask(): void {
     const owned = this.owns(), wished = owned.find((d) => d.id === this.channel.wish?.id), plan = this.dice();
     if (this.stage === 'hot' || this.stage === 'coming') {
-      if (!this.lateAsked && this.bike()) { this.lateAsked = true; this.dare('late'); } else this.nextAsk = this.now + 6;
+      if (!this.lateAsked && this.bike()) { this.lateAsked = true; this.dare('late'); } else this.nextAsk = this.clock + 6;
       return;
     }
     if (!wished && owned.length > 1 && plan < 0.4) { this.vote(owned); return; }
@@ -412,7 +439,7 @@ export class Stream implements System {
 
   private fill(): void {
     const r = this.request!;
-    this.request = null; this.nextAsk = this.now + 9 + 7 * this.dice();
+    this.request = null; this.nextAsk = this.clock + 9 + 7 * this.dice();
     this.tellHow(`Request done: $${r.bonus} from ${r.from}`, true);
     this.gifts.unshift({ from: r.from, amount: r.bonus, text: r.item ? `As promised, for the ${plain(r.item)}.` : 'As promised. You earned it.' });
     if (r.item && this.channel.wish?.id === r.item.id) this.channel.put({ wish: null });
@@ -428,7 +455,7 @@ export class Stream implements System {
   private drop(why?: string): void {
     const r = this.request;
     if (!r) return;
-    this.request = null; this.nextAsk = this.now + 10; this.changes++;
+    this.request = null; this.nextAsk = this.clock + 10; this.changes++;
     this.tell('gone', r);
     if (why) { this.tellHow(why, false); this.react('gone', 2); }
   }
@@ -470,10 +497,14 @@ export class Stream implements System {
   }
 
   /** The player says yes to whatever waits for it. */
-  accept(): void { if (this.live && this.dares.take()) { this.changes++; this.thrill(0.03, 'idle'); this.react('took', 3); } }
+  accept(): void {
+    // Without anything left to throw it could only be lost.
+    if (this.phase === 'play' && this.dares.now?.id !== 'late' && this.throws() <= 0) return;
+    if (this.live && this.dares.take()) { this.changes++; this.thrill(0.03, 'idle'); this.react('took', 3); }
+  }
 
   private judged(d: { pays: number; from: string }, won: boolean | null): void {
-    this.nextAsk = this.now + 8 + 6 * this.dice(); this.changes++;
+    this.nextAsk = this.clock + 8 + 6 * this.dice(); this.changes++;
     if (!this.live) return;
     if (won === null) { this.hype *= 0.8; this.react('chicken', 2); return; }
     if (won) {
@@ -526,7 +557,7 @@ export class Stream implements System {
   private morning(): void {
     if (!this.clip || !this.counts) { this.clip = null; return; }
     const f = (this.fame = publish(this.clip, this.followers, this.dice));
-    this.clip = null; this.fameAt = this.now; this.nextAsk = Math.max(this.nextAsk, this.now + NEWS); this.changes++;
+    this.clip = null; this.fameAt = this.now; this.nextAsk = Math.max(this.nextAsk, this.clock + NEWS); this.changes++;
     this.won += f.gained; this.keep();
     if (f.paid) this.onDonation?.(f.paid);
     this.react(f.viral ? 'viral' : f.gained ? 'fresh' : 'dull', f.viral ? 5 : 2);
@@ -586,7 +617,7 @@ export class Stream implements System {
       for (const l of this.lines('leak', 1)) this.write(l);
       this.onLeak?.();
     }
-    if (!this.dares.now && this.hunted >= 0 && this.counts && this.now > this.nextAsk) this.dare(this.dareFor([]) ?? 'fast');
+    if (!this.dares.now && this.hunted >= 0 && this.counts && this.clock > this.nextAsk) this.dare(this.dareFor([]) ?? 'fast');
   }
 
   /** He may pull the plug: only in a chase, when it helps. */
@@ -642,18 +673,26 @@ export class Stream implements System {
     this.changes++; this.spoke = this.now;
   }
 
+  /** Who would watch by now if this went on. */
+  private get draw(): number { return audience(this.followers, this.hype) * (1 + this.heat) * this.gear.viewers * SCENES[this.scene].pull * (1 + TELLS * (1 - Math.exp(-this.aired / SPREADS))); }
+
   /** People write in real time, also in slow motion and during the replay. */
-  render(_ctx: GameContext, _dt: number, realDt: number): void {
+  render(_ctx: GameContext, step: number, realDt: number): void {
     if (!this.enabled) return;
     const dt = Math.min(0.1, realDt);
     this.now += dt;
     if (this.dark) { if (this.now - this.darkAt < NEWS + 1) this.changes++; return; }
     if (!this.live) this.begin();
-    this.hype *= 2 ** (-dt / 12);
-    const goal = audience(this.followers, this.hype) * (1 + this.heat) * this.gear.viewers * SCENES[this.scene].pull;
-    this.viewers += (goal - this.viewers) * (1 - Math.exp(-dt / (goal > this.viewers ? 3 : 14)));
+    // Nobody loses anything by watching: there the mood holds, and people only come.
+    const { stays } = SCENES[this.scene], plays = this.phase === 'play' || this.phase === 'drive', past = plays ? step : dt;
+    if (stays === Infinity) this.aired += dt;
+    if (plays) this.clock += step;
+    this.hype *= 2 ** (-past / (0.86 * stays));
+    const { draw } = this;
+    this.viewers += (draw - this.viewers) * (draw > this.viewers ? 1 - Math.exp(-dt / 3) : 1 - Math.exp(-past / stays));
     this.takings.peak = Math.max(this.takings.peak, this.viewers);
-    if (this.phase === 'play') this.playing(dt); else if (this.phase === 'drive') this.driving(dt);
+    if (this.shot >= 0 && (this.shot += dt) > SEEN) { this.shot = -1; this.thrill(TREAT, 'footage'); }
+    if (this.phase === 'play') this.playing(step); else if (this.phase === 'drive') this.driving(step);
     this.sleep?.step(dt);
     if (this.nextDeal < Infinity) this.shopping(dt);
     // What counts seconds has to be seen counting.
@@ -668,16 +707,16 @@ export class Stream implements System {
   private playing(dt: number): void {
     const { flown, request: r } = this;
     this.quiet += dt;
-    if (flown && !flown.hit && this.now - flown.at > 4.5) { this.flown = null; this.hype *= 0.7; this.react('miss', 3, { item: plain(flown.item) }); }
+    if (flown && !flown.hit && this.clock - flown.at > 4.5) { this.flown = null; this.hype *= 0.7; this.react('miss', 3, { item: plain(flown.item) }); }
     if (r) {
-      const flying = this.now - this.tried < FLIES, was = Math.ceil(r.left);
+      const flying = this.clock - this.tried < FLIES, was = Math.ceil(r.left);
       if (!flying) r.left -= dt;
       if (Math.ceil(r.left) !== was) this.changes++;
       if (r.left <= 0) this.drop(`Too late. ${r.from} kept the $${r.bonus}`);
       else if (r.item && !flying && !this.owns().some((d) => d.id === r.item!.id)) this.drop(`Missed. ${r.from} kept the $${r.bonus}`);
     } else if (this.poll) this.voting(dt);
     else if (this.dares.now) this.dares.step(dt);
-    else if (this.counts && this.now > this.nextAsk) this.ask();
+    else if (this.counts && this.clock > this.nextAsk) this.ask();
   }
 
   /** What chat wants from the player right now, or has to tell him. The most pressing thing only. */

@@ -7,23 +7,26 @@ export interface Scene {
   title: string;
   /** How many watch it, against a quiet minute on the bridge. */
   pull: number;
+  /** Seconds in which people drift off once it gets dull. In what the player can only watch nobody leaves (`HELD`): it must never pay to skip it. */
+  stays: number;
   /** What people talk about when nothing happens. */
   talk: Topic;
 }
 
+const HELD = Infinity;
 export const SCENES = {
-  desk: { title: 'Shopping with chat', pull: 0.8, talk: 'desk' },
-  bed: { title: 'Going to bed', pull: 0.7, talk: 'bed' },
-  asleep: { title: 'Sleeping, live', pull: 0.7, talk: 'asleep' },
-  door: { title: 'Opening the mail', pull: 0.9, talk: 'door' },
-  way: { title: 'Riding to the bridge', pull: 0.9, talk: 'way' },
-  bridge: { title: 'On the bridge', pull: 1, talk: 'idle' },
-  replay: { title: 'Watching it again', pull: 1.1, talk: 'replay' },
-  back: { title: 'Riding home', pull: 1, talk: 'leaves' },
-  run: { title: 'On the run', pull: 1.4, talk: 'getaway' },
-  drive: { title: 'Driving a borrowed car', pull: 1.6, talk: 'drive' },
-  busted: { title: 'Getting arrested', pull: 2, talk: 'caught' },
-  woods: { title: 'Hiding in the woods', pull: 1.2, talk: 'escaped' },
+  desk: { title: 'Shopping with chat', pull: 0.8, stays: 40, talk: 'desk' },
+  bed: { title: 'Going to bed', pull: 0.7, stays: 40, talk: 'bed' },
+  asleep: { title: 'Sleeping, live', pull: 0.7, stays: 40, talk: 'asleep' },
+  door: { title: 'Opening the mail', pull: 0.9, stays: 40, talk: 'door' },
+  way: { title: 'Riding to the bridge', pull: 0.9, stays: 40, talk: 'way' },
+  bridge: { title: 'On the bridge', pull: 1, stays: 14, talk: 'idle' },
+  replay: { title: 'Showing his footage', pull: 1.1, stays: HELD, talk: 'replay' },
+  back: { title: 'Riding home', pull: 1, stays: HELD, talk: 'leaves' },
+  run: { title: 'On the run', pull: 1.4, stays: HELD, talk: 'getaway' },
+  drive: { title: 'Driving a borrowed car', pull: 1.6, stays: 14, talk: 'drive' },
+  busted: { title: 'Getting arrested', pull: 2, stays: HELD, talk: 'caught' },
+  woods: { title: 'Hiding in the woods', pull: 1.2, stays: HELD, talk: 'escaped' },
 } satisfies Record<string, Scene>;
 export type SceneName = keyof typeof SCENES;
 

@@ -163,7 +163,7 @@ export class RoundSystem implements System {
     this.vanish = new Vanish(this.runner, this.figure, this.host.traffic, this.host.environment);
     this.hud.throws(r.left);
     e.on('heat', ({ level, stage }) => this.hud!.heat(level, stage));
-    this.heat.listen(e, () => this.enabled && (this.phase === 'play' || this.phase === 'aftermath') && !this.leaving);
+    this.heat.listen(e, () => this.enabled && (this.phase === 'play' || this.phase === 'aftermath') && !this.leaving && !this.showing);
     this.heat.rest(true);
     this.tape.listen(e); this.witness.listen(e, () => ctx.time);
     e.on('driverEjected', () => { r.tally.flown++; });
@@ -300,7 +300,11 @@ export class RoundSystem implements System {
     const step = show.step(ctx, dt); this.now = ctx.time;
     if (this.clipAsked) { this.clipAsked = false; this.clip(ctx); }
     if (show.done) { this.endReplay(ctx); return 0; }
-    if (show.angle !== before) this.hud!.angle(show.angle!.name, show.number, show.angles.length);
+    const a = show.angle!;
+    if (a !== before) {
+      this.hud!.camera(a.placed, show.number, show.angles.length);
+      ctx.events.emit('footage', { shows: a.shows, vehicle: a.car, item: a.item });
+    }
     return step;
   }
 
@@ -321,7 +325,8 @@ export class RoundSystem implements System {
     for (let t = tape.end - 9; t < tape.end; t += 0.12) { tape.play(ctx, t, true); this.host.drift(0.12); }
     tape.close(ctx);
     ctx.timeScale = 1;
-    this.hud!.angle('');
+    this.hud!.camera(null);
+    ctx.events.emit('footage', { shows: null });
     this.clock = 0;
   }
 
@@ -461,11 +466,14 @@ export class RoundSystem implements System {
     this.hud!.fade(this.veil);
   }
 
+  /** From the replay until he has had his laughs. Whoever watches that must not be worse off than who skips it, so nothing makes it hotter. */
+  private get showing(): boolean { return this.phase === 'aftermath' && !(this.asked >= 0 && this.boast.over); }
+
   /** Heat rises with time. Once the police are on their way, they can be heard. */
   private simmer(ctx: GameContext, dt: number): void {
     const { heat } = this;
     if (this.fate && this.rules.tally.wrecked) heat.fill();
-    heat.step(dt);
+    heat.step(this.showing ? 0 : dt);
     if (heat.called) this.patrol.approach(ctx, this.home?.wheels ? 1 : this.host.player.pos.x >= 0 ? 1 : -1, heat.near);
   }
 
@@ -548,7 +556,7 @@ export class RoundSystem implements System {
     this.apply(ctx, this.view, 1);
   }
 
-  /** He dabs and laughs while the player makes up their mind. The longer that takes, the hotter it gets. */
+  /** He dabs and laughs while the player makes up their mind. Once he is done laughing it gets hotter with every second. */
   private choose(ctx: GameContext, dt: number): void {
     const { heat } = this;
     this.asked += dt;

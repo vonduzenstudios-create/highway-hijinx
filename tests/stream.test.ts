@@ -65,7 +65,8 @@ describe('chat', () => {
       if (bar >= 0) expect(Object.keys(REGULARS), l).toContain(l.slice(0, bar));
       for (const m of l.matchAll(/\{(\w+)\}/g)) blanks.add(`${topic} ${m[1]}`);
     }
-    const given = ['idle n', 'throw item', 'miss item', 'hit item', 'hit car', 'semi car', 'pileup n', 'asked want', 'item want', 'desk n', 'look want', 'cart want', 'uncart want', 'voting want', 'voted want', 'strike item', 'strike car', 'smash car', 'flight car', 'fire car'];
+    const given = ['idle n', 'throw item', 'miss item', 'hit item', 'hit car', 'semi car', 'pileup n', 'asked want', 'item want', 'desk n', 'look want', 'cart want', 'uncart want', 'voting want', 'voted want', 'strike item', 'strike car', 'smash car', 'flight car', 'fire car',
+      'camFall item', 'camFall car', 'camSeat car', 'camVerge car', 'camSmash car', 'camWall car', 'camBag car'];
     for (const b of blanks) expect(given).toContain(b);
   });
   it('talks about what happens, soon after it does', () => {
