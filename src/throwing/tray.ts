@@ -2,7 +2,19 @@ import type { GameContext } from '../core/context';
 import type { ItemDef } from './catalog';
 import { photograph } from './photo';
 
-const PX = 160;
+const PX = 160, ROOM = 12;
+
+/**
+ * The photograph with its shadow painted in, as a plain image. Browsers draw every canvas and every CSS shadow over the
+ * running game anew with each frame: with a row of them that was over a hundred small steps for the graphics chip.
+ */
+function print(photo: HTMLCanvasElement): HTMLImageElement {
+  const c = document.createElement('canvas'), g = c.getContext('2d', { willReadFrequently: true })!, img = new Image();
+  c.width = photo.width + ROOM * 2; c.height = photo.height + ROOM * 2;
+  g.shadowColor = '#0009'; g.shadowOffsetY = 5; g.shadowBlur = 8; g.drawImage(photo, ROOM, ROOM);
+  img.alt = ''; img.src = c.toDataURL();
+  return img;
+}
 
 /** The row of things to throw: a small photograph of each, the chosen one in the middle. */
 export class Tray {
@@ -48,7 +60,7 @@ export class Tray {
     const i = this.shot;
     if (i >= this.defs.length) return false;
     this.shot++;
-    this.cells[i].append(photograph(ctx, this.defs[i], PX));
+    this.cells[i].append(print(photograph(ctx, this.defs[i], PX)));
     return true;
   }
 }
