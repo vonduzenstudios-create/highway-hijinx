@@ -32,6 +32,11 @@ export interface GameEvents {
   itemBoarded: { item: Item; vehicle: Vehicle; how: 'stuck' | 'inside' | 'lap' | 'clings' | 'through'; pane: GlassPane; point: Vector3; seat?: number };
   /** One of dozens of small things, a golf ball or an egg, hits a car or, without `vehicle`, the road. It `burst` if it broke or split. */
   pelletHit: { kind: PelletKind; vehicle: Vehicle | null; point: Vector3; speed: number; burst: boolean };
+  /**
+   * A car drags a thing along that has caught under its bumper. Told about 16 times a second, `first` the first time.
+   * `point` is where the thing scrapes over the road, `force` (0 to 1) how hard it presses on it.
+   */
+  itemDragged: { item: Item; vehicle: Vehicle; point: Vector3; speed: number; force: number; first: boolean };
   /** The hook at the end of a cord from the bridge has caught this car. */
   itemHooked: { item: Item; vehicle: Vehicle; point: Vector3 };
   /** A chain or cord goes tight with a jerk, `force` in newtons. For a cord with a car on it only the first time. */
@@ -146,7 +151,7 @@ export interface GameEvents {
 }
 
 /** What one of his cameras has filmed, by where it was: on the thing he threw, in the car, beside the road, at a crash, at the barrier, next to an airbag, after somebody in the air or on fire. */
-export type Footage = 'fall' | 'seat' | 'verge' | 'smash' | 'wall' | 'bag' | 'flight' | 'fire' | 'money' | 'shoes';
+export type Footage = 'fall' | 'seat' | 'verge' | 'smash' | 'wall' | 'bag' | 'flight' | 'fire' | 'money' | 'shoes' | 'drag';
 
 type Handler<T> = (e: T) => void;
 

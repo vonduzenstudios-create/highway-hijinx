@@ -67,7 +67,7 @@ describe('chat', () => {
     }
     const given = ['idle n', 'throw item', 'miss item', 'hit item', 'hit car', 'semi car', 'pileup n', 'asked want', 'item want', 'desk n', 'look want', 'cart want', 'uncart want', 'voting want', 'voted want', 'strike item', 'strike car', 'smash car', 'flight car', 'fire car',
       'camFall item', 'camFall car', 'camSeat car', 'camVerge car', 'camSmash car', 'camWall car', 'camBag car',
-      'stuck item', 'stuck car', 'inside item', 'lap item', 'clings item', 'clings car', 'through car', 'golf car', 'dozens n', 'swing car', 'hooked car'];
+      'stuck item', 'stuck car', 'inside item', 'lap item', 'clings item', 'clings car', 'through car', 'golf car', 'dozens n', 'swing car', 'hooked car', 'dragged item', 'dragged car', 'camDrag item'];
     for (const b of blanks) expect(given).toContain(b);
   });
   it('talks about what happens, soon after it does', () => {

@@ -117,7 +117,8 @@ export class DriverBrain {
   /** Burning petrol, which nobody drives into if they can help it. Set by the driver system. */
   fires: readonly { at: Vector3; radius: number; heat: number; car: Vehicle | null }[] = [];
   /** Smoke that nobody sees through, and bees. Set by the driver system. */
-  tricks: { readonly clouds: readonly { at: Vector3; radius: number; long: number }[]; readonly swarms: readonly { car: Vehicle | null }[]; readonly pellets?: { readonly hoard: { readonly at: Vector3 } | null } } = NOTHING;
+  tricks: { readonly clouds: readonly { at: Vector3; radius: number; long: number }[]; readonly swarms: readonly { car: Vehicle | null }[]; readonly pellets?: { readonly hoard: { readonly at: Vector3 } | null };
+    readonly drags?: { readonly caught: readonly { car: Vehicle; item: { position: Vector3 } }[] } } = NOTHING;
   /** Something has been thrown or has crashed. Until then people drive well and nothing goes wrong. */
   unrest = false;
   /** Nobody in the driver's seat any more. */
@@ -358,7 +359,7 @@ export class DriverBrain {
     if (this.ablaze(ctx, dt)) return;
     if (!this.dazed(ctx) && this.stung(ctx, dt)) return;
     if (v.crashed) { this.afterCrash(ctx, dt); return; }
-    if (this.groping(ctx, dt) || this.blownTyre(ctx, dt) || this.fogged(ctx, dt) || this.glued(ctx, dt) || this.lured(ctx, dt)) return;
+    if (this.groping(ctx, dt) || this.blownTyre(ctx, dt) || this.fogged(ctx, dt) || this.glued(ctx, dt) || this.lured(ctx, dt) || this.dragging(ctx, dt)) return;
     const f = this.fright;
     if (f) {
       if (t < f.hit + 0.15) (this.gaze ??= new Vector3()).copy(f.at);
@@ -537,6 +538,24 @@ export class DriverBrain {
   private gluedAt = -1; private standsAt = 0;
   /** Has understood that this car stays where it is. */
   mired = false;
+
+  /** Something is stuck under the nose and roars over the road. The bold try to shake it off by swerving, the others brake, and in the end everybody does. */
+  private dragging(ctx: GameContext, dt: number): boolean {
+    const v = this.car, t = ctx.time, T = this.traits, d = this.tricks.drags?.caught.find((q) => q.car === v);
+    if (!d) { if (this.dragAt >= 0) { this.dragAt = -1; this.mood = 'alert'; this.plan = 'none'; this.gaze = null; } return false; }
+    if (this.dragAt < 0) { this.dragAt = t; this.dragged = false; }
+    const since = t - this.dragAt - 0.25 - 0.4 * T.reaction;
+    if (since < 0) return false;
+    if (!this.dragged) { this.dragged = true; this.fright = null; this.lapseUntil = 0; this.mood = 'panic'; this.cry?.('gasp', 0.6); ctx.events.emit('driverReacted', { vehicle: v, kind: 'notice', source: d.item.position }); }
+    (this.gaze ??= new Vector3()).copy(d.item.position);
+    const { gap, speed } = this.probe(ctx, this.targetX, here), closing = Math.max(0, v.speed - speed), close = (closing * closing) / (2 * Math.max(0.5, gap - 3)), shakes = T.nerve > 0.45 && since < 3.5 && close < 3;
+    this.plan = shakes ? 'none' : 'brake';
+    this.drive(shakes ? 0.4 : -Math.max(v.speed > 6 ? 2.6 + 2.6 * T.attention : 1.6, close * 1.1, gap < 2.5 ? 6 : 0), dt);
+    v.controls.hazards = !shakes; v.controls.horn = false;
+    if (v.speed > 2) this.steerTo(this.targetX + (shakes ? Math.sin(since * 4.4) * (0.5 + 0.6 * T.nerve) * Math.min(1, since * 1.5) : this.drift(t) * 2), shakes ? 0.75 : 1, dt);
+    return true;
+  }
+  private dragAt = -1; private dragged = false;
 
   private greed: null | 'stop' | 'none' = null; private greedAt = 0; private pullUp = 0;
   /** Has stopped for the money and wants out. */

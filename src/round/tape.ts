@@ -27,7 +27,7 @@ interface Wreckage { snapshot?(ctx: GameContext): unknown; restore?(ctx: GameCon
 interface People { capture?(): unknown; replay?: { a: unknown; b: unknown; t: number } | null }
 
 /** Events that make a sight or a sound. */
-const CUES: (keyof GameEvents)[] = ['itemThrown', 'itemHitVehicle', 'itemHitWorld', 'itemBroke', 'pelletHit', 'itemBoarded', 'cashGrabbed', 'carGlued', 'itemHooked', 'tetherPulled', 'tetherSnapped', 'vehicleHit', 'vehicleCrashed', 'glassCracked', 'glassBroke',
+const CUES: (keyof GameEvents)[] = ['itemThrown', 'itemHitVehicle', 'itemHitWorld', 'itemBroke', 'pelletHit', 'itemBoarded', 'cashGrabbed', 'carGlued', 'itemDragged', 'itemHooked', 'tetherPulled', 'tetherSnapped', 'vehicleHit', 'vehicleCrashed', 'glassCracked', 'glassBroke',
   'lampBroke', 'wheelDetached', 'engineDied', 'partLoosened', 'partDetached', 'fireStarted', 'airbagFired', 'airbagHitFace', 'voice', 'driverReacted', 'driverEjected', 'bodyLanded', 'petrolLit', 'personBurns', 'oilSpilt', 'tyreBurst', 'itemVents', 'blast', 'rocketFired', 'rocketBurst'];
 /** Seconds of play kept, and the shortest time between two moments. */
 const KEEP = 32, GAP = 1 / 65;

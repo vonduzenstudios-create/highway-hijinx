@@ -93,6 +93,8 @@ const SCENES = {
   glue: 'lob("glue-drum", 0.3, 0, -0.6); go(9); const p = game.tricks.slicks[0].at; still(new V(p.x + 3.8, 2.8, p.z + 6), new V(p.x, 0.5, p.z - 1))',
   sheet: 'go(1); const v = pick(); game.items.spawn(ctx, find("bedsheet"), v.position.clone().add(new V(0.15, 5.6, v.dir * v.speed * 1.12)), ctx.camera.quaternion.clone().identity(), new V(0, -3, 2 * v.dir), new V()); go(1.8); follow(v, 1.9, 1.8, 3.4, 0, 1.1, 0.2)',
   painted: 'go(1); const v = pick(); glass("paint-can", v, 0.3); go(0.7); follow(v, 2.3, 1.5, 1.2, 0.3, 0.95, 0.1)',
+  // A shopping trolley that a car pushes along in front of it.
+  dragged: 'go(1); const v = pick(); game.items.spawn(ctx, find("trolley"), v.position.clone().add(new V(0.25, 0.5, v.dir * (v.spec.length / 2 + v.speed * 0.35))), ctx.camera.quaternion.clone().identity(), new V(0, 0, 3 * v.dir), new V()); const dice = ctx.random; ctx.random = () => 0.4; go(0.45); ctx.random = dice; go(0.6); follow(v, 2.4, 0.8, v.spec.length / 2 + 2.4, 0, 0.45, v.spec.length / 2)',
   // His evening at home, scene by scene, then the same from the round before: `shop` is the page he buys from.
   desk: 'home("film", 4)', dive: 'home("bed", 1.4)', asleep: 'home("night", 0.6)', awake: 'home("night", 4)', doorstep: 'home("step", 3.2)', bicycle: 'home("leave", 2)', arrival: 'home("bridge", 3.4)',
   // The same with his trailer: what stands at the door, and the ride with a sofa on top of a piano.
