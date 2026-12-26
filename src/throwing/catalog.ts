@@ -75,6 +75,8 @@ export interface ItemDef {
   rollers?: number;
   /** Bursts the tyres that roll over it. */
   spikes?: boolean;
+  /** Light and flat: the wind presses it across a windscreen for a few seconds. Its long side is y, its thin one z. */
+  clings?: boolean;
   /** What it sets off when it breaks: gas that drives it along, gas that may blow up, rockets, thick smoke, a swarm. See tricks.ts. */
   trick?: 'jet' | 'gas' | 'fireworks' | 'smoke' | 'bees';
   /** How much worse it looks to drivers than its size and weight say, 0 to 1. They also take fright at it when it lies or rolls on the road. */
@@ -261,8 +263,8 @@ export const CATALOG: ItemDef[] = [
   },
   // Not for sale anywhere: these come in the mail from viewers.
   {
-    id: 'cutout', name: 'Cardboard you', fan: 0, kind: 'scary', mass: 3.2, size: 0.45, held: 0.95, spheres: corners(0.27, 0.88, 0.045, 0.035).concat([-0.45, 0, 0.45].flatMap((y) => [[0.2, y, 0.01, 0.035], [-0.2, y, -0.01, 0.035]] as Sphere[])),
-    sharpness: 0.1, friction: 0.55, restitution: 0.08, sound: 'soft', air: 0.55, alarm: 0.6, build: G.cutout,
+    id: 'cutout', name: 'Cardboard you', fan: 0, kind: 'scary', mass: 3.2, size: 0.45, held: 0.95, spheres: corners(0.27, 0.88, 0.045, 0.035).concat([-0.45, 0, 0.45].flatMap((y) => [[0.2, y, y / 45, 0.035], [-0.2, y, -y / 45, 0.035]] as Sphere[])),
+    sharpness: 0.1, friction: 0.55, restitution: 0.08, sound: 'soft', air: 0.55, clings: true, alarm: 0.6, build: G.cutout,
   },
   {
     id: 'ducks', name: 'Box of rubber ducks', fan: 0, kind: 'scary', mass: 9, size: 0.26, spheres: corners(0.28, 0.19, 0.2, 0.06).concat([[0, 0, 0, 0.13]]), sharpness: 0.3, friction: 0.7, restitution: 0.2, sound: 'rubber', alarm: 0.4,

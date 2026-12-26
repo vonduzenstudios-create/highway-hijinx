@@ -45,6 +45,8 @@ const MURKY = 5;
 
 /** Share of the windscreen that has to be covered before they cannot see where they are going. */
 const BLIND = 0.45;
+/** How often the horn sticks once the airbag has torn it from the wheel. */
+const STICKS = 0.16;
 
 /** Seconds a car takes to answer the wheel, for each m/s it is going. */
 const LAG = 0.016;
@@ -404,7 +406,7 @@ export class DriverBrain {
    * all of them steering from memory, which goes wrong a little more every second. The wipers clear it in the end.
    */
   private groping(ctx: GameContext, dt: number): boolean {
-    const v = this.car, t = ctx.time, cover = v.splats.length ? covered(v) : 0, T = this.traits;
+    const v = this.car, t = ctx.time, cover = v.splats.length || v.veil ? covered(v) : 0, T = this.traits;
     if (cover < 0.02) { this.blindAt = -1; return false; }
     if (this.blindAt < 0) { if (cover < BLIND) { wipe(v, dt); return false; } this.blindAt = t; this.astray = (ctx.random() - 0.5) * 2; }
     const since = t - this.blindAt;
@@ -656,7 +658,7 @@ export class DriverBrain {
     for (const f of this.fires) if (!f.car && f.heat > 0.3 && f.radius > 0.7) { eyes = lit; see(f.at.x, f.at.z, 0, 0, f.radius * 0.85, f.radius * 0.8); }
     eyes = dark;
     // Junk on the road is worth steering around if it is big enough to see.
-    for (const i of ctx.items) if (!i.airborne && i.def.size > 0.16 && i.position.y < 1.2 && !(Math.abs(i.position.z - pz) > (i.def.seenFrom ?? Infinity)))
+    for (const i of ctx.items) if (!i.airborne && !i.aboard && i.def.size > 0.16 && i.position.y < 1.2 && !(Math.abs(i.position.z - pz) > (i.def.seenFrom ?? Infinity)))
       see(i.position.x, i.position.z, i.velocity.x, i.velocity.z, i.def.size, i.def.size, heft(i.def));
     return out;
   }
@@ -680,7 +682,8 @@ export class DriverBrain {
 
   private afterCrash(ctx: GameContext, dt: number): void {
     const v = this.car, c = v.controls;
-    c.throttle = 0; c.horn = false; c.hazards = true;
+    // Now and then the horn sticks, and nothing will stop it.
+    c.throttle = 0; c.horn = this.airbagAt >= 0 && (this.wobble * 7.13) % 1 < STICKS && ctx.time < this.airbagAt + 4 + (this.wobble % 9); c.hazards = true;
     if (this.injury >= 1) { this.mood = 'stunned'; c.brake = 0; return; }
     if (ctx.time < this.stunUntil) { c.brake = this.traits.nerve < 0.4 ? 0.9 : 0; this.pedal = 0; return; }
     this.mood = v.speed > 14 ? 'panic' : this.injury > 0.45 ? 'stunned' : 'alert';
@@ -697,12 +700,14 @@ export class DriverBrain {
         if (this.line !== 3) { this.probe(ctx, lineX(3, v.dir), there); if (there.clear && there.gap > 9) this.take(3); }
       } else this.chooseLine(ctx, gap, speed);
     }
+    // Something sits where they should be looking out: they carry on by guesswork.
+    const blind = covered(v) > BLIND, stray = blind ? 1.5 * Math.sin(ctx.time * 0.8 + this.wobble) : 0;
     const parked = this.line === 3 && Math.abs(v.position.x) > RAIL_X - SHOULDER + 0.35 && Math.abs(v.forward.z) > 0.96;
-    const top = this.after === 'drive on' ? 19 * this.haste : parked ? 0 : 8;
+    const top = (this.after === 'drive on' ? 19 * this.haste : parked ? 0 : 8) * (blind ? 0.6 : 1);
     const closing = Math.max(0, v.speed - speed), needed = (closing * closing) / (2 * Math.max(0.5, gap - 2));
     this.drive(gap < 2.5 || parked ? -5 : needed > 2 * v.footing ? -needed * 1.2 : clamp((top - v.speed) * 0.7, -5, 1.6), dt);
     c.hazards = this.after !== 'drive on';
-    this.steerTo(this.targetX, 1, dt);
+    this.steerTo(this.targetX + stray, 1, dt);
   }
 
   /** Upright, running, on its wheels and pointing roughly the right way. */

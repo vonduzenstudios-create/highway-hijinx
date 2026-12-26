@@ -142,6 +142,8 @@ export class Vehicle {
   glassHole = 0;
   /** Paint, juice or flour on the body: rest-frame metres, hex colour, wet 1 .. dry 0. At most MAX_SPLATS. */
   splats: Splat[] = [];
+  /** How much something stuck in the windscreen or lying across it hides from the driver, counted like splashes. Written by `Boarding`. */
+  veil = 0;
   /** Doors, lids, bumpers and so on, in the order of PARTS. */
   readonly parts: Part[];
   /** Seconds until a holed radiator stops the engine. Infinity while it is whole. */

@@ -76,6 +76,11 @@ const SCENES = {
   mannequin: 'lob("mannequin", 0.5); go(1.5); const i = ctx.items.find((q) => q.def.id === "mannequin") ?? ctx.items[0]; still(i.position.clone().add(new V(-2.4, 1.6, 4)), i.position)',
   beach: 'lob("beach-ball"); go(2.6); const i = ctx.items.find((q) => q.def.id === "beach-ball"); still(i.position.clone().add(new V(-5, 2, 8)), i.position)',
   piano: 'go(1); const v = pick(); drop("piano", v, 0.9, 0.8, 6); go(0.42); follow(v, 3.8, 2.4, 6)',
+  // Through the glass: stuck in front of the driver, beside him on the seat, thrown out again in the next crash, flat across the windscreen.
+  stuck: 'go(1); const v = pick(); glass("toilet", v, 0.3); go(0.8); follow(v, 1.0, 1.6, 2.9, 0, 1.0, 0.2)',
+  aboard: 'go(1); const v = pick(); game.drivers.riders.get(v)?.splice(0); glass("microwave", v, -0.4); go(1.6); follow(v, -0.4, 1.75, 2.3, -0.1, 0.8, 0)',
+  flung: 'go(1); const v = pick(); glass("toilet", v, 0.2); go(1.2); game.traffic.deliver(ctx, v.position.x, v.position.z + v.dir * 17, v.dir).pilot = "none"; go(0.86); follow(v, 3, 2, 5, 0, 1, 1)',
+  cardboard: 'go(1); const v = pick(); glass("cutout", v, 0); go(0.9); follow(v, 1.0, 1.7, 3.1, 0, 1.0, 0.2)',
   // His evening at home, scene by scene, then the same from the round before: `shop` is the page he buys from.
   desk: 'home("film", 4)', dive: 'home("bed", 1.4)', asleep: 'home("night", 0.6)', awake: 'home("night", 4)', doorstep: 'home("step", 3.2)', bicycle: 'home("leave", 2)', arrival: 'home("bridge", 3.4)',
   // The same with his trailer: what stands at the door, and the ride with a sofa on top of a piano.
@@ -154,6 +159,12 @@ for (const name of want.length ? want : ['view']) {
     const drop = (id, v, ahead, t = 0.3, down = 4) => {
       const def = game.catalog.find((d) => d.id === id), p = v.toWorld(0.2, 0, ahead).addScaledVector(v.velocity, t);
       p.y = 1.3 + down * t + 4.9 * t * t; const item = game.items.spawn(ctx, def, p, ctx.camera.quaternion.clone().identity(), new V(0, -down, 0), new V(1, 2, 0));
+      ctx.events.emit('itemThrown', { item }); go(t);
+    };
+    /** Throws a thing at a windscreen, `x` metres to the left of its middle. */
+    const glass = (id, v, x) => {
+      const s = v.spec, t = 0.3, p = v.toWorld(x, (s.cowlY + s.height) / 2 + 7 * t, (s.cowl + s.roofFront) / 2 + (v.speed + 4) * t);
+      const item = game.items.spawn(ctx, find(id), p, ctx.camera.quaternion.clone().identity(), new V(0, 4.9 * t - 7, -4 * v.dir), new V(1.2, 0.6, 0.5));
       ctx.events.emit('itemThrown', { item }); go(t);
     };
     const still = (at, look) => { cam = () => { ctx.camera.position.copy(at); ctx.camera.lookAt(look); ctx.camera.children.forEach((c) => (c.visible = false)); }; };
