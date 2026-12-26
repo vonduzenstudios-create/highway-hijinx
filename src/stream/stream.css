@@ -1,0 +1,25 @@
+/* One flat plate: no blur, no transitions, nothing that moves by itself. See overlay.ts. */
+#stream { position: fixed; right: 16px; top: 16px; width: 292px; max-height: min(430px, calc(100vh - 170px)); display: flex; flex-direction: column; overflow: hidden; contain: layout paint style; border-radius: 10px; background: #14171cb8; pointer-events: none; font-size: 14px; line-height: 1.32; }
+#stream[hidden], .paused #stream { display: none; }
+#meter:not([hidden]) ~ #stream { top: 134px; max-height: min(430px, calc(100vh - 288px)); }
+/* At the wheel it leaves the mirror above and the map below free. */
+.driving #stream, .driving #meter:not([hidden]) ~ #stream { top: 35vh; max-height: 29vh; }
+.st-top { flex: none; display: flex; align-items: center; gap: 9px; padding: 9px 12px 8px; font-variant-numeric: tabular-nums; font-weight: 600; }
+.st-top b { padding: 1px 7px; border-radius: 4px; background: #e0202f; font-size: 13px; letter-spacing: .04em; }
+.st-fans { margin-left: auto; font-weight: 400; color: #ffffffb8; }
+.st-want { display: none; flex: none; margin: 0 8px 4px; padding: 8px 10px; border-radius: 7px; background: #f7c51e; color: #14130c; }
+.st-want.on { display: grid; grid-template-columns: 1fr auto; column-gap: 10px; }
+.st-want strong { grid-column: 1; grid-row: 1; font-size: 16px; line-height: 1.2; }
+.st-want b { grid-column: 2; grid-row: 1; font-size: 18px; line-height: 1.1; }
+.st-want span { grid-column: 1; grid-row: 2; margin-top: 2px; overflow-wrap: anywhere; }
+.st-want i { grid-column: 2; grid-row: 2; align-self: end; text-align: right; font-style: normal; font-variant-numeric: tabular-nums; }
+.st-want.good { background: #3fae6a; color: #fff; }
+.st-want.bad { background: #5a606b; color: #fff; }
+.st-want.good strong, .st-want.bad strong { grid-column: 1 / -1; font-size: 14px; }
+/* New lines come in at the bottom, old ones leave at the top. */
+.st-chat { flex: 0 1 auto; min-height: 0; display: flex; flex-direction: column; justify-content: flex-end; overflow: hidden; padding: 0 8px 9px; }
+.st-chat p { flex: none; margin: 0; padding: 2px 4px; overflow-wrap: anywhere; }
+.st-chat p b { font-weight: 700; margin-right: 3px; }
+.st-chat .st-gift { margin: 3px 0; padding: 6px 9px; border-radius: 6px; background: #2f7d4f; }
+.st-chat .st-gift b { display: block; }
+@media (max-width: 760px) { #stream { width: 210px; font-size: 12px; } .st-fans { display: none; } }

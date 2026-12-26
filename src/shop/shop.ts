@@ -7,6 +7,8 @@ import { film, shelves, type Pointer } from './film';
 import { GOODS, shelved, TRAILER, type Goods, type Shelf } from './goods';
 
 export { CLICKED, FILMED } from './film';
+import type { Takings } from '../stream/stream';
+import type { Wish } from '../stream/channel';
 import type { Bill } from './ledger';
 import { headline } from './news';
 import { rating, reviews } from './reviews';
@@ -50,7 +52,9 @@ export class Shop {
   private shelf: Shelf | null = null;
   private words = '';
   private item: Goods | null = null;
-  private paper: { bill: Bill; busted: boolean; round: number; thing: string; photo: HTMLCanvasElement | null } | null = null;
+  private paper: { bill: Bill; busted: boolean; round: number; thing: string; photo: HTMLCanvasElement | null; stream?: Takings } | null = null;
+  /** What the people who watch him want to see next. */
+  wish: () => Wish | null = () => null;
   private pictures = new Map<string, HTMLCanvasElement>();
   private queue: Goods[];
   /** Where its products are photographed. */
@@ -80,9 +84,9 @@ export class Shop {
   get isOpen(): boolean { return !this.root.hidden; }
 
   /** The round is over. Pays him, and prints the paper that `open()` starts with. */
-  settle(bill: Bill, busted: boolean, round: number, thing: string): void {
+  settle(bill: Bill, busted: boolean, round: number, thing: string, stream?: Takings): void {
     this.bank.settle(bill.total, bill.pay, busted);
-    this.paper = { bill, busted, round, thing, photo: this.shutter };
+    this.paper = { bill, busted, round, thing, photo: this.shutter, stream };
     this.shutter = null;
   }
 
@@ -139,7 +143,7 @@ export class Shop {
 
   /** The front page: what the round cost everyone, and what it paid. */
   private front(): void {
-    const { bill, busted, round, thing, photo } = this.paper!, { head, sub } = headline(bill, busted, thing), body = el('tbody');
+    const { bill, busted, round, thing, photo, stream } = this.paper!, { head, sub } = headline(bill, busted, thing), body = el('tbody');
     for (const l of bill.lines) body.append(el('tr', '', el('td', '', l.name), el('td', '', l.measure ?? String(l.count)), el('td', '', dollars(l.amount))));
     const table = el('table', '', el('caption', '', bill.lines.length ? 'The damage' : 'No damage reported'), body);
     if (bill.lines.length) { const all = el('td', '', 'Total'); all.colSpan = 2; table.append(el('tfoot', '', el('tr', '', all, el('td', '', dollars(bill.total))))); }
@@ -147,6 +151,7 @@ export class Shop {
     const pay = busted
       ? el('p', '', `The police kept the ${dollars(bill.pay)} your video made. You still have `, el('strong', '', dollars(this.bank.money)), '.')
       : el('p', '', `Your video got ${views} views and made you `, el('strong', '', dollars(bill.pay)), '.');
+    if (stream) pay.append(el('br'), `Up to ${stream.peak.toLocaleString('en-US')} watched live, ${stream.gained.toLocaleString('en-US')} started following you${stream.donated ? `, and chat gave ${dollars(stream.donated)}` : ''}.`);
     const go = button('', 'Go shopping', () => { this.paper = null; this.store(); });
     this.page.className = 'hh-news';
     this.page.replaceChildren(el('header', '', el('b', '', 'The Overpass Observer'), el('span', '', `Round ${round}`), el('span', '', bill.total > 0 && bill.total >= this.bank.past.record ? 'Your worst yet' : `Worst so far: ${dollars(this.bank.past.record)}`)),
@@ -209,10 +214,13 @@ export class Shop {
     return b;
   }
 
+  private wished(d: Goods): boolean { return this.wish()?.id === d.id; }
+
   private card(d: Goods): HTMLElement {
     const own = this.bank.count(d.id), pic = button('hh-pic', '', () => this.show(d));
     pic.dataset.pic = d.id; pic.setAttribute('aria-label', `${d.name}: details and reviews`);
     this.hang(pic, d.id);
+    if (this.wished(d)) pic.append(el('em', '', `Chat pays ${dollars(this.wish()!.bonus)}`));
     if (own) pic.append(el('span', '', d.keeps ? 'On your bike' : `${own} at home`));
     return el('article', 'hh-card', pic, el('h3', '', d.name), this.stars(d.id), el('div', 'hh-buy', el('b', '', dollars(d.price!)), this.add(d)));
   }
@@ -222,7 +230,7 @@ export class Shop {
     pic.dataset.pic = d.id; this.hang(pic, d.id);
     const said = el('section', '', el('h3', '', 'What customers say'), ...reviews(d.id).map((r) => el('blockquote', '', (() => { const i = el('i'); i.style.setProperty('--full', `${r.stars * 20}%`); i.setAttribute('role', 'img'); i.setAttribute('aria-label', `${r.stars} stars`); return el('span', 'hh-stars', i); })(), el('span', '', r.text), el('cite', '', r.who))));
     return el('div', 'hh-item', pic,
-      el('div', '', el('h2', '', d.name), this.stars(d.id), el('p', '', d.pitch ?? ''), el('p', '', `Weighs ${weight(d.mass)}. ${d.keeps ? (own ? 'It is on your bike.' : 'You buy it once and keep it.') : own ? `You have ${own}.` : 'You have none.'}`), d.bulky && !this.bank.trailer ? el('p', '', 'Too big for your bike. You need the bike trailer to get it to the bridge.') : null),
+      el('div', '', el('h2', '', d.name), this.stars(d.id), el('p', '', d.pitch ?? ''), el('p', '', `Weighs ${weight(d.mass)}. ${d.keeps ? (own ? 'It is on your bike.' : 'You buy it once and keep it.') : own ? `You have ${own}.` : 'You have none.'}`), this.wished(d) ? el('p', '', `${this.wish()!.from} from your chat pays ${dollars(this.wish()!.bonus)} to see you throw it.`) : null, d.bulky && !this.bank.trailer ? el('p', '', 'Too big for your bike. You need the bike trailer to get it to the bridge.') : null),
       el('div', 'hh-buy', el('b', '', dollars(d.price!)), this.add(d)), said);
   }
 

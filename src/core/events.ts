@@ -9,6 +9,9 @@ export type Household = 'click' | 'chair' | 'step' | 'bounce' | 'snore' | 'bell'
 /** How hot it is for him: nobody has noticed, people are calling, the police are looking for him, they are close, on their way, and there. */
 export type HeatStage = 'cold' | 'noticed' | 'wanted' | 'hot' | 'coming' | 'here';
 
+/** Something a viewer sends him: an item by its id in the catalog, how many, who from, and what the card says. */
+export interface Parcel { id: string; count: number; from: string; note: string }
+
 /**
  * Everything one module may want to tell the others. Modules never call each other's insides;
  * they emit and listen here. Vectors are only valid during the call: clone to keep them.
@@ -86,8 +89,14 @@ export interface GameEvents {
   pursuit: { state: 'chase' | 'escaped' | 'caught'; units: number };
   /** The GPS in the player's car warns of police ahead. `position` is the dashboard. */
   policeReported: { position: Vector3 };
+  /** Somebody who watches his stream gives him money, with a word that is read aloud up there. It is already his. */
+  donation: { from: string; amount: number; text: string };
+  /** Chat wants to see something and offers money for it: a thing thrown (`item`, by id) or, without one, what `text` says. */
+  chatRequest: { state: 'asked' | 'filled' | 'gone'; from: string; text: string; bonus: number; item?: string };
   /** `ctx.weather` is another one now: a new round, or the player picked one in the menu. */
   weatherChanged: Record<string, never>;
+  /** A viewer has put something in the mail for him. It is on his doorstep the next morning. */
+  shipped: Parcel;
   /** The film between rounds moved on: into his room, in front of the house, to the bridge. */
   home: { place: 'room' | 'yard' | 'road' };
   /** A small noise in that film: the mouse, a chair, the bed, the doorbell, the bike. */
