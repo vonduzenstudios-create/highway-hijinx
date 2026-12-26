@@ -9,6 +9,9 @@ export interface Settings {
   meter: boolean;
   /** Everything to throw, without end, and no shopping. */
   free: boolean;
+  /** Show the chat of his livestream, and read donations aloud. */
+  chat: boolean;
+  aloud: boolean;
   /** The weather to play in, or a new one each round. */
   weather: Forecast | 'any';
 }
@@ -28,6 +31,8 @@ export function parse(text: string | null): Partial<Settings> {
   if (RATES.includes(o.fps as number)) out.fps = o.fps as number;
   if (typeof o.meter === 'boolean') out.meter = o.meter;
   if (typeof o.free === 'boolean') out.free = o.free;
+  if (typeof o.chat === 'boolean') out.chat = o.chat;
+  if (typeof o.aloud === 'boolean') out.aloud = o.aloud;
   if (o.weather === 'any' || isForecast(o.weather)) out.weather = o.weather;
   return out;
 }

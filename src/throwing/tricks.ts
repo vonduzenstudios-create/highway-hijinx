@@ -6,8 +6,8 @@ import type { Item } from './item';
 import { STRIP } from './props';
 import { Unruly, type Cloud, type Swarm } from './unruly';
 
-/** Oil on the road: where, and how wide. */
-export interface Slick { at: Vector3; radius: number; age: number }
+/** Oil or things that roll on the road: where, how wide, and the grip left there. */
+export interface Slick { at: Vector3; radius: number; age: number; hold: number }
 
 export type TricksFrame = Swarm[];
 
@@ -15,6 +15,8 @@ export type TricksFrame = Swarm[];
 const MOST = 40;
 /** Grip left on oil, as a share of that on dry road: about what tyres have been measured to hold. */
 const OILY = 0.17;
+/** And on a road full of small things that roll away under the tread. */
+const ROLLING = 0.3;
 /** How fast an oily tyre wipes itself clean on dry road, share of its grip each second. */
 const DRIES = 0.75;
 /** A pool is this wide for a litre, metres, and grows with the root of the volume. */
@@ -35,8 +37,9 @@ export class Tricks implements System {
 
   init(ctx: GameContext): void {
     ctx.events.on('itemBroke', ({ item, point, velocity }) => {
-      const { oil, spill } = item.def;
+      const { oil, spill, rollers } = item.def;
       if (oil) this.gush(ctx, item, velocity, oil);
+      if (rollers) this.scatter(point, velocity, rollers);
       if (item.def.trick) this.unruly.start(ctx, item);
       if (spill?.reach) this.shower(ctx, point, spill, spill.reach);
     });
@@ -49,13 +52,23 @@ export class Tricks implements System {
     this.leaks.push({ item, left: litres * 0.42, owed: 0 });
   }
 
+  /** Small things roll out over the road, further the faster they came. */
+  private scatter(at: Vector3, velocity: Vector3, radius: number): void {
+    const s = Math.hypot(velocity.x, velocity.z) || 1, far = Math.min(6, s * 0.25);
+    for (const along of [0, 0.5, 1]) {
+      if (this.slicks.length >= MOST) this.slicks.shift();
+      const x = at.x + velocity.x / s * far * along;
+      this.slicks.push({ at: new Vector3((Math.sign(at.x) || 1) * Math.max(0.5, x * (Math.sign(at.x) || 1)), 0, at.z + velocity.z / s * far * along), radius: radius * (1 - 0.25 * along), age: 0, hold: ROLLING });
+    }
+  }
+
   /** Oil on the road at a point. Running into a pool that is there makes that one bigger. */
   pool(ctx: GameContext, at: Vector3, litres: number): void {
     // The median barrier stops it.
-    const x = (Math.sign(at.x) || 1) * Math.max(0.5, Math.abs(at.x)), near = this.slicks.find((q) => Math.hypot(q.at.x - x, q.at.z - at.z) < q.radius * 0.35);
+    const x = (Math.sign(at.x) || 1) * Math.max(0.5, Math.abs(at.x)), near = this.slicks.find((q) => q.hold === OILY && Math.hypot(q.at.x - x, q.at.z - at.z) < q.radius * 0.35);
     if (near) { near.radius = Math.min(3.2, Math.hypot(near.radius, SPREAD * Math.sqrt(litres))); return; }
     if (this.slicks.length >= MOST) this.slicks.shift();
-    const q = { at: new Vector3(x, 0, at.z), radius: SPREAD * Math.sqrt(litres), age: 0 };
+    const q = { at: new Vector3(x, 0, at.z), radius: SPREAD * Math.sqrt(litres), age: 0, hold: OILY };
     this.slicks.push(q);
     ctx.events.emit('oilSpilt', { point: q.at, radius: q.radius });
   }
@@ -98,7 +111,7 @@ export class Tricks implements System {
         // Between two steps a fast wheel travels half a metre, so look back along its way.
         const x = w.pos.x - s.at.x, z = w.pos.z - s.at.z, u = v.velocity.x * dt, q = v.velocity.z * dt, l = u * u + q * q, t = l ? Math.max(0, Math.min(1, (x * u + z * q) / l)) : 0;
         // It takes a moment to spread.
-        if (Math.hypot(x - u * t, z - q * t) < s.radius * Math.min(1, 0.45 + s.age * 0.6)) { w.hold = OILY; break; }
+        if (Math.hypot(x - u * t, z - q * t) < s.radius * Math.min(1, 0.45 + s.age * 0.6)) { w.hold = Math.min(w.hold, s.hold); break; }
       }
       if (w.hold < 1) w.hold = Math.min(1, w.hold + dt * DRIES * Math.min(1, v.speed / 8));
       if (w.flat && w.flat < 1) w.flat = Math.min(1, w.flat + dt * 1.6);

@@ -54,6 +54,16 @@ describe('oil', () => {
     expect(dry).toBeGreaterThan(30); expect(dry).toBeLessThan(55);
     expect(wet).toBeGreaterThan(dry * 1.5);
   });
+  it('is not the only thing that slips: a box of rubber ducks does it for a few metres, without a drop of oil', () => {
+    const r = road(3, false), item = r.put('ducks', new Vector3(laneX(1, 1), 0.3, 0), new Vector3(0, -3, 9));
+    let oil = 0; r.ctx.events.on('oilSpilt', () => oil++);
+    r.ctx.events.emit('itemBroke', { item, point: item.position, velocity: item.velocity });
+    expect(oil).toBe(0); expect(r.tricks.slicks.length).toBeGreaterThan(1);
+    const over = road(4, false, [1, -20, 25]), box = over.put('ducks', new Vector3(laneX(1, 1), 0.3, 0), new Vector3(0, -3, 9));
+    over.ctx.events.emit('itemBroke', { item: box, point: box.position, velocity: box.velocity });
+    over.ctx.physics.remove(box.body); over.ctx.items.length = 0;
+    expect(over.run(3, () => over.cars[0].wheels.some((w) => w.hold < 0.5))).toBe(true);
+  });
   it('runs out of a drum that bursts, and goes with a fresh road', () => {
     const { ctx, tricks, run, put } = road(2, false), item = put('oil-drum', new Vector3(-7, 0.6, -40), new Vector3(0, -3, -9));
     ctx.events.emit('itemBroke', { item, point: item.position, velocity: item.velocity });

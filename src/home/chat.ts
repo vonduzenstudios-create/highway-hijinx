@@ -11,8 +11,8 @@ export interface Channel {
 export const QUIET: Channel = {
   name: 'BridgeTooFar', followers: 14, live: false,
   recent: [
-    { name: 'lil_pothole', text: 'when next stream', color: '#5ad1ff' }, { name: 'uncle_brake', text: 'is he asleep', color: '#ffb84d' }, { name: 'tina_from_payroll', text: 'he is shopping again', color: '#ff7ab8' },
-    { name: 'ducklord9000', text: 'get something HEAVY', color: '#b6ff6a' }, { name: 'soup_enjoyer', text: 'watermelon!!', color: '#c79bff' }, { name: 'dented_dan', text: 'not my car this time pls', color: '#ffe066' },
+    { name: 'stuck_in_lane_2', text: 'when next stream', color: '#5ad1ff' }, { name: 'uncle_brake', text: 'is he asleep', color: '#ffb84d' }, { name: 'his_actual_mom', text: 'go to bed honey', color: '#ff7ab8' },
+    { name: 'goose_baron', text: 'get something HEAVY', color: '#b6ff6a' }, { name: 'soup_enjoyer', text: 'watermelon!!', color: '#c79bff' }, { name: 'crumple_zone_carl', text: 'not my car this time pls', color: '#ffe066' },
   ],
 };
 

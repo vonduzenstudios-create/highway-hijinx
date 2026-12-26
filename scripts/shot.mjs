@@ -189,7 +189,7 @@ for (const name of want.length ? want : ['view']) {
       if (!bank.buy(list)) throw new Error('he cannot buy that'); h.host.shop.onDone(list);
       for (let i = 0; i < 3000 && (h.now !== part || h.t < s); i++) { if (h.now !== part) h.skip(ctx); go(1 / 60); }
     };
-    const studio = () => { game.shop.bank.settle(0, 5000, false); game.shop.bank.buy(['ring-light', 'bike-camera', 'neon-sign', 'bridge-camera'].map((id) => ({ id, count: 1 }))); Object.defineProperty(game, 'channel', { value: { name: 'BridgeTooFar', followers: 240000, live: false, recent: [] } }); };
+    const studio = () => { game.shop.bank.settle(0, 5000, false); game.shop.bank.buy(['ring-light', 'bike-camera', 'neon-sign', 'bridge-camera'].map((id) => ({ id, count: 1 }))); game.stream.channel.put({ followers: 240000 }); };
     const post = (...ids) => ids.forEach((id, i) => game.shop.bank.post({ id, count: 1, from: ['ducklord9000', 'tina_from_payroll', 'uncle_brake'][i % 3], note: ['one of them is not a duck', 'still warm', 'now you can be in two places at once'][i % 3] }));
     const hit = () => { game.round.enabled = true; go(2.5); drop('washing-machine', pick(), 0.9, 1.1, 0); go(5); game.round.aftermath(ctx); };
     const drive = (pursued = false) => { game.round.enabled = true; game.round.fate = pursued; go(2); game.round.takeWheel(ctx); };

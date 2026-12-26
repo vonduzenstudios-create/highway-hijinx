@@ -1,15 +1,17 @@
 import './style.css';
 import { isForecast } from './core/weather';
 import { Game } from './game';
-import { QUIET } from './home/chat';
 import type { Level } from './graphics/quality';
 import { Menu } from './menu/menu';
 import { Gauge } from './menu/gauge';
 import { Pace } from './menu/pace';
 import { load, parse, rateFor, save, type Settings } from './menu/settings';
 import { Bank } from './shop/bank';
+import { boost } from './shop/goods';
 import { fanMail } from './shop/mail';
 import { Shop } from './shop/shop';
+import { Overlay } from './stream/overlay';
+import { Speaker } from './stream/speaker';
 import { Tray } from './throwing/tray';
 
 const $ = <T extends HTMLElement>(id: string) => document.getElementById(id) as T;
@@ -37,7 +39,7 @@ async function boot(): Promise<void> {
 
   if (!scripted) {
     $('loading').textContent = ''; // the menu says it
-    const first: Settings = { level: gfx.level, fps: rateFor(gfx.level), meter: false, free: false, ...kept, weather: outside, ...(asked && { level: asked, fps: rateFor(asked) }) };
+    const first: Settings = { level: gfx.level, fps: rateFor(gfx.level), meter: false, free: false, chat: true, aloud: true, ...kept, weather: outside, ...(asked && { level: asked, fps: rateFor(asked) }) };
     menu = new Menu(first, gfx.card);
     menu.onChange = (s) => { save(s); gfx.level = s.level; game.forecast = asForecast(s.weather); }; // while still loading
   }
@@ -52,6 +54,7 @@ async function boot(): Promise<void> {
   player.onSelect = (i) => tray.select(i);
   player.onSelect(player.selected);
   if (shop) stock(game, shop, tray, () => !!menu?.settings.free);
+  const overlay = new Overlay(game.stream);
   game.window.onChange = () => {
     document.body.classList.toggle('driving', game.window.active);
     loot.stock(game.window.left); loot.select(game.window.selected);
@@ -67,7 +70,7 @@ async function boot(): Promise<void> {
     await game.furnish();
     game.rehearse();
     if (measuring) Object.assign(window, { measured: await (await import('./graphics/measure')).measure(game) });
-    else Object.assign(window, { tray, loot });
+    else Object.assign(window, { tray, loot, overlay });
     return;
   }
 
@@ -76,7 +79,7 @@ async function boot(): Promise<void> {
   game.rehearse();
   game.sparing = true;
   if (params.has('drive')) round.takeWheel(ctx); // straight into the getaway car, to try it out
-  run(game, menu, shop!, [tray, loot], () => slow);
+  run(game, menu, shop!, [tray, loot], overlay, () => slow);
   // One still picture of the road stands behind the menu.
   game.frame(0, false);
   addEventListener('resize', fit); fit();
@@ -85,32 +88,40 @@ async function boot(): Promise<void> {
 
 /** Ties what he owns to what he can throw, and what he wrecks to what he earns. */
 function stock(game: Game, shop: Shop, tray: Tray, free: () => boolean): void {
-  const { player, ledger, catalog } = game, { bank } = shop;
+  const { player, ledger, catalog, stream } = game, { bank } = shop;
+  stream.owns = () => (free() ? [] : catalog.filter((d) => bank.count(d.id) > 0));
+  stream.shelf = () => catalog.filter((d) => d.price && !bank.count(d.id) && d.price <= Math.max(60, bank.money) && (!d.bulky || bank.trailer));
+  stream.mails = () => catalog.filter((d) => d.price && (!d.bulky || bank.trailer));
+  stream.onDonation = (dollars) => bank.earn(dollars);
+  shop.wish = () => stream.channel.wish;
   const deal = () => {
+    stream.counts = !free();
+    stream.gear = boost((id) => !free() && bank.count(id) > 0);
     player.supplies = free() ? null : bank;
     tray.stock(free() ? catalog.map(() => 1) : bank.stock);
     player.restock();
   };
   bank.onChange = () => { tray.stock(free() ? catalog.map(() => 1) : bank.stock); game.round.home?.unload(); };
   game.onSettle = (round, busted) => {
+    const got = stream.finish(busted);
     if (free()) return;
-    shop.settle(ledger.bill(), busted, round, ledger.thing);
+    shop.settle(ledger.bill(), busted, round, ledger.thing, got);
     // Whoever watched may have put something in the mail.
-    for (const p of fanMail({ followers: game.channel?.followers ?? QUIET.followers, evening: bank.past.rounds, trailer: bank.trailer })) bank.post(p);
+    for (const p of fanMail({ followers: stream.followers, evening: bank.past.rounds, trailer: bank.trailer, wish: stream.channel.wish?.id })) bank.post(p);
   };
   game.onSupply = () => {
     const found = free() ? 0 : bank.scrounge();
     deal();
     return found ? `You found ${found === 1 ? 'a bottle' : `${found} bottles`} by the road.` : undefined;
   };
+  shop.onForget = () => { stream.channel.forget(); location.reload(); };
   game.ctx.events.on('shipped', (p) => { if (!free()) bank.post(p); });
-  shop.onForget = () => location.reload();
   game.onSupply();
 }
 
 /** Plays while the menu is closed, and draws nothing at all while it is open. */
-function run(game: Game, menu: Menu, shop: Shop, trays: Tray[], slow: () => boolean): void {
-  const { ctx, gfx, player, round, drive, audio } = game, view = gfx.renderer.domElement, pace = new Pace(), meter = $('meter'), gauge = new Gauge();
+function run(game: Game, menu: Menu, shop: Shop, trays: Tray[], overlay: Overlay, slow: () => boolean): void {
+  const { ctx, gfx, player, round, drive, audio, stream } = game, speaker = new Speaker(), view = gfx.renderer.domElement, pace = new Pace(), meter = $('meter'), gauge = new Gauge();
   let last = 0, drawn = 0, since = 0, spent = 0, sending = 0, running = false, asked = 0, nap = 0;
 
   const next = () => {
@@ -127,6 +138,7 @@ function run(game: Game, menu: Menu, shop: Shop, trays: Tray[], slow: () => bool
     if (round.cinematic && slow()) player.onSlow!();
     ctx.timeScale += ((slow() ? 0.14 : 1) - ctx.timeScale) * Math.min(1, dt * 9);
     game.frame(dt);
+    overlay.update(now);
     if (round.photogenic && !shop.snapped) shop.snap(view);
     if (!trays.some((t) => t.paint(ctx))) shop.paint(); // one picture a frame
     $('charge').style.transform = `scaleX(${player.charge || game.window.charge})`;
@@ -141,7 +153,7 @@ function run(game: Game, menu: Menu, shop: Shop, trays: Tray[], slow: () => bool
   const pause = () => {
     if (menu.open) return;
     go(false);
-    player.letGo(); drive.letGo(); game.window.letGo(); audio.pause();
+    player.letGo(); drive.letGo(); game.window.letGo(); audio.pause(); speaker.hush();
     menu.pause();
     if (document.pointerLockElement) document.exitPointerLock();
   };
@@ -176,10 +188,13 @@ function run(game: Game, menu: Menu, shop: Shop, trays: Tray[], slow: () => bool
     }));
   };
   const apply = (settings: Settings) => {
+    overlay.shown = settings.chat; speaker.on = settings.aloud;
     pace.fps = settings.fps; gfx.period = pace.period;
     meter.hidden = !settings.meter; meter.textContent = '';
     if (gfx.level !== settings.level || game.forecast !== asForecast(settings.weather)) redraw();
   };
+  stream.enabled = true;
+  ctx.events.on('donation', ({ from, amount, text }) => speaker.say(`${from.replace(/_/g, ' ')} gave ${amount} dollars. ${text}`));
   let free = menu.settings.free;
   menu.onChange = (s) => { save(s); apply(s); if (s.free !== free) { free = s.free; game.onSupply?.(); } };
   apply(menu.settings);

@@ -13,7 +13,7 @@ import type { Bulb } from '../weather/lamps';
 import { YARD } from '../world/yard';
 import { atDesk, CHEER, collect, dismount, DIVE, LANDS, ride, ROOM_FRAME, sleep, TAKE, under, WAKE } from './acting';
 import { Bike } from './bike';
-import { QUIET, type Channel } from './chat';
+import type { Channel } from './chat';
 import { Kit } from './gear';
 import { DOOR, House, PORCH } from './house';
 import { Letter } from './letter';
@@ -46,8 +46,8 @@ export interface Store {
 }
 export interface HomeHost {
   shop: Store; brand: Brand;
-  /** His channel. Without one his chat says what it always says. */
-  channel?: () => Channel | undefined;
+  /** His livestream. */
+  channel: Channel;
   /** Seconds into the film at which he orders. */
   clicked: number;
   /** Where the player will stand on the bridge, and how he will look out. */
@@ -198,9 +198,8 @@ export class Home implements Act {
   /** Everything he has bought for his streams is where it belongs. */
   private gear(): void {
     const { shop } = this.host, owns = (id: string) => shop.owns(id);
-    this.room.equip(owns, this.channel.followers); this.bike.pole.visible = owns('bike-camera'); this.kit.better = owns('bridge-camera');
+    this.room.equip(owns, this.host.channel.followers); this.bike.pole.visible = owns('bike-camera'); this.kit.better = owns('bridge-camera');
   }
-  private get channel(): Channel { return this.host.channel?.() ?? QUIET; }
   /** The morning has come: what viewers sent is his now, whether he sees it on the doorstep or skips past it. */
   private receive(): void {
     if (this.received) return;
@@ -256,7 +255,7 @@ export class Home implements Act {
     if (this.part.place !== 'room') this.receive();
     r.grey = w.kind === 'clear' ? 0 : 1; r.white = w.snow ? w.cover : 0;
     f.headless = false; f.bareheaded = this.now === 'night'; f.packed = this.now === 'leave' || this.now === 'bridge';
-    r.talk(this.channel, this.now === 'film' ? 3 : 8);
+    r.talk(this.host.channel, this.now === 'film' ? 3 : 8);
     switch (this.now) {
       case 'film': case 'sit': r.day = 0; r.lamp = r.screen = 1; r.hour = 23.2; r.cover([], BED.x + 0.42, 0.05); this.show(-1); break;
       case 'shop': this.openShop(ctx); break;
@@ -390,7 +389,7 @@ export class Home implements Act {
     void ctx;
     const c = this.host.clicked, m = A.set(SCREEN.x + 0.3, FLOOR + 0.84, -1.05);
     if (this.screening(t, dt)) say('click', m);
-    this.room.talk(this.channel, 3 + Math.floor(t / 1.6));
+    this.room.talk(this.host.channel, 3 + Math.floor(t / 1.6));
     if (t > c + 0.3) CHEER.at(t - c - 0.3, ROOM_FRAME, this.stance);
     if (at(c + 0.55)) ctx.events.emit('voice', { kind: 'laugh', position: B.set(SCREEN.x, FLOOR + 1.3, -0.6).clone(), pitch: 125, seconds: 1.4, seed: 3 });
     // Over his right shoulder, creeping in until he orders, then back out to give him room.

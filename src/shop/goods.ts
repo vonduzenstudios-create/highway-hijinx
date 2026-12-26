@@ -39,6 +39,6 @@ export function boost(owns: (id: string) => boolean): Boost {
 
 /** Everything for sale by price. The trailer comes first until he has it, and gear he has comes last. */
 export const shelved = (defs: readonly Goods[], owns: (id: string) => boolean): Goods[] => {
-  const rank = (d: Goods) => (d.keeps && owns(d.id) ? 1e6 : d === TRAILER ? -1e6 : 0) + d.price!;
+  const rank = (d: Goods) => (d.keeps && owns(d.id) ? (d === TRAILER ? 2e6 : 1e6) : d === TRAILER ? -1e6 : 0) + d.price!;
   return defs.filter((d) => d.price).sort((a, b) => rank(a) - rank(b));
 };

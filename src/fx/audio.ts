@@ -34,7 +34,7 @@ const RECIPES: Record<string, [number, (b: S.Bank, r: () => number) => Float32Ar
   steel: [3, (b, r) => S.clang(b, r, 1)], tin: [3, S.rattle], wet: [3, S.splat], rubber: [2, (_b, r) => S.rubber(r)],
   wood: [2, (b, r) => S.woodHit(b, r, false)], woodBreak: [2, (b, r) => S.woodHit(b, r, true)],
   soft: [2, (_b, r) => S.soft(r, false)], softBreak: [2, (_b, r) => S.soft(r, true)], pop: [2, S.pop], tackle: [2, S.tackle],
-  bodyFall: [3, (_b, r) => S.bodyFall(r)], chime: [1, () => S.chime()], faceSlap: [3, (_b, r) => S.faceSlap(r)], glassesFall: [2, (_b, r) => S.glassesFall(r)],
+  bodyFall: [3, (_b, r) => S.bodyFall(r)], chime: [1, () => S.chime()], coins: [1, () => S.coins()], faceSlap: [3, (_b, r) => S.faceSlap(r)], glassesFall: [2, (_b, r) => S.glassesFall(r)],
   click: [2, (_b, r) => S.click(r)], bedBounce: [2, (_b, r) => S.bedBounce(r)], snore: [2, (_b, r) => S.snore(r)], doorbell: [1, () => S.doorbell()],
   doorOpens: [1, S.doorOpens], bikeBell: [1, (_b, r) => S.bikeBell(r)], bikeBrake: [1, (_b, r) => S.bikeBrake(r)],
   piano: [2, (b, r) => S.piano(b, r, false)], pianoBreak: [2, (b, r) => S.piano(b, r, true)], balloon: [2, (_b, r) => S.balloon(r)], blowout: [3, S.blowout],
@@ -222,6 +222,7 @@ export class GameAudio implements System {
     e.on('roundPhase', ({ phase }) => { if (phase !== 'home') this.near = 1; });
     e.on('household', ({ sound, position }) => { const [n, g, rate] = HOUSEHOLD[sound]; say(n, position, g, rate); });
     e.on('policeReported', ({ position }) => say('chime', position, 0.5));
+    e.on('donation', () => say('coins', ctx.camera.position, 0.35));
     // Made on the spot, so it is exactly as long as asked and never the same twice.
     e.on('fart', ({ position, seconds }) => { if (this.ac) this.send(ctx, keep(S.fart(Math.random, seconds)), position, 1.1, 1); });
     e.on('voice', (v) => { if (this.ac) this.voices.cry(ctx, this.ac, this.out, this.wet, v); });

@@ -71,6 +71,8 @@ export interface ItemDef {
   air?: number;
   /** Litres of oil that run out where it breaks and along the way it rolls. Tyres lose their hold on it. */
   oil?: number;
+  /** Metres of road around the spot that its small contents cover when it breaks. They roll away under tyres and feet. */
+  rollers?: number;
   /** Bursts the tyres that roll over it. */
   spikes?: boolean;
   /** What it sets off when it breaks: gas that drives it along, gas that may blow up, rockets, thick smoke, a swarm. See tricks.ts. */
@@ -264,7 +266,7 @@ export const CATALOG: ItemDef[] = [
   },
   {
     id: 'ducks', name: 'Box of rubber ducks', fan: 0, kind: 'scary', mass: 9, size: 0.26, spheres: corners(0.28, 0.19, 0.2, 0.06).concat([[0, 0, 0, 0.13]]), sharpness: 0.3, friction: 0.7, restitution: 0.2, sound: 'rubber', alarm: 0.4,
-    breakAt: 22, breaks: { how: 'parts', count: 48, inside: M.clay }, build: G.ducks,
+    breakAt: 22, breaks: { how: 'parts', count: 48, inside: M.clay }, rollers: 3.2, build: G.ducks,
   },
   {
     id: 'slime', name: 'Bucket of slime', fan: 500, kind: 'messy', mass: 19, size: 0.17, spheres: barrel(0.15, 0.17, 0.05, 6, 3), sharpness: 0.8, friction: 0.5, restitution: 0.04, sound: 'wet', crush: 7000,
