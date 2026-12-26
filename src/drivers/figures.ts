@@ -6,6 +6,7 @@ import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import type { GameContext } from '../core/context';
 import { canSimplify } from '../graphics/simple';
 import { quality } from '../graphics/quality';
+import { lowered } from '../vehicles/ruin';
 import { shapeFor } from '../vehicles/shape';
 import type { Torch } from '../fx/burning';
 import { send } from '../fx/upload';
@@ -157,14 +158,14 @@ export class DriverFigures {
     return {
       shown: { car: p.car, place: p.place.index, figure, frame: p.car.matrix, seat: new Vector3(), steer: 0, fired: -1, phone: false, fire: 0, fume: 0, glasses },
       seat: new SeatedBody(p.quirk), foot: new FootBody(p.quirk), face: new Face(1 + Math.floor(p.quirk * 1e6)), flesh: new Flesh(), flight: new Flight(),
-      wish: { look: null, tone: 1, guard: p.flinch.arms, stiff: 0, duck: 0, spare: 'wheel', bag: null, fired: 0, ...(p.place.index ? { mount: GLOVEBOX, ride: { hands: 'lap', side: p.place.side, front: p.place.front, grip: gripIn(p.car, p.place), stamp: 0, doze: false } } : {}) }, look: new Vector3(), bent: -1, owed: 0, met: false, rows: [],
+      wish: { look: null, tone: 1, guard: p.flinch.arms, stiff: 0, duck: 0, squash: 0, spare: 'wheel', bag: null, fired: 0, ...(p.place.index ? { mount: GLOVEBOX, ride: { hands: 'lap', side: p.place.side, front: p.place.front, grip: gripIn(p.car, p.place), stamp: 0, doze: false } } : {}) }, look: new Vector3(), bent: -1, owed: 0, met: false, rows: [],
     };
   }
 
   /** Works out what one person looks like right now. */
   private pose(ctx: GameContext, p: Person, a: Actor, dt: number): void {
     const { shown, face, wish } = a, { figure } = shown, pose = figure.pose, v = p.car, b = p.brain, sk = this.crowd.models[p.cast].skeleton;
-    if (a.bent !== v.body.deformVersion) { a.bent = v.body.deformVersion; seatIn(v, p.place, shown.seat); }
+    if (a.bent !== v.body.deformVersion) { a.bent = v.body.deformVersion; seatIn(v, p.place, shown.seat); wish.squash = v.driven || v.pilot === 'player' ? 0 : lowered(v, p.place.seat); }
     shown.fired = b.airbagAt;
     shown.steer = v.helm;
     if (p.state === 'seat') {

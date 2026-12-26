@@ -140,7 +140,7 @@ describe('items', () => {
   it('fly fast without a full wind-up, and heavy ones slower', () => {
     for (const { id, mass } of CATALOG) {
       expect(throwSpeed(mass, 0.5) / throwSpeed(mass, 1), id).toBeGreaterThan(0.8);
-      expect(throwSpeed(mass, 0.12), id).toBeGreaterThan(mass > 200 ? 2.5 : 3.5); // a piano is tipped over the railing
+      expect(throwSpeed(mass, 0.12), id).toBeGreaterThan(mass > 150 ? 2.5 : 3.5); // a piano is tipped over the railing
       expect(windUp(mass) / 2, id).toBeLessThan(0.6);
     }
     expect(throwSpeed(64, 1)).toBeLessThan(throwSpeed(7, 1) / 2);

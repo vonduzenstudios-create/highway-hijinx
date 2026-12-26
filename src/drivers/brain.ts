@@ -3,6 +3,7 @@ import type { GameContext } from '../core/context';
 import { pace, visible } from './conditions';
 import { pulledBy, tailOf, wholeRig } from '../vehicles/rig';
 import type { ItemDef } from '../throwing/catalog';
+import { pressed } from '../vehicles/ruin';
 import { covered, wipe } from '../vehicles/screen';
 import type { Vehicle } from '../vehicles/vehicle';
 import { appraise, heft, Threat } from './appraise';
@@ -47,6 +48,11 @@ const MURKY = 5;
 const BLIND = 0.45;
 /** How often the horn sticks once the airbag has torn it from the wheel. */
 const STICKS = 0.16;
+
+/** Hurt this badly, somebody is unconscious. */
+export const OUT = 0.85;
+/** A car bent more than this has seen about 9 m/s of crash. Its driver stops, whatever still turns. */
+const BEATEN = 0.18;
 
 /** Seconds a car takes to answer the wheel, for each m/s it is going. */
 const LAG = 0.016;
@@ -193,6 +199,7 @@ export class DriverBrain {
     this.rush.set(h[0] - v.x, h[1] - v.y, h[2] - v.z);
     if (!this.car.crashed) return;
     const x = v.x - h[0], y = v.y - h[1], z = v.z - h[2], dv = Math.hypot(x, y, z), F = this.car.forward;
+    this.squeeze(ctx);
     if (dv < 3) return;
     // The sensor also knows a bad one early, from how steeply it starts: 10 g for a thirtieth of a second.
     const o = Math.max(0, h.length - 3 * (1 + Math.max(1, Math.round(0.033 / dt)))), steep = -((v.x - h[o]) * F.x + (v.y - h[o + 1]) * F.y + (v.z - h[o + 2]) * F.z);
@@ -203,8 +210,25 @@ export class DriverBrain {
     // The belt and bag take the edge off; past that, people get hurt.
     const hurt = Math.min(1, Math.max(0, dv - 3.5) / 16);
     if (hurt > this.injury) this.injury = hurt;
-    this.stunUntil = Math.max(this.stunUntil, ctx.time + Math.min(5, dv * 0.22));
+    this.stun(ctx, Math.min(5, dv * 0.22));
   }
+
+  /** Whoever has the roof or the dashboard on top of them is out cold, however softly it came. */
+  private squeeze(ctx: GameContext): void {
+    const { body, spec } = this.car;
+    if (this.bent === body.deformVersion) return;
+    this.bent = body.deformVersion;
+    const press = pressed(this.car, spec.seat);
+    if (press <= this.injury) return;
+    this.injury = press; this.stun(ctx, 4 * press);
+  }
+  private stun(ctx: GameContext, seconds: number): void {
+    if (!this.dazed(ctx)) this.struckAt = ctx.time;
+    this.stunUntil = Math.max(this.stunUntil, ctx.time + seconds);
+  }
+  /** When the blow came that they are still dazed from. */
+  private struckAt = 0;
+  private bent = 0;
 
   /** Something frightening at a point: a thing falling, a crash alongside. */
   startle(ctx: GameContext, at: Vector3, danger: boolean): void {
@@ -391,7 +415,7 @@ export class DriverBrain {
       this.cry?.('scream', 1.4); this.screamAt = t + 1.8;
       ctx.events.emit('driverReacted', { vehicle: v, kind: 'panic', source: this.gaze });
     }
-    if (t < this.stunUntil || this.injury >= 1 || t < this.fireAt) return false;
+    if (t < this.stunUntil || this.injury >= OUT || t < this.fireAt) return false;
     if (t > this.screamAt) { this.screamAt = t + 1.4 + ctx.random(); this.cry?.('scream', 0.9); }
     this.mood = 'panic'; this.plan = 'brake';
     this.drive(v.speed > 0.4 ? -6.5 - 2.5 * this.traits.attention : -4, dt);
@@ -456,7 +480,7 @@ export class DriverBrain {
   /** Bees in the car: nobody drives with both hands on the wheel then. They stop as soon as they can, wherever that is, and get out. */
   private stung(ctx: GameContext, dt: number): boolean {
     const v = this.car, t = ctx.time;
-    if (this.injury >= 1 || !this.tricks.swarms.some((s) => s.car === v)) { this.beesAt = -1; return false; }
+    if (this.injury >= OUT || !this.tricks.swarms.some((s) => s.car === v)) { this.beesAt = -1; return false; }
     if (this.beesAt < 0) { this.beesAt = t; this.screamAt = t + 0.5; this.fright = null; this.lapseUntil = 0; ctx.events.emit('driverReacted', { vehicle: v, kind: 'panic' }); }
     const since = t - this.beesAt;
     if (since < 0.4) return false;
@@ -684,8 +708,21 @@ export class DriverBrain {
     const v = this.car, c = v.controls;
     // Now and then the horn sticks, and nothing will stop it.
     c.throttle = 0; c.horn = this.airbagAt >= 0 && (this.wobble * 7.13) % 1 < STICKS && ctx.time < this.airbagAt + 4 + (this.wobble % 9); c.hazards = true;
-    if (this.injury >= 1) { this.mood = 'stunned'; c.brake = 0; return; }
-    if (ctx.time < this.stunUntil) { c.brake = this.traits.nerve < 0.4 ? 0.9 : 0; this.pedal = 0; return; }
+    if (this.injury >= OUT) {
+      // Out cold. A newer car brakes by itself once the airbags have fired. In others a leg lies on the brake or it does not.
+      // The weight on the wheel pulls them to one side.
+      const { nerve, impatience } = this.traits;
+      this.mood = 'stunned'; c.brake = this.airbagAt >= 0 ? 0.6 : nerve < 0.55 ? 0.45 : 0.25;
+      c.steer += ((impatience < 0.5 ? -1 : 1) * (0.006 + 0.03 * Math.abs(impatience - 0.5)) - c.steer) * Math.min(1, dt * 0.8);
+      return;
+    }
+    if (ctx.time < this.stunUntil) {
+      // Shaken, not gone: some have the foot down already, most find the brake while their head still rings.
+      const { nerve } = this.traits, since = ctx.time - this.struckAt;
+      c.brake = nerve < 0.4 ? 0.9 : since > 0.3 + 0.7 * nerve ? 0.7 : 0;
+      this.pedal = 0;
+      return;
+    }
     this.mood = v.speed > 14 ? 'panic' : this.injury > 0.45 ? 'stunned' : 'alert';
     if (!this.drivable() || this.after === 'stay' || this.injury > 0.6) {
       c.brake = 0.85;
@@ -710,9 +747,9 @@ export class DriverBrain {
     this.steerTo(this.targetX + stray, 1, dt);
   }
 
-  /** Upright, running, on its wheels and pointing roughly the right way. */
+  /** Upright, running, on its wheels, pointing roughly the right way, with no airbag hanging out, and not so crushed that nobody would think of driving on. */
   private drivable(): boolean {
     const v = this.car;
-    return v.engineAlive && v.up.y > 0.85 && v.forward.z * v.dir > 0.3 && v.wheels.every((w) => w.attached);
+    return this.airbagAt < 0 && v.engineAlive && v.up.y > 0.85 && v.forward.z * v.dir > 0.3 && v.damage < BEATEN && v.wheels.every((w) => w.attached && w.jam < 0.4);
   }
 }

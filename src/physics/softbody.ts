@@ -153,6 +153,8 @@ export class SoftBody {
   crushEnergy = 0;
   /** Bumped whenever a beam yields, so visuals know to refresh. */
   deformVersion = 0;
+  /** A thing on a car: when they last touched, and the speed they met with, m/s. */
+  metAt = -9; metWith = 0;
   /** Seconds spent almost still. */
   stillTime = 0;
 
