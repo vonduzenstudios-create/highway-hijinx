@@ -11,7 +11,7 @@ import { Stance } from '../round/stance';
 import { BRIDGE } from '../world/road';
 import type { Bulb } from '../weather/lamps';
 import { YARD } from '../world/yard';
-import { atDesk, CHEER, collect, dismount, DIVE, LANDS, ride, ROOM_FRAME, sleep, TAKE, under, WAKE } from './acting';
+import { atDesk, CHEER, HELLO, collect, dismount, DIVE, LANDS, ride, ROOM_FRAME, sleep, TAKE, under, WAKE } from './acting';
 import { Bike } from './bike';
 import type { Channel } from './chat';
 import { Kit } from './gear';
@@ -54,15 +54,23 @@ export interface HomeHost {
   player: { pos: Vector3; yaw: number; pitch: number };
   /** Swaps the scene that is drawn. */
   stage(scene: Scene | null): void;
+  /** Films in black and white, the way cameras see in the dark: 0 not at all, 1. */
+  infrared?(k: number): void;
+  /** Pixels at the right side of the window that belong to chat while he shops. */
+  aside?(): number;
 }
 
-type Name = 'film' | 'sit' | 'shop' | 'back' | 'bed' | 'night' | 'step' | 'leave' | 'bridge';
+type Name = 'hello' | 'film' | 'sit' | 'shop' | 'back' | 'bed' | 'night' | 'step' | 'leave' | 'bridge';
 interface Part { place: 'room' | 'yard' | 'road'; seconds: number }
 /** Where the bike stops on the bridge, seen from where he will stand: metres back along the road, and in from the rail. */
 const STOP = { back: 1.9, side: 2.15, from: 23 }, KERB = 0.148, BRAKE = 1.35, SPEED = 7.4;
 const ROLL = (STOP.from - SPEED * BRAKE * 0.5) / SPEED, HALT = ROLL + BRAKE;
 /** The bell rings while he sleeps, seconds into the night. */
 const BELL = 3.0, UP = BELL + 0.35;
+/** With people paying to wake him the night stands still here, until they are done with him. Then it is so late already, as a share of the way to morning. */
+const DOZE = 0.9, SMALL_HOURS = 0.72;
+/** How long an alarm shakes him, seconds, and how long his lamp flashes. */
+const JOLT = 0.75, FLASH = 1.0;
 const FADE = 0.45;
 /** The ground where he rides: at home up from the path onto the road, then the bridge. */
 const yardHigh = (z: number) => YARD.y + 0.03 + 0.045 * smooth((z + 5) / 3), deckHigh = () => BRIDGE.deck + 0.012;
@@ -166,11 +174,15 @@ export class Home implements Act {
     this.clear();
     this.figure.headless = false; this.figure.bareheaded = false; this.figure.stow(null); this.figure.packed = false;
     this.bought = opening ? this.host.shop.starter : []; this.mail = []; this.received = false; this.gear();
-    this.queue = opening ? ['film', 'bed', 'night', 'step', 'leave', 'bridge'] : ['sit', 'shop', 'back', 'bed', 'night', 'step', 'bridge'];
+    this.queue = opening ? ['film', 'bed', 'night', 'step', 'leave', 'bridge'] : ['hello', 'sit', 'shop', 'back', 'bed', 'night', 'step', 'bridge'];
     this.brief = !opening;
     this.follow(ctx);
   }
   private brief = false;
+  /** Seconds in this part, also while it stands still. */
+  private clock = 0;
+  /** Alarms that he has heard tonight. */
+  private rung = 0;
 
   /** To the next part of the story. */
   skip(ctx: GameContext): void { if (!this.shopping) { this.t = this.part.seconds; this.cutShort = true; }}
@@ -179,6 +191,7 @@ export class Home implements Act {
   skipAll(ctx: GameContext): void { if (this.shopping) return; if (this.now === 'bridge') { this.skip(ctx); return; } this.queue = ['bridge']; this.t = this.part.seconds; this.cutShort = true; }
 
   clear(): void {
+    this.host.infrared?.(0);
     this.t = this.dark = 0; this.told = this.done = this.cutShort = false; this.ridden = 0; this.drawnFilm = -99;
     if (this.shopping) this.closeShop();
     this.restore();
@@ -226,9 +239,10 @@ export class Home implements Act {
   private follow(ctx: GameContext): void {
     const next = this.queue.shift();
     if (!next) { this.done = true; return; }
-    this.now = next; this.t = 0; this.before = 0;
+    this.now = next; this.t = this.before = this.clock = this.rung = 0;
     const place = this.part.place;
-    ctx.events.emit('home', { place });
+    this.host.infrared?.(0);
+    ctx.events.emit('home', { place, part: next, first: !this.brief });
     if (place === 'room') this.indoors(); else if (place === 'yard') this.outdoors(ctx, false); else this.toBridge(ctx);
     this.begin(ctx);
     // Without the seconds that only matter the first time.
@@ -266,7 +280,7 @@ export class Home implements Act {
     f.headless = false; f.bareheaded = this.now === 'night'; f.packed = this.now === 'leave' || this.now === 'bridge';
     r.talk(this.host.channel, this.now === 'film' ? 3 : 8);
     switch (this.now) {
-      case 'film': case 'sit': r.day = 0; r.lamp = r.screen = 1; r.hour = 23.2; r.cover([], BED.x + 0.42, 0.05); this.show(-1); break;
+      case 'hello': case 'film': case 'sit': r.day = 0; r.lamp = r.screen = 1; r.hour = 23.2; r.cover([], BED.x + 0.42, 0.05); this.show(-1); break;
       case 'shop': this.openShop(ctx); break;
       case 'back': r.screen = 1; break;
       case 'bed': r.day = 0; r.screen = 0.8; r.cover([], BED.x + 0.42, 0.05); break;
@@ -341,8 +355,10 @@ export class Home implements Act {
   }
   /** Square in front of the glass, near enough that it fills the window but for the rim. */
   private close(c: PerspectiveCamera, _k: number): void {
-    const f = Math.tan((LENS * Math.PI) / 360), d = Math.max(SCREEN.h / 0.9, SCREEN.w / 0.94 / c.aspect) / 2 / f;
-    c.position.set(SCREEN.x, FLOOR + SCREEN.y, SCREEN.z + d); c.up.set(0, 1, 0); c.lookAt(SCREEN.x, FLOOR + SCREEN.y, SCREEN.z);
+    // Chat has its place beside the monitor, so that goes a little to the left.
+    const f = Math.tan((LENS * Math.PI) / 360), aside = (this.host.aside?.() ?? 0) / innerWidth, d = Math.max(SCREEN.h / 0.9, SCREEN.w / (aside ? 0.97 : 0.94) / (1 - aside) / c.aspect) / 2 / f;
+    const x = SCREEN.x + aside * f * d * c.aspect;
+    c.position.set(x, FLOOR + SCREEN.y, SCREEN.z + d); c.up.set(0, 1, 0); c.lookAt(x, FLOOR + SCREEN.y, SCREEN.z);
     if (c.fov !== LENS) { c.fov = LENS; c.updateProjectionMatrix(); }
   }
 
@@ -361,7 +377,9 @@ export class Home implements Act {
   /** Once a frame. `v` is the camera. */
   update(ctx: GameContext, dt: number, v: View): void {
     v.up = undefined; v.focus = undefined; this.shake = 0.6;
-    this.t += dt;
+    this.clock += dt;
+    const { sleep } = this.host.channel;
+    if (this.now === 'night' && sleep && !sleep.over && this.t < BELL) this.t = Math.min(DOZE, this.t + dt); else this.t += dt;
     if (this.t >= this.part.seconds) {
       const cut = this.cutShort; this.cutShort = false;
   
@@ -376,9 +394,10 @@ export class Home implements Act {
     const r = this.runner; r.hold = this.stance; r.held = 1; r.update(Math.max(1e-4, dt)); this.figure.follow(r);
     if (this.part.place === 'room') this.room.light();
     const left = this.part.seconds - t;
-    this.dark = this.now === 'bridge' || this.now === 'shop' || this.now === 'sit' || (this.now === 'film' && t > FADE) || this.now === 'back' ? (this.now === 'bridge' || this.now === 'film' ? Math.max(0, 1 - t / FADE) : 0)
+    this.dark = this.now === 'bridge' || this.now === 'shop' || this.now === 'hello' || this.now === 'sit' || (this.now === 'film' && t > FADE) || this.now === 'back' ? (this.now === 'bridge' || this.now === 'film' ? Math.max(0, 1 - t / FADE) : 0)
       : Math.max(0, 1 - t / 0.18, 1 - left / (this.now === 'bed' ? 0.6 : 0.18));
-    if (this.now === 'sit') this.dark = Math.max(0, 1 - t / FADE);
+    if (this.now === 'hello') this.dark = Math.max(0, 1 - t / FADE);
+    if (this.now === 'sit') this.dark = Math.max(0, 1 - t / 0.12);
   }
 
   private look(v: View, pos: Vector3, look: Vector3, fov: number): void { v.pos.copy(pos); v.look.copy(look); v.fov = fov; }
@@ -392,6 +411,15 @@ export class Home implements Act {
     return p.press && !was;
   }
   private hx = 0; private hy = 0;
+
+  /** What his viewers see of him at home: his mask from above the monitor, lit by the page. He says hello. */
+  private 'hello'(ctx: GameContext, dt: number, t: number, v: View, at: At): void {
+    this.screening(-1, dt); atDesk(0, 0, 0, 0.8, t, this.stance);
+    HELLO.at(t, ROOM_FRAME, this.stance);
+    if (at(0.45)) ctx.events.emit('voice', { kind: 'laugh', position: B.set(SCREEN.x, FLOOR + 1.3, -0.6).clone(), pitch: 125, seconds: 0.8, seed: 8 });
+    this.look(v, B.set(SCREEN.x + 0.02, FLOOR + SCREEN.y + SCREEN.h / 2 + 0.05, SCREEN.z + 0.05), C.set(SCREEN.x - 0.02, FLOOR + 1.2, -0.62), 62);
+    this.shake = 0;
+  }
 
   private 'film'(ctx: GameContext, dt: number, t: number, v: View, at: At, say: Say): void {
     void ctx;
@@ -413,11 +441,11 @@ export class Home implements Act {
   /** From behind him (0) to the glass (1). */
   private glide(v: View, k: number): void {
     const c = this.camera, p = c.position.clone(), q = c.quaternion.clone(), f = c.fov;
-    this.close(c, 1); A.copy(c.position); c.position.copy(p); c.quaternion.copy(q); if (f !== c.fov) { c.fov = f; c.updateProjectionMatrix(); }
+    this.close(c, 1); A.copy(c.position); const beside = A.x - SCREEN.x; c.position.copy(p); c.quaternion.copy(q); if (f !== c.fov) { c.fov = f; c.updateProjectionMatrix(); }
     // Past his shoulder rather than through his head.
     const u = 1 - k, side = 0.62 * u * u + 0.95 * u * k;
     v.pos.set(A.x + side, A.y + 0.5 * u, A.z + 1.75 * u * u + 0.32 * u * k * 2);
-    v.look.set(SCREEN.x, FLOOR + SCREEN.y + 0.02 * u, SCREEN.z); v.fov = 46 + (LENS - 46) * k; this.shake = 0.6 * u;
+    v.look.set(SCREEN.x + beside * k, FLOOR + SCREEN.y + 0.02 * u, SCREEN.z); v.fov = 46 + (LENS - 46) * k; this.shake = 0.6 * u;
     this.figure.group.visible = k < 0.9;
   }
 
@@ -448,26 +476,38 @@ export class Home implements Act {
     this.shake = 0.6 + 4 * Math.exp(-Math.max(0, jolt) * 7) * (jolt > 0 ? 1 : 0);
   }
 
-  private 'night'(ctx: GameContext, _dt: number, t: number, v: View, at: At, say: Say): void {
-    const r = this.room, up = t - UP, breath = 0.5 - 0.5 * Math.cos(t * 2.9), head = A.set(BED.x + 0.7, FLOOR + 0.7, BED.z);
+  private 'night'(ctx: GameContext, dt: number, t: number, v: View, at: At, say: Say): void {
+    const r = this.room, up = t - UP, { clock } = this, breath = 0.5 - 0.5 * Math.cos(clock * 2.9), head = A.set(BED.x + 0.7, FLOOR + 0.7, BED.z), { sleep: paid } = this.host.channel;
     // Hours pass in a second and a half, then it is a quarter past eight.
     // Before a round at night he sleeps through the day as well, until half past eight in the evening.
-    const go = smooth((t - 0.9) / 1.9), dusk = ctx.weather.night;
-    r.day = dusk ? 1 - Math.abs(1 - 2 * go) : go; r.hour = 23.4 + (dusk ? 21.1 : 8.85) * go; r.lamp = 0; r.screen = 0;
-    if (up < 0) sleep(breath, this.stance); else WAKE.at(up, ROOM_FRAME, this.stance);
-    for (const s of [0.1, 2.27]) if (at(s)) say('snore', head);
+    const go = smooth((t - 0.9) / 1.9), dusk = ctx.weather.night, late = paid ? SMALL_HOURS * paid.gone : 0;
+    r.day = dusk ? 1 - Math.abs(1 - 2 * go) : go; r.hour = 23.4 + (dusk ? 21.1 : 8.85) * (late + (1 - late) * go); r.lamp = 0; r.screen = 0;
+    // Somebody has paid for an alarm: the lamp flashes, and he shoots up and falls back.
+    const since = paid?.alarms && t < BELL ? paid.since : Infinity, jolt = since < JOLT ? Math.sin(Math.PI * Math.min(1, since / JOLT)) ** 0.7 : 0;
+    if (paid && paid.alarms > this.rung) {
+      this.rung = paid.alarms; say('alarm', B.set(1.35, FLOOR + 0.8, -0.2));
+      ctx.events.emit('voice', { kind: 'gasp', position: head.clone(), pitch: 125, seconds: 0.4, seed: 7 + this.rung });
+    }
+    if (since < FLASH) r.lamp = Math.sin(since * 38) > 0 ? 0.9 : 0;
+    if (up < 0 && jolt > 0) WAKE.at(0.34 * jolt, ROOM_FRAME, this.stance); else if (up < 0) sleep(breath, this.stance); else WAKE.at(up, ROOM_FRAME, this.stance);
+    if (paid ? since > 0.9 && Math.floor(clock / 2.17) !== Math.floor((clock - dt) / 2.17) : at(0.1) || at(2.27)) say('snore', head);
     if (at(BELL)) say('bell', B.set(1, FLOOR + 1.5, 4));
     if (at(UP + 0.05)) ctx.events.emit('voice', { kind: 'gasp', position: head.clone(), pitch: 125, seconds: 0.4, seed: 7 });
     if (at(UP + 1.35)) ctx.events.emit('voice', { kind: 'shout', position: head.clone(), pitch: 125, seconds: 0.8, seed: 12 });
     // As he sits up the blanket slides into his lap. It has to see where his legs are now, not a frame ago.
     this.runner.hold = this.stance; this.runner.held = 1; this.runner.update(1e-4);
-    const sit = up < 0 ? 0 : smooth(up / 0.3), j = this.runner.joints;
+    const sit = up < 0 ? smooth(jolt) * 0.9 : smooth(up / 0.3), j = this.runner.joints;
     r.cover(under((n) => j[n].p, sit), BED.x + 0.42 - 0.24 * sit, 0.02 + 0.03 * sit);
     // His cap has slid down over his eyes, and flies off when he sits up.
     const h = j.head;
-    if (up < 0.1) { Q.setFromAxisAngle(X, 0.42).premultiply(h.q); this.figure.placeHat(C.copy(h.p).add(B.set(0, 0.0, 0.035).applyQuaternion(h.q)), Q, 0); }
+    if (up < 0.1 && this.rung < 1) { Q.setFromAxisAngle(X, 0.42).premultiply(h.q); this.figure.placeHat(C.copy(h.p).add(B.set(0, 0.0, 0.035).applyQuaternion(h.q)), Q, 0); }
     else this.figure.bareheaded = false;
     this.look(v, B.set(1.3 + 0.08 * go, FLOOR + 1.32, 1.2 - 0.1 * go), C.set(BED.x + 0.42, FLOOR + 0.72 + 0.12 * smooth(up / 0.5), -0.72), 44);
+    if (this.brief) {
+      // The camera above his desk never sleeps. By night it sees in black and white, and with the first light its colours come back.
+      this.look(v, B.set(0.62, FLOOR + 2.02, 0.98), C.set(BED.x + 0.1, FLOOR + 0.66, -0.86), 54); this.shake = 0;
+      this.host.infrared?.(r.day < 0.4 ? 1 : 0);
+    }
   }
 
   private 'step'(ctx: GameContext, _dt: number, t: number, v: View, at: At, say: Say): void {
@@ -535,6 +575,7 @@ type At = (s: number) => boolean;
 type Say = (sound: Household, p: Vector3) => void;
 
 const PARTS: Record<Name, (h: Home) => Part> = {
+  hello: () => ({ place: 'room', seconds: 2.4 }),
   film: (h) => ({ place: 'room', seconds: h['host'].clicked + 2.1 }),
   sit: () => ({ place: 'room', seconds: 1.7 }),
   shop: () => ({ place: 'room', seconds: Infinity }),

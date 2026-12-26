@@ -83,6 +83,12 @@ const SCENES = {
   // Everything he can buy for his streams, and what viewers send: the parcels, his desk, his wall, the bridge.
   mail: 'post("ducks", "slime", "cutout"); order(["gnome"], "step", 3.2)', studio: 'studio(); home("film", 1)', awards: 'studio(); home("bed", 0.3)', neon: 'studio(); home("night", 0.6)',
   camera: 'studio(); home("bridge", 3.2)', kit: 'studio(); home("bridge", 6); until(() => game.round.phase === "play"); const p = game.player.pos; still(new V(p.x - 1.6, p.y + 0.1, p.z + 2.2), new V(p.x + 1.4, p.y - 0.7, p.z))',
+  // His livestream, best with PAGE=1 and W=1440 H=810: hello from the webcam, chat beside the store with an offer, an alarm in the night,
+  // a vote, a dare, a clip, what they pay if he stays, no hands on the way home, somebody gives him away, and off the air.
+  hello: 'air(); game.round.goHome(ctx, false); go(1.05)', 'chat-shop': 'air(); evening(); until(() => game.stream.deal); go(1)', alarm: 'air(); evening("night"); until(() => game.stream.sleep.alarms > 1); go(0.3)',
+  vote: 'air(); rail(); until(() => game.stream.poll); go(6)', dare: 'air(); rail(); until(() => game.stream.dares.now); go(1)', clip: 'air(); mess(0.4, false); until(() => game.round.show.clock > 1.2); press("KeyC"); go(0.6)',
+  stay: 'air(); mess(0.62); until(() => game.round.asked > 1)', hands: 'air(); mess(0.3); until(() => game.round.asked > 1); press("KeyB"); until(() => game.round.phase === "ride" && game.round.ride.t > 5.2); dispatchEvent(new PointerEvent("pointerdown", { button: 0 })); go(1.6)',
+  leak: 'air(); drive(true); press("KeyW"); until(() => game.stream.canGoDark); go(1); game.pursuit.tip = () => {}; game.stream.wheel = () => ({ mph: 70, back: false, lost: 0.6 }); go(1)', dark: 'air(); drive(true); press("KeyW"); until(() => game.stream.canGoDark); go(3); game.stream.goDark(); go(2)',
   // Straight from the wheel, because a drive once left the road's bend behind and his room out of the picture.
   homecoming: 'drive(); press("KeyW"); go(20); home("night", 4)',
   // And things that keep going once they are down.
@@ -134,7 +140,7 @@ for (const name of want.length ? want : ['view']) {
   page.on('console', (m) => { if (['error', 'warning'].includes(m.type()) && !/GPU stall|swiftshader/i.test(m.text())) { console.log(name, m.type(), m.text().slice(0, 1500)); if (m.type() === 'error' && !/favicon|404/.test(m.text())) failed = true; } });
   page.on('pageerror', (e) => { failed = true; console.log(name, 'pageerror', e.message); });
   if (process.env.STRICT) await page.addInitScript(strict);
-  await page.goto(`http://localhost:${server.address().port}/?manual${/\b(home|order|mess)\(/.test(SCENES[name] ?? name) ? '&rounds&shop' : ''}&seed=${process.env.SEED ?? 7}${process.env.LEVEL ? `&level=${process.env.LEVEL}` : '&pr=1&shadow=2048'}${process.env.WEATHER ? `&weather=${process.env.WEATHER}` : ''}`);
+  await page.goto(`http://localhost:${server.address().port}/?manual${/\b(home|order|mess|evening|rail|goHome)\(/.test(SCENES[name] ?? name) ? '&rounds&shop' : ''}&seed=${process.env.SEED ?? 7}${process.env.LEVEL ? `&level=${process.env.LEVEL}` : '&pr=1&shadow=2048'}${process.env.WEATHER ? `&weather=${process.env.WEATHER}` : ''}`);
   await page.waitForFunction(() => window.game && (window.game.round.home || !location.search.includes('shop')), null, { timeout: 120000 });
   const res = await page.evaluate(async (code) => {
     const { game } = window, { ctx } = game;
@@ -196,9 +202,18 @@ for (const name of want.length ? want : ['view']) {
     };
     const studio = () => { game.shop.bank.settle(0, 5000, false); game.shop.bank.buy(['ring-light', 'bike-camera', 'neon-sign', 'bridge-camera'].map((id) => ({ id, count: 1 }))); game.stream.channel.put({ followers: 240000 }); };
     const post = (...ids) => ids.forEach((id, i) => game.shop.bank.post({ id, count: 1, from: ['ducklord9000', 'tina_from_payroll', 'uncle_brake'][i % 3], note: ['one of them is not a duck', 'still warm', 'now you can be in two places at once'][i % 3] }));
+    /** He is live, with so many followers after a few days, and what chat says and wants is on the page. */
+    const air = (followers = 2600) => {
+      const s = game.stream; s.channel.put({ followers, days: 4 }); s.enabled = true;
+      if (game.round.home) game.round.home.onShopping = (on) => document.body.classList.toggle('shopping', on);
+    };
+    /** An ordinary evening up to the store, or on to one of the parts after it. */
+    const evening = (part) => { if (part) { order(['gnome'], part, 0); return; } game.shop.bank.settle(0, 300, false); game.round.goHome(ctx, false); until(() => game.round.home.shopping); };
+    /** At the rail, with his things. */
+    const rail = () => { game.round.home.park(); go(1); };
     const hit = () => { game.round.enabled = true; go(2.5); drop('washing-machine', pick(), 0.9, 1.1, 0); go(5); game.round.aftermath(ctx); };
     /** The same with his bike on the bridge, and so much on the heat meter. The replay is skipped. */
-    const mess = (level) => { const r = game.round; r.home.park(); go(2.5); drop('washing-machine', pick(), 0.9, 1.1, 0); go(5); r.heat.add(level - r.heat.level); go(1 / 60); if (r.phase === 'play') { if (level >= 1) until(() => r.heat.here); if (r.phase === 'play') r.aftermath(ctx); } r.skipAsked = true; };
+    const mess = (level, skip = true) => { const r = game.round; r.home.park(); go(2.5); drop('washing-machine', pick(), 0.9, 1.1, 0); go(5); r.heat.add(level - r.heat.level); go(1 / 60); if (r.phase === 'play') { if (level >= 1) until(() => r.heat.here); if (r.phase === 'play') r.aftermath(ctx); } r.skipAsked = skip; };
     const drive = (pursued = false) => { game.round.enabled = true; game.round.fate = pursued; go(2); game.round.takeWheel(ctx); };
     const press = (...codes) => { for (const code of codes) dispatchEvent(new KeyboardEvent('keydown', { code })); };
     const lift = (...codes) => { for (const code of codes) dispatchEvent(new KeyboardEvent('keyup', { code })); };
@@ -207,6 +222,7 @@ for (const name of want.length ? want : ['view']) {
     cam?.(); ctx.camera.updateMatrixWorld();
     if (cam) game.drivers.render(ctx, 0); // people out of sight of the last camera were left out
     game.gfx.draw();
+    if (game.stream.enabled) window.overlay.update(1e9);
     const url = document.getElementById('view').toDataURL('image/jpeg', 0.92);
     // Pixels of the scene, before the finishing effects, that hold no real number.
     const { main } = game.gfx.post, gl = ctx.renderer.getContext(), px = new Float32Array(main.width * main.height * 4);

@@ -24,6 +24,17 @@ const THANKS = 1.5;
 export const dollars = (n: number): string => `$${Math.round(n).toLocaleString('en-US')}`;
 export const weight = (kg: number): string => (kg < 1 ? `${Math.round(kg * 1000)} g` : `${Math.round(kg)} kg`);
 
+/** Those who watch him shop. */
+export interface Onlookers {
+  /** Somebody pays part of the price of one thing if it goes in the cart now. */
+  readonly deal: { id: string; from: string; pays: number } | null;
+  /** He has taken the offer. */
+  chip(): { id: string; from: string; pays: number } | null;
+  /** What they have paid towards an order. */
+  chipped(dollars: number): void;
+  sees(what: 'look' | 'cart' | 'uncart' | 'order' | 'broke', name?: string): void;
+}
+
 type Kid = Node | string | null;
 const el = <K extends keyof HTMLElementTagNameMap>(tag: K, cls = '', ...kids: Kid[]): HTMLElementTagNameMap[K] => {
   const e = document.createElement(tag); if (cls) e.className = cls; e.append(...kids.filter((k): k is Node | string => k !== null)); return e;
@@ -50,6 +61,9 @@ export class Shop {
   onForget?: () => void;
   private page = el('div', 'hh-page');
   private cart = new Map<string, number>();
+  /** Who watches, and what they pay of the things in the cart, by item. */
+  crowd: Onlookers | null = null;
+  private pledges = new Map<string, { from: string; pays: number }>();
   private shelf: Shelf | null = null;
   private words = '';
   private item: Goods | null = null;
@@ -114,7 +128,7 @@ export class Shop {
 
   open(): void {
     clearTimeout(this.leaving);
-    this.root.hidden = false; this.item = null; this.shelf = null; this.words = ''; this.cart.clear();
+    this.root.hidden = false; this.item = null; this.shelf = null; this.words = ''; this.cart.clear(); this.pledges.clear();
     if (this.paper) this.front(); else this.store();
     this.fit();
     const more = () => { if (this.isOpen && this.paint()) requestAnimationFrame(more); };
@@ -131,7 +145,17 @@ export class Shop {
   private locked(d: Goods): boolean { return !!d.bulky && !this.bank.trailer && !this.cart.has(TRAILER.id); }
   /** How many more of it he can put in the cart. */
   private room(d: Goods): number { return most(d) - this.bank.count(d.id) - (this.cart.get(d.id) ?? 0); }
-  private show(d: Goods | null): void { this.item = d; this.fill(); }
+  private show(d: Goods | null): void { this.item = d; this.fill(); if (d) this.crowd?.sees('look', d.name); }
+  /** Something about the offers of his viewers has changed, or money has come in. */
+  refresh(): void {
+    if (!this.isOpen || this.paper || !this.money) return;
+    for (const e of this.main.querySelectorAll('.hh-chip')) e.remove();
+    const d = this.crowd?.deal;
+    if (d) for (const p of this.main.querySelectorAll<HTMLElement>(`[data-pic="${CSS.escape(d.id)}"]`)) p.append(el('em', 'hh-chip', `${d.from} pays ${dollars(d.pays)}`));
+    this.tally();
+  }
+  /** What viewers pay of what is in the cart. */
+  private get pledged(): number { return [...this.pledges.values()].reduce((s, p) => s + p.pays, 0); }
 
   private fit(): void {
     const { clientWidth: w, clientHeight: h } = this.root, k = Math.min(w / W, h / H);
@@ -155,7 +179,7 @@ export class Shop {
     const pay = busted
       ? el('p', '', `The police kept the ${dollars(bill.pay)} your video made. You still have `, el('strong', '', dollars(this.bank.money)), '.')
       : el('p', '', `Your video got ${views} views and made you `, el('strong', '', dollars(bill.pay)), '.');
-    if (stream) pay.append(el('br'), `Up to ${stream.peak.toLocaleString('en-US')} watched live, ${stream.gained.toLocaleString('en-US')} started following you${stream.donated ? `, and chat gave ${dollars(stream.donated)}` : ''}.`);
+    if (stream) pay.append(el('br'), `Up to ${stream.peak.toLocaleString('en-US')} watched live, ${Math.max(0, stream.gained).toLocaleString('en-US')} started following you${stream.donated ? `, and chat gave ${dollars(stream.donated)}` : ''}.`);
     const go = button('', 'Go shopping', () => { this.paper = null; this.store(); });
     this.page.className = 'hh-news';
     this.page.replaceChildren(el('header', '', el('b', '', 'The Overpass Observer'), el('span', '', `Round ${round}`), el('span', '', bill.total > 0 && bill.total >= this.bank.past.record ? 'Your worst yet' : `Worst so far: ${dollars(this.bank.past.record)}`)),
@@ -239,28 +263,41 @@ export class Shop {
   }
 
   private get order(): Lot[] { return [...this.cart].map(([id, count]) => ({ id, count })); }
-  private get left(): number { return this.bank.money - this.bank.price(this.order); }
+  private get left(): number { return this.bank.money + this.pledged - this.bank.price(this.order); }
+  /** What he can still spend on this: more when somebody pays part of it. */
+  private reachOf(d: Goods): number { return this.left + (this.crowd?.deal?.id === d.id ? this.crowd.deal.pays : 0); }
 
   private put(id: string, n: number): void {
     const d = this.defs.find((q) => q.id === id)!, now = (this.cart.get(id) ?? 0) + n;
-    if (n > 0 && (d.price! > this.left || this.room(d) < n || this.locked(d))) return;
+    if (n > 0 && (d.price! > this.reachOf(d) || this.room(d) < n || this.locked(d))) return;
+    if (n > 0 && this.crowd?.deal?.id === id) { const { from, pays } = this.crowd.chip()!; this.pledges.set(id, { from, pays: Math.min(d.price!, pays + (this.pledges.get(id)?.pays ?? 0)) }); }
     if (now > 0) this.cart.set(id, now); else this.cart.delete(id);
+    this.crowd?.sees(n > 0 ? 'cart' : 'uncart', d.name);
     // Without the trailer, what was meant to go on it goes back on the shelf.
     for (const q of [...this.cart.keys()]) if (this.locked(this.defs.find((o) => o.id === q)!)) this.cart.delete(q);
+    for (const q of [...this.pledges.keys()]) if (!this.cart.has(q)) this.pledges.delete(q);
     this.tally();
   }
 
   /** Greys out what he cannot afford any more. */
   private reach(): void {
-    const { left } = this;
     for (const b of this.main.querySelectorAll<HTMLButtonElement>('[data-add]')) {
       const d = this.defs.find((q) => q.id === b.dataset.add)!;
       const locked = this.locked(d), full = this.room(d) < 1;
-      b.disabled = !locked && (d.price! > left || full);
+      b.disabled = !locked && (d.price! > this.reachOf(d) || full);
       b.classList.toggle('needs', locked);
       b.textContent = locked ? 'Needs trailer' : d.keeps && full ? (this.bank.count(d.id) ? 'Yours' : 'In cart') : 'Add to cart';
       b.setAttribute('aria-label', locked ? `${d.name} needs the bike trailer. See the trailer` : d.keeps && full ? `${d.name}: ${b.textContent}` : `Add ${d.name} to cart`);
     }
+  }
+
+  /** What one of his viewers would pay part of, right in the cart, where nobody has to look for it. */
+  private offer(): HTMLElement | null {
+    const o = this.crowd?.deal, d = o && this.defs.find((q) => q.id === o.id);
+    if (!d || this.room(d) < 1 || this.locked(d)) return null;
+    const b = button('hh-add', `Add for ${dollars(d.price! - o.pays)}`, () => this.put(d.id, 1));
+    b.disabled = d.price! > this.reachOf(d);
+    return el('div', 'hh-offer', el('b', '', d.name), el('span', '', `${o.from} pays ${dollars(o.pays)} of it`), b);
   }
 
   /** The cart, and what is left to spend. */
@@ -272,20 +309,24 @@ export class Shop {
     const list = el('ul', '', ...order.map(({ id, count }) => {
       const d = this.defs.find((q) => q.id === id)!, step = (n: number, sign: string, says: string) => { const b = button('', sign, () => this.put(id, n)); b.dataset.step = `${id}${n}`; b.setAttribute('aria-label', `${says} ${d.name}`); return b; };
       const more = step(1, '+', 'One more'); more.disabled = d.price! > left || this.room(d) < 1;
-      return el('li', '', el('span', '', d.name), el('b', '', dollars(d.price! * count)), el('span', 'hh-count', step(-1, '\u2212', 'One less'), String(count), more));
+      const paid = this.pledges.get(id);
+      return el('li', '', el('span', '', d.name), el('b', '', dollars(d.price! * count)), el('span', 'hh-count', step(-1, '\u2212', 'One less'), String(count), more),
+        paid ? el('small', '', `${paid.from} pays ${dollars(paid.pays)} of it`) : null);
     }));
     const sum = el('dl', '', el('dt', '', 'Overnight delivery'), el('dd', '', 'Free'), el('dt', 'sum', 'Total'), el('dd', 'sum', dollars(this.bank.money - left)));
     const go = button('hh-go', 'Check out', () => this.checkout());
     go.disabled = !order.length;
-    this.side.replaceChildren(el('h2', '', 'Your cart'), order.length ? list : el('ul', '', el('li', '', 'Empty. Gravity is waiting.')), sum, go,
-      ...(order.length ? [] : [button('hh-link', 'Go to bed without buying', () => this.leave([]))]));
+    this.side.replaceChildren(el('h2', '', 'Your cart'), order.length ? list : el('ul', '', el('li', '', 'Empty. Gravity is waiting.')), ...[this.offer()].filter((e) => e !== null), sum, go,
+      ...(order.length ? [] : [button('hh-link', 'Go to bed without buying', () => { this.crowd?.sees('broke'); this.leave([]); })]));
     if (held) (this.side.querySelector<HTMLElement>(`[data-step="${CSS.escape(held)}"]:not(:disabled)`) ?? this.side.querySelector<HTMLElement>('button:not(:disabled)'))?.focus({ preventScroll: true });
   }
 
   private checkout(): void {
-    const { order } = this;
+    const { order, pledged } = this;
+    if (this.left < 0) return;
+    if (pledged) { this.bank.earn(pledged); this.crowd?.chipped(pledged); }
     if (!this.bank.buy(order)) return;
-    this.cart.clear();
+    this.cart.clear(); this.pledges.clear(); this.crowd?.sees('order');
     this.money.replaceChildren(el('small', '', 'Balance'), dollars(this.bank.money));
     const said = el('div', 'hh-done', el('h2', '', 'Order placed'), el('p', '', 'It will be on your doorstep when you wake up.'));
     said.setAttribute('role', 'status');

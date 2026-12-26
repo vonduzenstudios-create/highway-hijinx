@@ -117,6 +117,8 @@ export class Drive implements DriveAct, System {
   /** Forgets every key held down. */
   letGo(): void { this.keys.clear(); }
 
+  /** He looks at who is behind him. */
+  get lookingBack(): boolean { return this.steering && this.keys.has('KeyC'); }
   /** The player has the wheel. */
   get steering(): boolean { return !!this.car && this.ending < 0; }
 

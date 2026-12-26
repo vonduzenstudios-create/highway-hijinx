@@ -44,7 +44,11 @@ export interface RoundHost extends Stage {
   wipe(): void;
   /** What the damage of this stream is worth to him so far, dollars, or null when nobody counts. */
   earned?(): number | null;
-  /** The stream is over, however it ended: time to add up the damage. */
+  /** What his viewers want when he asks them whether to stay: the share that says so, 0..1, and what they pay for it. */
+  bid?(): { stay: number; pays: number } | null;
+  /** He has taken a dare to throw with his eyes shut. */
+  blind?(): boolean;
+  /** The evening is over, however it ended: time to add up the damage. */
   settle?(round: number, busted: boolean): void;
   /** He needs something to throw: at the start of a round, and when everything missed. Returns what to say about it. */
   supply?(): string | void;
@@ -57,6 +61,8 @@ const FADE = 0.7, DIP = 0.22;
 const LAST_LOOK = 2.5, CAUGHT_LOOKING = 7;
 /** Seconds before the choice takes an answer, so that nobody gives it by accident while skipping the replay. */
 const THINK = 0.5;
+/** Seconds it takes to shut one's eyes. */
+const SHUT = 0.18;
 /** Seconds of old collisions kept for the replay beyond what the tape holds anyway. */
 const HELD = 20;
 interface Lens { post?: { focus: number | null } }
@@ -106,6 +112,9 @@ export class RoundSystem implements System {
   private passAsked = false;
   private rideAsked = false;
   private stayAsked = false;
+  private clipAsked = false;
+  /** The mouse button is down, for the ride home. */
+  private held = false;
   /** He is on his way to the bike, so nobody catches him any more. */
   private leaving = false;
   /** Seconds since he was asked whether to go on, or -1. */
@@ -152,7 +161,7 @@ export class RoundSystem implements System {
     ctx.scene.add(this.arrest.group);
     this.ride = new RideAway(this.runner, this.figure);
     this.vanish = new Vanish(this.runner, this.figure, this.host.traffic, this.host.environment);
-    this.hud.stream(1); this.hud.throws(r.left);
+    this.hud.throws(r.left);
     e.on('heat', ({ level, stage }) => this.hud!.heat(level, stage));
     this.heat.listen(e, () => this.enabled && (this.phase === 'play' || this.phase === 'aftermath') && !this.leaving);
     this.heat.rest(true);
@@ -175,8 +184,11 @@ export class RoundSystem implements System {
       if (this.cinematic && k.code === 'Space' && this.show) this.stepAsked = true;
       else if (this.cinematic && (k.code === 'Space' || k.code === 'Enter')) this.skipAsked = true;
       if (!this.cinematic && k.code === 'KeyE') this.nextAsked = true;
+      if (this.show && k.code === 'KeyC') this.clipAsked = true;
       if (k.code === 'KeyB' && (this.phase === 'play' || this.asked >= 0)) this.rideAsked = true;
     });
+    addEventListener('pointerdown', (p) => { if (p.button !== 0) return; this.held = true; if (this.show && this.show.clock > DIP) this.clipAsked = true; });
+    addEventListener('pointerup', (p) => { if (p.button === 0) this.held = false; }); addEventListener('blur', () => { this.held = false; });
     addEventListener('pointerdown', (p) => { if (this.asked >= THINK && p.button === 0) { if (this.hud!.rides(p.target)) this.rideAsked = true; else this.stayAsked = true; } });
     return this.arrest.load();
   }
@@ -254,10 +266,10 @@ export class RoundSystem implements System {
     ctx.camera.fov = this.playFov; ctx.camera.updateProjectionMatrix();
     this.focus(null);
     this.hud!.cinematic(false); this.hud!.driving(false); this.hud!.report(null); this.hud!.say('');
-    this.hud!.stream(this.number); this.hud!.throws(this.rules.left);
-    const news = [this.wave > 1 ? 'They have towed the wrecks away. You are still live.' : '', found].filter(Boolean).join(' ');
+    this.hud!.throws(this.rules.left);
+    const news = [this.wave > 1 ? 'They have towed the wrecks away. You are still here, and still live.' : '', found].filter(Boolean).join(' ');
     if (news) { this.hud!.say(news); this.hintUntil = ctx.time + 5; }
-    this.skipAsked = this.stepAsked = this.nextAsked = this.rideAsked = this.stayAsked = false;
+    this.skipAsked = this.stepAsked = this.nextAsked = this.rideAsked = this.stayAsked = this.clipAsked = false;
   }
 
   /** Stops the world and shows what the player did, from several angles. */
@@ -286,9 +298,16 @@ export class RoundSystem implements System {
     if (this.skipAsked) { this.skipAsked = false; this.endReplay(ctx); return 0; }
     if (this.stepAsked) { this.stepAsked = false; show.skip(); }
     const step = show.step(ctx, dt); this.now = ctx.time;
+    if (this.clipAsked) { this.clipAsked = false; this.clip(ctx); }
     if (show.done) { this.endReplay(ctx); return 0; }
     if (show.angle !== before) this.hud!.angle(show.angle!.name, show.number, show.angles.length);
     return step;
+  }
+
+  /** He keeps what is on screen right now. The faces of those in the car are what people want to see most. */
+  private clip(ctx: GameContext): void {
+    const a = this.show!.angle, m = this.witness.moment(ctx.time), near = a?.seat || a?.beside || a?.name === 'Thrown out' ? 1.2 : 1;
+    ctx.events.emit('clipped', { worth: Math.min(1, m.worth * near), what: m.what, vehicle: m.car, item: m.item });
   }
 
   /** Back to the present, with the road as littered as it was. */
@@ -332,8 +351,8 @@ export class RoundSystem implements System {
   private ask(ctx: GameContext, open: boolean, stay?: boolean): void {
     this.asked = open ? 0 : -1;
     this.rideAsked = this.stayAsked = false;
-    this.hud!.choice(open ? this.host.earned?.() ?? null : undefined);
     ctx.events.emit('streamChoice', open ? { open } : { open, stay });
+    this.hud!.choice(open ? this.host.earned?.() ?? null : undefined, this.host.bid?.());
   }
 
   /** From the rail straight into a scene, when there is nothing to replay. */
@@ -416,7 +435,7 @@ export class RoundSystem implements System {
     this.act?.clear(); this.act = null;
     if (this.home?.wanted()) { this.goHome(ctx, false); return; }
     this.renew(ctx); this.ready(ctx);
-    if (unseen) { this.hud!.say('Busted! The police kept what the stream made.'); this.hintUntil = ctx.time + 3.5; }
+    if (unseen) { this.hud!.say('Busted! The police kept what the damage made.'); this.hintUntil = ctx.time + 3.5; }
   }
 
   private set(ctx: GameContext, phase: Phase): void {
@@ -462,11 +481,12 @@ export class RoundSystem implements System {
 
   private play(ctx: GameContext, dt: number, ask: boolean): void {
     const r = this.rules, p = this.host.player, t = ctx.time;
-    this.veil = Math.max(0, this.veil - dt / FADE);
+    // With his eyes shut he sees nothing from the moment he winds up until the thing is on its way.
+    this.veil = this.host.blind?.() && p.charge > 0 ? Math.min(1, this.veil + dt / SHUT) : Math.max(0, this.veil - dt / FADE);
     const { heat } = this, verdict = r.verdict(t), seen = r.tally.wrecked > 0, ride = this.rideAsked;
     p.armed = r.left > 0;
     this.rideAsked = false;
-    if (ride && !heat.here) this.leaving = true;
+    if (ride && !heat.here && !this.leaving) { this.leaving = true; this.bolt(ctx); }
     const { leaving } = this;
     if (heat.here || leaving) { this.late += dt; p.armed = false; }
     // Someone may still be flying through the air: that belongs in the replay.
@@ -536,10 +556,13 @@ export class RoundSystem implements System {
     this.hud!.warn(heat.stage, heat.seconds);
     if (heat.here) { const had = this.boast.over; this.ask(ctx, false); this.flee(ctx, had); this.escape(ctx, 0, false); return; }
     if (this.asked < THINK) this.rideAsked = this.stayAsked = false;
-    if (this.rideAsked) { this.ask(ctx, false, false); this.rideHome(ctx); return; }
+    if (this.rideAsked) { this.bolt(ctx); this.ask(ctx, false, false); this.rideHome(ctx); return; }
     if (this.stayAsked) { this.stay(ctx); return; }
     this.apply(ctx, this.view, 1);
   }
+
+  /** To the bike. It is a close thing if they were nearly there. */
+  private bolt(ctx: GameContext): void { ctx.events.emit('bolts', { seconds: this.heat.called ? this.heat.seconds : null }); }
 
   /** Rises over cars that drive or slide at the camera. */
   private dodge(ctx: GameContext, v: View, dt: number): void {
@@ -559,6 +582,7 @@ export class RoundSystem implements System {
     if (skip && this.phase !== 'drive') { this.follow(ctx, true); return; }
     const a = this.act!, was = this.verdict;
     this.patrol.update(dt);
+    this.ride.letGo = this.held;
     a.update(ctx, dt, this.view);
     const now = this.verdict;
     if (now !== null && was === null) this.hud!.verdict(now, this.wave);

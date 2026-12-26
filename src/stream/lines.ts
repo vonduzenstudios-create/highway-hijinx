@@ -1,5 +1,6 @@
 /**
- * Everything his chat can say. `{item}` is what he threw, `{car}` what it hit, `{n}` how many are wrecked, `{want}` what is asked for.
+ * Everything his chat can say. `{item}` is what he threw, `{car}` what it hit, `{n}` how many are wrecked or follow him, `{want}`
+ * what is asked for, voted for or lies in his cart.
  * 'mom|…' is said by that regular (fans.ts), all else by anybody. The joke is on him and on the people who watch this.
  * No real people, brands, platforms or their emotes, and nothing about where anybody comes from or what they believe.
  */
@@ -29,7 +30,36 @@ export const CHAT = {
   escaped: ['HE GOT AWAY', 'no way', 'how is this man free', 'cop|every time', 'uncatchable', 'GOAT of bad decisions'],
   caught: ['BUSTED', 'its over', 'free him', 'dont free him', 'cop|got him. i mean oh no', 'law|my rates start at 400 an hour', 'mom|I will bring you a sandwich', 'worth it', 'stream from jail when'],
   fart: ['DID THE COP JUST', 'nah', 'on his HEAD', 'im crying', 'justice has a smell', 'best stream ever', 'clip it clip it clip it'],
-  bye: ['same time tomorrow?', 'good stream', 'best 5 minutes of my week', 'i need to rethink my life', 'mod|thanks all, im going to lie down'],
+  still: ['wait its still on', 'he never turned it off', 'are we going home with him', 'did he just bring us home', 'does this ever end', 'mod|do i get to go home too', 'day job? never heard of it'],
+  desk: ['get something HEAVY', 'watching a man shop at 11 pm. again', 'what are we dropping tomorrow', 'scroll slower', 'read the reviews out loud', 'mom|Do you need all that?', 'mom|Is that desk ever going to be tidied?', 'law|keep the receipts. or dont', 'cop|could you turn the camera to an envelope with your address on it', 'carl|look at the kilos, not at the price', 'is that a wanted poster of himself', 'jam|get something soft please', 'spend our money king', 'i have shopped here since you started', '{n} followers and he still buys used pallets', 'mod|no phone numbers in chat', 'the cactus is doing better than him'],
+  look: ['ooh the {want}', 'zoom in on the {want}', 'think of what the {want} could do', 'the {want} has our blessing', 'not the {want}. ok yes the {want}', 'carl|solid choice, that {want}'],
+  cart: ['HE IS BUYING THE {want}', 'the {want} is in the cart', '{want} {want} {want}', 'some driver is asleep right now with no idea about the {want}', 'mom|What do you need a {want} for?', 'yes. the {want}', 'poor {want}', 'W purchase'],
+  uncart: ['put the {want} BACK', 'he took out the {want}. unfollowed', 'coward. buy the {want}', 'justice for the {want}'],
+  order: ['ORDERED', 'overnight delivery is a crime against sleep', 'cant wait for tomorrow', 'traffic report: bad', 'jam|calling in sick tomorrow', 'the courier has no idea what he is part of'],
+  broke: ['he bought NOTHING', 'saving for a lawyer', 'bottles again tomorrow i guess', 'broke arc'],
+  bed: ['is he going to bed with the camera on', 'brush your teeth', 'mom|Teeth!', 'jump jump jump', '10 for the dive', 'mod|finally', 'the bed did nothing wrong'],
+  asleep: ['we are really watching a man sleep', 'he sleeps like a guilty man. no he doesnt', 'shhh', 'does he sleep in the mask', 'this is weirdly calming', 'cop|sweet dreams. what town is this', 'mom|Look at him. An angel.', 'wake him up', 'WAKE HIM UP', 'somebody pay for the alarm', 'i fell asleep too'],
+  alarm: ['HAHAHA', 'HE JUMPED', 'again', 'AGAIN', 'worth every cent', 'mom|Let him sleep!!', 'who paid for that', 'his face', 'thats evil. do it again', 'clip it'],
+  muted: ['boooo', 'he muted us', 'fine. good night', 'mom|Thank you.', 'he needs steady hands i guess'],
+  door: ['unbox it', 'shake it', 'that one is from me', 'whats in the box', 'nice porch. suspicious porch', 'cop|lovely house. is there a number on it', 'mom|You have to cut the grass, honey', 'his mailman deserves a raise', 'who keeps sending him things. oh right, us'],
+  way: ['commuting to the crime', 'he is EARLY', 'ring the bell', 'helmet??', 'mom|Helmet!', 'the most dangerous man on two wheels', 'todays the day. every day is the day', 'jam|just left home, roads look clear', 'law|you can still turn around'],
+  may: ['no hands', 'NO HANDS', 'no hands no hands no hands', 'do a trick', 'let go of the bar'],
+  go: ['LOOK MOM', 'mom|HANDS. ON. THE. BAR.', 'hes doing it', 'keep going keep going', 'he is flying', 'a little longer'],
+  safe: ['smooth', 'paid', 'circus is hiring', 'ok that was clean'],
+  fell: ['HAHAHAHA', 'he nearly ate the road', 'gravity remembers you', 'money back', 'mom|I SAID.', 'thats karma on two wheels'],
+  clipped: ['CLIPPED', 'thats the one', 'posting this everywhere', 'my group chat needs this', 'saved'],
+  dull: ['you clipped nothing', 'thats a clip of a road', 'timing is a skill', 'press it when something happens'],
+  viral: ['ITS EVERYWHERE', 'my dentist showed me this clip', 'they played it on the news', 'here from the clip', 'i also came from the clip'],
+  fresh: ['here from the clip', 'the clip did numbers', 'good clip last night'],
+  dared: ['do it', 'he wont', 'he wont do it', 'take the dare', 'i dare you to take the dare', 'mom|You do not have to do this.', 'free money', 'law|please dont'],
+  took: ['HE SAID YES', 'oh hes serious', 'no way he pulls this off', 'he will regret this', 'lets gooo'],
+  won: ['HE DID IT', 'ok ok ok', 'pay the man', 'how', 'i take back everything', 'built different. badly, but different'],
+  lost: ['LMAO', 'he failed', 'so confident. so wrong', 'unfollowed', 'i want the last ten seconds back', 'mom|You tried your best.'],
+  chicken: ['chicken', 'bok bok', 'he read it and looked away', 'too scared', 'all talk'],
+  voting: ['{want}', '{want}!!', 'vote {want}', '{want} or i leave', 'everyone vote {want}', 'i voted twice', 'rigged', 'hold it up so we can see', 'mod|one vote each please'],
+  voted: ['the people have spoken', '{want} it is', 'democracy works', 'i did not vote for this', 'the {want} wins'],
+  leak: ['cop|he just went under the bridge with the green sign', 'cop|white van on his left, he is behind it', 'cop|units, he is in the middle lane', 'cop|he said something about the next exit', 'cop|great driving! which exit are you taking'],
+  back: ['WHERE DID YOU GO', 'lost the signal, sure', 'he went dark on us', 'day 1 again lol', 'cop|we were worried about you', 'never leave us again', 'my whole day was a black screen'],
   night: ['turn on a light', 'cant see anything and still scared', 'night stream lets go'],
   rain: ['bro is soaked', 'wet road, this is gonna be good', 'mom|You will catch a cold'],
   hail: ['its hailing and he is still out there', 'even the sky is throwing things'],
@@ -54,6 +84,10 @@ export const GIFTS = {
   chase: ['Gas money. Drive.', 'Turn left. I do not know where you are, but turn left.', 'Bail fund. Donation one of many.', 'If you get caught you never knew us.'],
   caught: ['Bail fund.', 'Tell the officer hello from chat.', 'I am putting this towards your lawyer. Or a hat.'],
   idle: ['Say hello to my dog Kevin.', 'Is this live? Am I on television?', 'Blink twice if you have a plan.', 'I meant to pay my electricity bill with this.'],
+  alarm: ['Wake up.', 'WAKE UP.', 'Your bed is on fire. It is not. Good night.', 'It is Monday.', 'Did you lock the door?', 'You are late for work. You have no work.', 'Hello. It is chat. We are in your room.', 'Someone is at the window. It is the moon.', 'What was that noise? It was me. I paid for it.'],
+  stay: ['As promised. Now stay there.', 'Do not disappoint us.', 'One more wave. Then therapy.'],
+  stunt: ['For the hands. Or the lack of them.', 'My heart stopped twice. Good value.'],
+  dare: ['A deal is a deal.', 'I did not think you would do it. I should have known.', 'Take it. I have to go and think about my life.', 'I told my wife you would fail. I owe her dinner and you money.'],
   mom: ['Please buy a warm hat. Love, Mom.', 'This is for vegetables. Love, Mom.'],
 } satisfies Record<string, readonly string[]>;
 export type Cause = keyof typeof GIFTS;
@@ -63,6 +97,18 @@ export const ASKS = {
   item: ['throw the {want}', 'I will pay to see the {want} go', '{want}. on somebody. now', 'the {want}!! do the {want}'],
   big: ['hit something BIG. truck, bus, whatever', 'I want to see a truck get it'],
   pile: ['I want a bigger mess', 'keep them coming', 'that road still works. fix that', 'more. MORE'],
+} satisfies Record<string, readonly string[]>;
+
+/** Somebody offers part of the price of a thing in the store. */
+export const CHIPS = ['I want to see this one fly', 'buy it and I help', 'my treat. half of it', 'do it for chat', 'I sold my bike for this'];
+
+/** What a clip is called. */
+export const CLIPS = {
+  flight: ['Man leaves car', 'He forgot something: the car', 'One seat too many', 'Unplanned exit'],
+  fire: ['{car}, well done', 'He told it to cool down', 'Hot day for a {car}'],
+  strike: ['{item} vs {car}', '{car}, meet {item}', 'Free {item}, no returns', 'It came with a {item}'],
+  smash: ['Two cars become one', '{car} learns to park', 'Following distance: zero', 'A {car} makes new friends'],
+  none: ['Road, with cars', 'Nothing happens for two seconds', 'Test video, please ignore'],
 } satisfies Record<string, readonly string[]>;
 
 /** A fan sends him something: what they write in chat, and on the card in the box. */

@@ -42,7 +42,10 @@
 .hh-cart li { display: grid; grid-template-columns: 1fr auto; gap: 2px 8px; padding: 8px 0; border-bottom: 1px solid var(--line); }
 .hh-cart li b { font-variant-numeric: tabular-nums; }
 .hh-count { display: flex; align-items: center; gap: 9px; grid-column: 1 / -1; font-variant-numeric: tabular-nums; }
+.hh-cart li small { grid-column: 1 / -1; font-size: 13px; color: #12704a; overflow-wrap: anywhere; }
 .hh-count button { width: 26px; height: 26px; padding: 0; border: 1px solid #9fb1ae; border-radius: 4px; background: #fff; font-size: 17px; line-height: 1; }
+.hh-offer { display: grid; gap: 1px; margin-top: 10px; padding: 9px 11px 11px; border-radius: 4px; background: #dcf1e5; overflow-wrap: anywhere; }
+.hh-offer .hh-add { justify-self: start; margin-top: 7px; }
 .hh-cart dl { display: grid; grid-template-columns: 1fr auto; gap: 2px; margin: 10px 0; }
 .hh-cart dd { margin: 0; text-align: right; font-variant-numeric: tabular-nums; }
 .hh-cart .sum { font-size: 19px; font-weight: 700; }
@@ -54,6 +57,7 @@
 .hh-foot .hh-link { padding: 0; }
 .hh-item { display: grid; grid-template-columns: 300px 1fr; gap: 4px 26px; padding-right: 14px; }
 .hh-pic em { position: absolute; right: 6px; top: 6px; padding: 1px 7px; border-radius: 3px; background: #f7c51e; color: #14130c; font-size: 13px; font-style: normal; font-weight: 700; }
+.hh-pic .hh-chip { left: 6px; right: 6px; background: #12704a; color: #fff; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .hh-item .hh-pic { height: 270px; grid-row: span 2; cursor: default; }
 .hh-item .hh-pic canvas { height: 256px; }
 .hh-item h2 { margin: 2px 0; font-size: 27px; line-height: 1.12; }

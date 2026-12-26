@@ -21,6 +21,8 @@ const DEPTH = /* glsl */ `
   vec3 viewPos(vec2 uv) { vec2 s = vec2(textureSize(tDepth, 0)); uv = (floor(uv * s) + .5) / s; float d = eye(uv); return vec3((uv * 2. - 1.) * uTan * d, -d); }
   float ign(vec2 p) { return fract(52.9829189 * fract(dot(p, vec2(.06711056, .00583715)))); }`;
 
+/** How much brighter a camera films in the dark. */
+const INFRARED = 2.2;
 /**
  * The film: what a brightness and colour of the scene becomes on the screen. It takes so many steps that a small chip
  * spends more time on them than on the road, so they are worked out once, for `FILM` shades each of red, green and blue,
@@ -37,6 +39,8 @@ export class Post {
   blur = 0.012;
   exposure = 1.7;
   ambientOcclusion = true;
+  /** 1 for a picture without colour, as cameras see in the dark by their own lamp. */
+  infrared = 0;
   /** Sunlight against that of a clear day. Without any, corners are shaded in bright places too. */
   sunny = 1;
   /** How wet the road is. From 0 up, things on it are seen again in it, unless the chip is weak. */
@@ -138,7 +142,7 @@ export class Post {
         vec3 c = s(0., 0.) * 4. + (s(-1., 0.) + s(1., 0.) + s(0., -1.) + s(0., 1.)) * 2. + s(-1., -1.) + s(1., -1.) + s(-1., 1.) + s(1., 1.);
         gl_FragColor = vec4(mix(texture2D(tBase, vUv).rgb, c / 16., .55), 1.);
       }`, { tMap: { value: null }, tBase: { value: null }, uPx: { value: new Vector2() } });
-    this.out = mat(/* glsl */ `varying vec2 vUv; uniform sampler2D tMap, tAo, tGlow, tPool; uniform vec2 uPx, uFocus; uniform float uSeed, uAspect, uSunny, uPool, uGrain; ${CLEAN} ${DEPTH}
+    this.out = mat(/* glsl */ `varying vec2 vUv; uniform sampler2D tMap, tAo, tGlow, tPool; uniform vec2 uPx, uFocus; uniform float uSeed, uAspect, uSunny, uPool, uGrain, uInfra; ${CLEAN} ${DEPTH}
       uniform highp sampler3D tFilm; uniform float uExposure; ${SHADES}
       vec3 lit(vec2 uv) {
         vec3 c = clean(tMap, uv).rgb;
@@ -174,12 +178,13 @@ export class Post {
         vec2 q = (vUv - .5) * vec2(uAspect, 1.) / uAspect;
         float fall = 1. + dot(q, q) * .9; c *= uExposure / (fall * fall); // lens falloff
         c = texture(tFilm, ((log2(clamp(c, 0., ${BRIGHT}.) + ${FAINT}) - hhL0) / hhL1 * (hhN - 1.) + .5) / hhN).rgb;
+        if (uInfra > 0.) { float l = dot(c, vec3(.35, .5, .15)); c = mix(c, vec3(.93, 1., .95) * l, uInfra); }
         // A picture that is enlarged gets its grain afterwards, as fine as the screen. Until then a trace of it hides the steps of 8 bits.
         float g = ign(gl_FragCoord.xy + uSeed * 5.588) - .5;
         gl_FragColor = vec4(c + g * mix(vec3(.004), .012 + .008 * (1. - c), uGrain), 1.);
       }`, {
       ...shared, tMap: { value: null }, tAo: { value: null }, tGlow: { value: null }, uPx: { value: new Vector2() }, uFocus: { value: new Vector2() },
-      uSeed: { value: 0 }, uGrain: { value: 1 }, uSunny: { value: 1 }, uPool: { value: 0 }, tPool: { value: null }, uAspect: { value: 1 }, uExposure: { value: 1 }, tFilm: { value: this.film.texture },
+      uSeed: { value: 0 }, uGrain: { value: 1 }, uSunny: { value: 1 }, uInfra: { value: 0 }, uPool: { value: 0 }, tPool: { value: null }, uAspect: { value: 1 }, uExposure: { value: 1 }, tFilm: { value: this.film.texture },
     }, { defines: { TAPS: 28 } });
     this.enlarge = mat(ENLARGE, { tMap: { value: null }, uSize: { value: new Vector2() }, uSeed: { value: 0 } });
     this.film.texture.wrapS = this.film.texture.wrapT = ClampToEdgeWrapping;
@@ -292,7 +297,7 @@ export class Post {
     o.tMap.value = this.main.texture; o.tAo.value = this.ao[0].texture; o.tGlow.value = up(0).texture; o.uPx.value.set(1 / w, 1 / h);
     o.uSunny.value = this.sunny; o.uPool.value = pools ? 1 : 0; o.tPool.value = pools ? this.pool[0].texture : null;
     o.uFocus.value.set(this.focus ?? 0, this.focus === null ? 0 : this.blur);
-    o.uSeed.value = this.frame++ % 64; o.uAspect.value = w / h; o.uExposure.value = this.exposure;
+    o.uSeed.value = this.frame++ % 64; o.uAspect.value = w / h; o.uInfra.value = this.infrared; o.uExposure.value = this.exposure * (1 + INFRARED * this.infrared);
     o.uGrain.value = this.enlarged ? 0 : 1;
     this.pass(this.out, this.enlarged ? this.print! : null);
     if (this.enlarged) {

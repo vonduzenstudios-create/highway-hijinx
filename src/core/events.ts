@@ -4,7 +4,7 @@ import type { PartName } from '../vehicles/shape';
 import type { GlassPane, Vehicle, Wheel } from '../vehicles/vehicle';
 
 /** What can be heard at his place. */
-export type Household = 'click' | 'chair' | 'step' | 'bounce' | 'snore' | 'bell' | 'door' | 'box' | 'bicycle' | 'brake' | 'stand';
+export type Household = 'alarm' | 'click' | 'chair' | 'step' | 'bounce' | 'snore' | 'bell' | 'door' | 'box' | 'bicycle' | 'brake' | 'stand';
 
 /** How hot it is for him: nobody has noticed, people are calling, the police are looking for him, they are close, on their way, and there. */
 export type HeatStage = 'cold' | 'noticed' | 'wanted' | 'hot' | 'coming' | 'here';
@@ -98,7 +98,7 @@ export interface GameEvents {
   /** A viewer has put something in the mail for him. It is on his doorstep the next morning. */
   shipped: Parcel;
   /** The film between rounds moved on: into his room, in front of the house, to the bridge. */
-  home: { place: 'room' | 'yard' | 'road' };
+  home: { place: 'room' | 'yard' | 'road'; /** Which part of it, see `PARTS` in home.ts. */ part?: string; /** It is the opening of a new game. */ first?: boolean };
   /** A small noise in that film: the mouse, a chair, the bed, the doorbell, the bike. */
   household: { sound: Household; position: Vector3 };
   /**
@@ -111,7 +111,13 @@ export interface GameEvents {
   heat: { level: number; stage: HeatStage };
   /** After the replay he can throw more or ride home. Sent when the choice comes up, and with `stay` once it is made. */
   streamChoice: { open: boolean; stay?: boolean };
-  /** The stream is over: he rode home on his bike, got away in somebody's car, or was caught. Before the damage is added up. */
+  /** He makes for his bike. `seconds` is how long it would have taken the police to get there, or null when nobody has set off. */
+  bolts: { seconds: number | null };
+  /** On the way home he rides without hands: he may from now on, lets go, has them back on the bar, or nearly came off. */
+  stunt: { state: 'may' | 'go' | 'safe' | 'fell' };
+  /** He keeps a moment of the replay as a clip. `worth` runs from 0, nothing happens in it, to 1. */
+  clipped: { worth: number; what: 'flight' | 'fire' | 'smash' | 'strike' | null; vehicle: Vehicle | null; item: Item | null };
+  /** An evening on the bridge is over: he rode home on his bike, got away in somebody's car, or was caught. Before the damage is added up. */
   streamOver: { how: 'bike' | 'car' | 'busted' };
 }
 

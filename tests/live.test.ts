@@ -1,0 +1,200 @@
+import { describe, expect, it } from 'vitest';
+import { EventBus, type GameEvents } from '../src/core/events';
+import { mulberry, type GameContext } from '../src/core/context';
+import { FORECASTS, weatherOf } from '../src/core/weather';
+import { Channel, FIRST_FANS } from '../src/stream/channel';
+import { publish } from '../src/stream/clip';
+import { Dares, FAST, LATE, OPEN } from '../src/stream/dares';
+import { Poll, VOTING } from '../src/stream/poll';
+import { sceneOf } from '../src/stream/scenes';
+import { morning, NIGHT, Sleep } from '../src/stream/sleep';
+import { Stream } from '../src/stream/stream';
+import { CATALOG } from '../src/throwing/catalog';
+import type { Item } from '../src/throwing/item';
+import type { Vehicle } from '../src/vehicles/vehicle';
+
+type Phase = GameEvents['roundPhase']['phase'];
+const def = (id: string) => CATALOG.find((d) => d.id === id)!;
+const car = (police = false) => ({ pilot: 'traffic', police: police ? {} : null, spec: { id: 'sedan', look: police ? 'police' : 'sedan' } }) as unknown as Vehicle;
+
+/** His life as others see it: a stream, and a way through his day. */
+function life(seed = 4, followers = FIRST_FANS) {
+  let text: string | null = null;
+  const events = new EventBus(), channel = new Channel({ read: () => text, write: (s) => { text = s; } });
+  if (followers !== FIRST_FANS) channel.put({ followers });
+  const stream = new Stream(channel, seed), said: string[] = [], purse = { got: 0 };
+  const ctx = { events, weather: weatherOf(...FORECASTS.clear) } as unknown as GameContext;
+  stream.enabled = true; stream.owns = () => [def('watermelon'), def('bowling-ball'), def('brick')].filter(Boolean); stream.onDonation = (d) => { purse.got += d; };
+  stream.init(ctx);
+  const seen = new Set<object>();
+  const wait = (s: number) => { for (let t = 0; t < s; t += 0.05) { stream.render(ctx, 0.05, 0.05); for (const l of stream.recent) if (!seen.has(l)) { seen.add(l); said.push(l.text); } } };
+  wait(0.1); // on the air
+  return {
+    stream, events, said, purse, wait,
+    go: (phase: Phase) => events.emit('roundPhase', { phase, round: 1, wave: 1 }),
+    at: (part: string, first = false) => events.emit('home', { place: 'room', part, first }),
+    until: (f: () => boolean, most = 400) => { for (let t = 0; t < most && !f(); t += 0.1) wait(0.1); expect(f()).toBe(true); },
+    throw: (id: string) => events.emit('itemThrown', { item: { def: def(id) } as Item }),
+  };
+}
+
+describe('a stream without an end', () => {
+  it('is on the air from the shop to the arrest, and says what he is doing', () => {
+    const s = life(), titles = new Set<string>();
+    for (const [phase, part] of [['home', 'shop'], ['home', 'bed'], ['home', 'night'], ['home', 'step'], ['home', 'leave'], ['play'], ['aftermath'], ['getaway'], ['drive'], ['arrest']] as [Phase, string?][]) {
+      if (!part || part === 'shop') s.go(phase);
+      if (part) s.at(part);
+      const lines = s.said.length;
+      s.wait(9); titles.add(s.stream.title);
+      expect(s.stream.live, phase).toBe(true); expect(s.stream.viewers).toBeGreaterThan(1);
+      expect(s.said.length, `${phase} ${part}`).toBeGreaterThan(lines);
+      if (phase === 'aftermath') s.stream.settle(false);
+    }
+    expect(titles.size).toBe(10);
+    for (const l of s.said) expect(l).not.toMatch(/[{}|]/);
+    expect(sceneOf('home', 'something new')).toBe('desk');
+  });
+  it('counts the days in a row, which make chat more generous, until he pulls the plug', () => {
+    const s = life(); s.wait(1);
+    expect([s.stream.days, s.stream.loyalty]).toEqual([1, 1]);
+    s.stream.settle(false); s.stream.settle(false);
+    expect(s.stream.days).toBe(3); expect(s.stream.loyalty).toBeCloseTo(1.1);
+    s.go('drive'); expect(s.stream.canGoDark).toBe(false);
+    s.events.emit('pursuit', { state: 'chase' } as GameEvents['pursuit']);
+    expect(s.stream.canGoDark).toBe(true); s.wait(0.1); expect(s.stream.card!.key![0]).toBe('L');
+    const had = s.stream.followers;
+    s.stream.goDark(); s.wait(3);
+    expect(s.stream.live).toBe(false); expect(s.stream.viewers).toBe(0); expect(s.stream.recent.length).toBe(0);
+    expect(s.stream.followers).toBeLessThan(had); expect(s.stream.days).toBe(1);
+    s.go('vanish'); s.wait(3);
+    expect(s.stream.live).toBe(true); expect(s.stream.dark).toBe(false);
+    s.stream.settle(false); expect(s.stream.days).toBe(1); // that day does not count
+    s.stream.settle(false); expect(s.stream.days).toBe(2);
+  });
+  it('gives him away to the police when he has nearly lost them, twice at most, and not once he is dark', () => {
+    const s = life(); let told = 0; s.stream.onLeak = () => told++;
+    let lost = 0; s.stream.wheel = () => ({ mph: 70, back: false, lost });
+    s.go('drive'); s.events.emit('pursuit', { state: 'chase' } as GameEvents['pursuit']);
+    s.wait(5); expect(told).toBe(0);
+    lost = 0.7; s.wait(1); expect(told).toBe(1); expect(s.stream.card!.tone).toBe('bad');
+    s.wait(30); expect(told).toBe(2);
+    const t = life(); t.stream.onLeak = () => told++; t.stream.wheel = s.stream.wheel;
+    t.go('drive'); t.events.emit('pursuit', { state: 'chase' } as GameEvents['pursuit']); t.stream.goDark(); t.wait(30);
+    expect(told).toBe(2);
+  });
+});
+
+describe('his nights', () => {
+  it('cost him sleep, for more money each time, and end', () => {
+    const paid: number[] = [], s = new Sleep(mulberry(3), 1, (d) => paid.push(d));
+    expect(s.hours).toBe(NIGHT);
+    let t = 0; for (; t < 60 && !s.over; t += 1 / 60) s.step(1 / 60);
+    expect(t).toBeLessThan(18); expect(paid.length).toBe(5); expect(s.tired).toBe(1); expect(s.hours).toBeLessThan(2);
+    expect([...paid].sort((a, b) => a - b)).toEqual(paid); expect(paid[4]).toBeGreaterThan(paid[0] * 4);
+    expect(s.paid).toBe(paid.reduce((a, b) => a + b)); expect(morning(1)).toMatch(/slept/); expect(morning(0)).toBe('');
+  });
+  it('are quiet once he has muted chat, and in the very first one nobody disturbs him', () => {
+    const s = life(); s.go('home'); s.at('night'); s.until(() => s.stream.sleep!.alarms === 1);
+    s.stream.mute(); s.wait(10);
+    expect(s.stream.sleep!.alarms).toBe(1); expect(s.stream.sleep!.over).toBe(true);
+    s.at('step'); expect(s.stream.sleep).toBeNull(); expect(s.stream.tired).toBeCloseTo(0.2);
+    expect(s.purse.got).toBeGreaterThanOrEqual(5);
+    const n = life(); n.go('home'); n.at('night', true); n.wait(9);
+    expect(n.stream.sleep).toBeNull(); expect(n.stream.tired).toBe(0);
+  });
+});
+
+describe('dares', () => {
+  const dares = () => { const ends: (boolean | null)[] = [], d = new Dares((_, won) => ends.push(won)), wait = (s: number, w?: { mph: number; back: boolean }) => { for (let t = 0; t < s; t += 0.05) d.step(0.05, w); }; return { d, ends, wait }; };
+  it('wait for a yes, and cost nothing without it', () => {
+    const { d, ends, wait } = dares(); d.offer('hurry', 'a', 20); for (let i = 0; i < 3; i++) d.thrown(def('watermelon'));
+    expect(ends).toEqual([]); wait(OPEN + 0.1); expect(ends).toEqual([null]); expect(d.take()).toBe(false);
+  });
+  it('are won and lost by what he does', () => {
+    const { d, ends, wait } = dares(), melon = def('watermelon'), won = (b: boolean) => { expect(ends.pop()).toBe(b); expect(d.now).toBeNull(); };
+    const take = (id: Parameters<Dares['offer']>[0]) => { d.offer(id, 'a', 20); expect(d.take()).toBe(true); };
+    take('hurry'); for (let i = 0; i < 3; i++) { d.thrown(melon); wait(2); } won(true);
+    take('hurry'); d.thrown(melon); wait(11); won(false);
+    take('blind'); expect(d.blind).toBe(true); d.thrown(melon); expect(d.blind).toBe(false); d.hit(12, false); won(true);
+    take('blind'); d.thrown(melon); wait(6); won(false);
+    take('one'); d.wrecked(); d.thrown(melon); d.wrecked(); d.wrecked(); expect(ends).toEqual([]); d.wrecked(); won(true);
+    take('far'); d.hit(20, false); expect(ends).toEqual([]); d.hit(40, false); won(true);
+    take('light'); d.thrown(def('washing-machine')); d.wrecked(); expect(ends).toEqual([]); d.thrown(CATALOG.find((i) => i.mass < 2)!); d.wrecked(); won(true);
+    take('late'); wait(200); expect(ends).toEqual([]); d.bolts(LATE - 1); won(true);
+    take('late'); d.bolts(8); won(false); take('late'); d.bolts(null); won(false);
+    take('fast'); wait(1, { mph: 60, back: false }); expect(ends).toEqual([]); wait(0.1, { mph: FAST, back: false }); won(true);
+    take('cop'); d.hit(9, false); expect(ends).toEqual([]); d.hit(9, true); won(true);
+    take('back'); wait(2, { mph: 60, back: true }); wait(0.1, { mph: 60, back: false }); wait(2, { mph: 60, back: true }); expect(ends).toEqual([]); wait(1.2, { mph: 60, back: true }); won(true);
+  });
+  it('pay in full on the bridge, and cost followers when he fails', () => {
+    const s = life(4, 5000); s.go('play'); s.until(() => !!s.stream.dares.now, 4000);
+    s.stream.accept(); const { pays } = s.stream.dares.now!, had = s.purse.got;
+    s.stream.dares.now!.id = 'hurry'; s.stream.dares.now!.goal = 1; s.throw('watermelon'); s.wait(8);
+    expect(s.purse.got).toBeGreaterThanOrEqual(had + pays); expect(s.stream.dares.now?.taken ?? false).toBe(false);
+    s.until(() => !!s.stream.dares.now, 4000); s.stream.accept(); const fans = s.stream.followers;
+    s.stream.dares.drop(); expect(s.stream.followers).toBeLessThan(fans); expect(s.stream.verdict!.good).toBe(false);
+  });
+});
+
+describe('what chat decides', () => {
+  it('is what he holds up, most of the time', () => {
+    const three = ['watermelon', 'bowling-ball', 'gnome'].map(def); let mine = 0;
+    for (let i = 0; i < 40; i++) {
+      const p = new Poll(three, mulberry(i)); for (let t = 0; t < VOTING + 0.1; t += 0.1) p.step(0.1, 'gnome', 30);
+      expect(p.over).toBe(true); expect(p.choices.reduce((n, c) => n + c.share, 0)).toBeCloseTo(1);
+      mine += +(p.winner.item.id === 'gnome');
+    }
+    expect(mine).toBeGreaterThan(30);
+  });
+  it('turns a vote into a request that pays', () => {
+    const s = life(); s.go('play'); s.until(() => !!s.stream.poll, 4000);
+    expect(s.stream.card!.bars!.length).toBeGreaterThan(1);
+    s.wait(VOTING + 0.5); const r = s.stream.request!;
+    expect(r.item).toBeDefined(); expect(r.from).toBe('chat'); expect(r.text).toMatch(/^\d+% voted/);
+  });
+  it('is worth staying for, and pays only if he does', () => {
+    for (const stay of [true, false]) {
+      const s = life(); s.go('play'); s.wait(3); s.go('aftermath'); s.events.emit('streamChoice', { open: true });
+      const bid = s.stream.bid!; expect(bid.pays).toBeGreaterThan(5); expect(bid.stay).toBeGreaterThan(0.5); expect(bid.stay).toBeLessThan(1);
+      s.events.emit('streamChoice', { open: false, stay }); s.wait(1);
+      expect(s.purse.got).toBe(stay ? bid.pays : 0); expect(s.stream.bid).toBeNull();
+    }
+  });
+  it('pays for riding without hands, unless he falls', () => {
+    for (const end of ['safe', 'fell'] as const) {
+      const s = life(); s.go('ride'); s.events.emit('stunt', { state: 'may' }); s.wait(0.2); expect(s.stream.card!.key).toBeDefined();
+      s.events.emit('stunt', { state: 'go' }); s.wait(2); expect(s.stream.card!.pays).toBeGreaterThan(5);
+      s.events.emit('stunt', { state: end }); s.wait(0.2);
+      if (end === 'safe') expect(s.purse.got).toBeGreaterThan(5); else expect(s.purse.got).toBe(0);
+    }
+  });
+  it('is part of the price of something in the store, if he takes it in time', () => {
+    const s = life(); let told = 0; s.stream.wares = () => [{ id: 'gnome', name: 'Gnome', price: 40 }]; s.stream.onDeal = () => told++;
+    s.go('home'); s.at('shop'); s.until(() => !!s.stream.deal);
+    const { pays } = s.stream.deal!; expect(pays).toBeGreaterThan(5); expect(pays).toBeLessThan(40);
+    expect(s.stream.chip()!.pays).toBe(pays); expect(s.stream.deal).toBeNull();
+    s.until(() => !!s.stream.deal); s.wait(30); expect(s.stream.deal).toBeNull(); // too slow
+    s.until(() => !!s.stream.deal); s.at('back'); expect(s.stream.deal).toBeNull(); expect(told).toBe(6);
+    s.at('shop'); s.wait(60); expect(s.stream.deal).toBeNull(); // three an evening
+  });
+});
+
+describe('a clip of the replay', () => {
+  it('brings more people the better the moment', () => {
+    const sum = (worth: number) => { let n = 0; for (let i = 0; i < 60; i++) n += publish({ title: '', what: 'smash', worth }, 1000, mulberry(i)).gained; return n / 60; };
+    expect(sum(0)).toBeLessThan(2); expect(sum(0.9)).toBeGreaterThan(sum(0.4) * 2.5); expect(sum(0.9)).toBeGreaterThan(30); expect(sum(0.9)).toBeLessThan(400);
+  });
+  it('is out by the time he wakes up', () => {
+    const s = life(); s.go('aftermath'); s.events.emit('clipped', { worth: 0.8, what: 'strike', vehicle: car(), item: { def: def('gnome') } as Item }); s.wait(1);
+    expect(s.stream.clip!.title).not.toMatch(/[{}]/);
+    s.stream.settle(false); const had = s.stream.followers;
+    s.go('home'); s.at('night'); s.wait(1); s.at('step');
+    expect(s.stream.fame!.views).toBeGreaterThan(100); expect(s.stream.followers).toBe(had + s.stream.fame!.gained);
+    s.at('bridge'); s.go('play'); s.wait(12); expect(s.stream.fame).toBeNull();
+  });
+  it('counts for nothing in free play, and nobody asks him for anything', () => {
+    const s = life(); s.stream.counts = false; s.go('play'); s.wait(200); s.events.emit('clipped', { worth: 1, what: 'flight', vehicle: car(), item: null }); s.go('home'); s.at('step'); s.wait(9);
+    expect(s.stream.request ?? s.stream.poll ?? s.stream.dares.now ?? s.stream.fame).toBeNull(); expect(s.purse.got).toBe(0); expect(s.stream.followers).toBe(FIRST_FANS);
+
+  });
+});

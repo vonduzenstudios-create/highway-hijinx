@@ -88,6 +88,8 @@ export class Game {
   readonly stream = new Stream();
   /** The online store. Null for scripts that have everything anyway. */
   shop: Shop | null = null;
+  /** How wide chat is beside the page of the store, pixels. */
+  aside: () => number = () => 0;
   /** The end of a round, and the moment he needs things to throw. For whoever keeps his money and his things. */
   onSettle?: (round: number, busted: boolean) => void;
   onSupply?: () => string | void;
@@ -130,11 +132,16 @@ export class Game {
       player: this.player, environment: this.environment, gfx: this.gfx, restart: () => this.reset(), sweep: () => this.sweep(),
       traffic: this.traffic, fleet: this.traffic.fleet, items: this.items, drivers: this.drivers, wreckage, stage: this.stage,
       wipe: () => { this.effects.clear(); this.audio.clear(); }, drift: (dt) => this.effects.render(this.ctx, dt),
+      bid: () => this.stream.bid, blind: () => this.stream.dares.blind,
       earned: () => (this.player.supplies ? this.ledger.bill().pay : null),
       settle: (round, busted) => this.onSettle?.(round, busted), supply: () => this.onSupply?.(),
     });
     this.drive = this.round.drive = new Drive({ environment: this.environment, traffic: this.traffic });
     this.drive.window = this.window; this.drive.chase = this.pursuit;
+    const { stream, drive, round, player, pursuit } = this;
+    stream.throws = () => round.rules.left; stream.bike = () => !!round.home?.wheels; stream.onLeak = () => pursuit.tip();
+    stream.holds = () => (player.enabled ? CATALOG[player.selected].id : null);
+    stream.wheel = () => ({ mph: (drive.car?.speed ?? 0) * 2.237, back: drive.lookingBack, lost: pursuit.lost });
     this.gfx.mirrors = this.mirrors = new Mirrors(this.gfx.scene, [this.environment, this.effects]);
     this.sky = new WeatherSystem(this.gfx);
     this.systems = [this.environment, this.drivers, this.drive, this.traffic, this.damage, this.items, this.player, this.window, this.round, this.stream, this.tricks, this.burning, this.effects, this.sky, this.audio];
@@ -158,7 +165,7 @@ export class Game {
     const { round, ctx, gfx, player, shop } = this;
     if (!round.enabled || !shop) return;
     const home = new Home(round.figure!, {
-      shop, brand: { ...BRAND, dark: BRAND.teal, accent: BRAND.pink }, clicked: CLICKED, player, channel: this.stream, stage: (s) => { gfx.stage = s; },
+      shop, brand: { ...BRAND, dark: BRAND.teal, accent: BRAND.pink }, clicked: CLICKED, player, channel: this.stream, stage: (s) => { gfx.stage = s; }, infrared: (k) => { gfx.post.infrared = k; }, aside: () => this.aside(),
     }, ctx);
     await home.load();
     for (let i = 0; i < ON_FILM && shop.paint(); i++); // what is seen on his monitor in the opening
@@ -207,6 +214,7 @@ export class Game {
   frame(realDt: number, draw = true): void {
     // The world holds its breath during the instant replay, and recorded frames are drawn instead.
     this.gfx.lamps.bulbs = this.ctx.weather.night && this.round.home?.bulbs || [];
+    this.pursuit.watching = !this.stream.dark;
     if (this.round.away) { this.indoors(realDt, draw); return; }
     const step = this.round.replaying ? this.round.replay(this.ctx, realDt) : this.simulate(realDt * this.ctx.timeScale);
     for (const s of this.systems) s.render?.(this.ctx, step, realDt);
@@ -218,7 +226,7 @@ export class Game {
   /** A frame of his nights at home. The highway waits, so only he, the camera and the sound go on. */
   private indoors(dt: number, draw: boolean): void {
     const c = this.ctx, home = this.round.home!;
-    this.player.render(c, 0, dt); this.round.render(c, 0, dt);
+    this.player.render(c, 0, dt); this.round.render(c, 0, dt); this.stream.render(c, 0, dt);
     if (home.place !== 'room') { this.environment.render(c); this.sky.render(c, dt); }
     this.audio.render(c, dt);
     this.mirrors.car = null;

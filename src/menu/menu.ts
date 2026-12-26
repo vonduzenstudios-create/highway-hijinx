@@ -13,7 +13,7 @@ const WEATHER: [Settings['weather'], string][] = [
 const RATES: [number, string][] = [[30, '30 fps'], [60, '60 fps'], [0, 'No limit']];
 const HELP: [string, string][] = [
   ['Left mouse', 'Hold to wind up, let go to throw. Five at a time'], ['Right mouse', 'Zoom'], ['Scroll', 'Pick what to throw'], ['W A S D', 'Walk the bridge'],
-  ['Q', 'Slow motion'], ['E', 'Go to the replay'], ['B', 'Ride home before the police come'], ['R', 'Start afresh'], ['Esc', 'Pause, and this menu'],
+  ['F', 'Take a dare from chat'], ['Q', 'Slow motion'], ['E', 'Go to the replay'], ['B', 'Ride home before the police come'], ['L', 'In a chase: pull the plug on your livestream'], ['R', 'Start afresh'], ['Esc', 'Pause, and this menu'],
 ];
 
 const el = <K extends keyof HTMLElementTagNameMap>(tag: K, cls = '', ...kids: (Node | string)[]): HTMLElementTagNameMap[K] => {

@@ -1,25 +1,53 @@
-/* One flat plate: no blur, no transitions, nothing that moves by itself. See overlay.ts. */
+/* Flat plates: no blur, no transitions, nothing that moves by itself. See overlay.ts. */
 #stream { position: fixed; right: 16px; top: 16px; width: 292px; max-height: min(430px, calc(100vh - 170px)); display: flex; flex-direction: column; overflow: hidden; contain: layout paint style; border-radius: 10px; background: #14171cb8; pointer-events: none; font-size: 14px; line-height: 1.32; }
-#stream[hidden], .paused #stream { display: none; }
+#stream[hidden], #wants[hidden], .paused #stream, .paused #wants { display: none; }
 #meter:not([hidden]) ~ #stream { top: 134px; max-height: min(430px, calc(100vh - 288px)); }
 /* At the wheel it leaves the mirror above and the map below free. */
 .driving #stream, .driving #meter:not([hidden]) ~ #stream { top: 35vh; max-height: 29vh; }
-.st-top { flex: none; display: flex; align-items: center; gap: 9px; padding: 9px 12px 8px; font-variant-numeric: tabular-nums; font-weight: 600; }
+/* Beside the page of the store it has the whole height, but for the card below it. */
+.shopping #stream { max-height: calc(100vh - 200px); background: #14171c; }
+.st-top, .st-what { flex: none; display: flex; align-items: center; gap: 9px; padding: 9px 12px 0; font-variant-numeric: tabular-nums; }
+.st-top { font-weight: 600; }
 .st-top b { padding: 1px 7px; border-radius: 4px; background: #e0202f; font-size: 13px; letter-spacing: .04em; }
-.st-fans { margin-left: auto; font-weight: 400; color: #ffffffb8; }
-.st-want { display: none; flex: none; margin: 0 8px 4px; padding: 8px 10px; border-radius: 7px; background: #f7c51e; color: #14130c; }
-.st-want.on { display: grid; grid-template-columns: 1fr auto; column-gap: 10px; }
-.st-want strong { grid-column: 1; grid-row: 1; font-size: 16px; line-height: 1.2; }
-.st-want b { grid-column: 2; grid-row: 1; font-size: 18px; line-height: 1.1; }
-.st-want span { grid-column: 1; grid-row: 2; margin-top: 2px; overflow-wrap: anywhere; }
-.st-want i { grid-column: 2; grid-row: 2; align-self: end; text-align: right; font-style: normal; font-variant-numeric: tabular-nums; }
-.st-want.good { background: #3fae6a; color: #fff; }
-.st-want.bad { background: #5a606b; color: #fff; }
-.st-want.good strong, .st-want.bad strong { grid-column: 1 / -1; font-size: 14px; }
+.dark .st-top b { background: #5a606b; }
+.st-seen { margin-left: auto; }
+.st-what { align-items: baseline; padding: 3px 12px 8px; }
+.st-title { flex: 1; min-width: 0; }
+.st-fans { flex: none; color: #ffffffb8; }
+.dark .st-seen, .dark .st-chat { display: none; }
 /* New lines come in at the bottom, old ones leave at the top. */
 .st-chat { flex: 0 1 auto; min-height: 0; display: flex; flex-direction: column; justify-content: flex-end; overflow: hidden; padding: 0 8px 9px; }
 .st-chat p { flex: none; margin: 0; padding: 2px 4px; overflow-wrap: anywhere; }
 .st-chat p b { font-weight: 700; margin-right: 3px; }
 .st-chat .st-gift { margin: 3px 0; padding: 6px 9px; border-radius: 6px; background: #2f7d4f; }
 .st-chat .st-gift b { display: block; }
-@media (max-width: 760px) { #stream { width: 210px; font-size: 12px; } .st-fans { display: none; } }
+
+/* What chat wants right now, where nobody can miss it. */
+#wants { position: fixed; left: 50%; top: 16px; width: 380px; margin-left: -190px; display: flex; gap: 14px; padding: 11px 16px 13px; contain: layout paint style; border-radius: 10px; background: #14171ce6; color: #fff; pointer-events: none; font-size: 15px; line-height: 1.3; font-variant-numeric: tabular-nums; }
+.wa-words { flex: 1; min-width: 0; display: flex; flex-direction: column; align-items: flex-start; overflow-wrap: anywhere; }
+.wa-words strong { font-size: 21px; line-height: 1.18; font-weight: 700; }
+.wa-over { margin-bottom: 1px; }
+.wa-note { margin-top: 3px; }
+.wa-key { margin-top: 8px; font-weight: 600; }
+.wa-key kbd { display: inline-block; min-width: 27px; margin-right: 4px; padding: 1px 8px; border-radius: 4px; background: #14130c; color: #f7c51e; font: inherit; font-weight: 700; text-align: center; }
+.wa-side { flex: none; display: flex; flex-direction: column; align-items: flex-end; }
+.wa-side b { font-size: 27px; line-height: 1.1; font-weight: 700; }
+.wa-side i { margin-top: auto; padding-top: 6px; font-style: normal; font-weight: 600; }
+#wants.wa-ask { background: #f7c51e; color: #14130c; }
+.wa-on .wa-side b { color: #f7c51e; }
+#wants.wa-good { background: #2f7d4f; }
+#wants.wa-bad { background: #96262f; }
+.wa-bar { position: relative; display: flex; justify-content: space-between; width: 100%; height: 24px; margin-top: 4px; padding: 2px 8px; border-radius: 4px; overflow: hidden; background: #ffffff1f; line-height: 20px; }
+.wa-bar i { position: absolute; left: 0; top: 0; bottom: 0; background: #5a606b; }
+.wa-bar.held i { background: #a97d00; }
+.wa-bar span, .wa-bar b { position: relative; }
+.wanted #slow { top: auto; bottom: 156px; }
+/* By night he must be seen: he shoots up in the middle of the picture. At the wheel it stands in the sky, left of the mirror and
+   under the word about the chase; beside the store below the chat. */
+#wants.low { top: auto; bottom: 64px; }
+.driving #wants { top: 80px; margin-left: -230px; }
+.shopping #wants { left: auto; right: 16px; top: auto; bottom: 16px; width: 292px; margin: 0; }
+/* As ROOMY in overlay.ts. */
+@media (max-width: 1189px) { .shopping #stream, .shopping #wants { display: none; } }
+@media (max-width: 1040px) { #wants, .driving #wants { left: 16px; top: 96px; width: 300px; margin: 0; } }
+@media (max-width: 760px) { #stream { width: 210px; font-size: 12px; } .st-fans { display: none; } #wants { width: 230px; } }

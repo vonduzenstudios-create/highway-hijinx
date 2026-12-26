@@ -5,6 +5,8 @@ export interface Channel {
   name: string; followers: number; live: boolean;
   /** The last lines of his chat, the newest at the end. */
   recent: readonly { name: string; text: string; color: string }[];
+  /** The night, while people pay to wake him: alarms so far, seconds since the last, how much of the night has gone, 0..1, and whether they leave him alone now. */
+  sleep?: { readonly alarms: number; readonly since: number; readonly gone: number; readonly over: boolean } | null;
 }
 
 /** Until the channel itself is there, and before anybody has written. */
