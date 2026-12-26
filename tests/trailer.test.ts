@@ -43,7 +43,8 @@ describe('buying the trailer', () => {
   it('stands first on the shelves until he has it, then last', () => {
     const all = shelved(GOODS, () => false), after = shelved(GOODS, () => true);
     expect(all[0].id).toBe('trailer'); expect(after[after.length - 1].id).toBe('trailer');
-    expect(all.slice(1)).toEqual(after.slice(0, -1));
+    const thrown = (list: typeof all) => list.filter((d) => !d.keeps).map((d) => d.id);
+    expect(thrown(all)).toEqual(thrown(after)); expect(after.slice(-GOODS.filter((d) => d.keeps).length).every((d) => d.keeps)).toBe(true);
   });
 });
 

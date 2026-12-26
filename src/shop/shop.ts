@@ -1,5 +1,6 @@
 import './shop.css';
 import type { GameContext } from '../core/context';
+import type { Parcel } from '../core/events';
 import { photograph } from '../throwing/photo';
 import { most, starter, type Bank, type Lot } from './bank';
 import { BRAND } from './brand';
@@ -81,6 +82,9 @@ export class Shop {
   /** For his home: whether the trailer hangs on the bike, and what goes on it. */
   get trailer(): boolean { return this.bank.trailer; }
   get bulky(): string[] { return this.bank.bulky; }
+  owns(id: string): boolean { return this.bank.count(id) > 0; }
+  /** What viewers have sent him has arrived. */
+  collect(): Parcel[] { return this.bank.collect(); }
   get isOpen(): boolean { return !this.root.hidden; }
 
   /** The round is over. Pays him, and prints the paper that `open()` starts with. */
@@ -221,7 +225,7 @@ export class Shop {
     pic.dataset.pic = d.id; pic.setAttribute('aria-label', `${d.name}: details and reviews`);
     this.hang(pic, d.id);
     if (this.wished(d)) pic.append(el('em', '', `Chat pays ${dollars(this.wish()!.bonus)}`));
-    if (own) pic.append(el('span', '', d.keeps ? 'On your bike' : `${own} at home`));
+    if (own) pic.append(el('span', '', d.keeps ? d.where ?? 'Yours' : `${own} at home`));
     return el('article', 'hh-card', pic, el('h3', '', d.name), this.stars(d.id), el('div', 'hh-buy', el('b', '', dollars(d.price!)), this.add(d)));
   }
 
@@ -230,7 +234,7 @@ export class Shop {
     pic.dataset.pic = d.id; this.hang(pic, d.id);
     const said = el('section', '', el('h3', '', 'What customers say'), ...reviews(d.id).map((r) => el('blockquote', '', (() => { const i = el('i'); i.style.setProperty('--full', `${r.stars * 20}%`); i.setAttribute('role', 'img'); i.setAttribute('aria-label', `${r.stars} stars`); return el('span', 'hh-stars', i); })(), el('span', '', r.text), el('cite', '', r.who))));
     return el('div', 'hh-item', pic,
-      el('div', '', el('h2', '', d.name), this.stars(d.id), el('p', '', d.pitch ?? ''), el('p', '', `Weighs ${weight(d.mass)}. ${d.keeps ? (own ? 'It is on your bike.' : 'You buy it once and keep it.') : own ? `You have ${own}.` : 'You have none.'}`), this.wished(d) ? el('p', '', `${this.wish()!.from} from your chat pays ${dollars(this.wish()!.bonus)} to see you throw it.`) : null, d.bulky && !this.bank.trailer ? el('p', '', 'Too big for your bike. You need the bike trailer to get it to the bridge.') : null),
+      el('div', '', el('h2', '', d.name), this.stars(d.id), el('p', '', d.pitch ?? ''), el('p', '', `Weighs ${weight(d.mass)}. ${d.keeps ? (own ? `It is yours. ${d.where}.` : 'You buy it once and keep it.') : own ? `You have ${own}.` : 'You have none.'}`), this.wished(d) ? el('p', '', `${this.wish()!.from} from your chat pays ${dollars(this.wish()!.bonus)} to see you throw it.`) : null, d.bulky && !this.bank.trailer ? el('p', '', 'Too big for your bike. You need the bike trailer to get it to the bridge.') : null),
       el('div', 'hh-buy', el('b', '', dollars(d.price!)), this.add(d)), said);
   }
 

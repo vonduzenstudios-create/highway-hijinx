@@ -2,6 +2,7 @@ import { Group, Mesh, MeshStandardMaterial, type Material, type Object3D } from 
 import { rimGeometry, tyreGeometry } from '../vehicles/fleet';
 import { frustum, type Hull } from '../physics/hull';
 import * as M from './models';
+import * as G from './gifts';
 import * as P from './props';
 
 type Sphere = [number, number, number, number];
@@ -22,6 +23,8 @@ export interface ItemDef {
   name: string;
   /** What one costs in the store, whole dollars. Ordinary shop prices; payouts are scaled to them. Things not for sale have none. */
   price?: number;
+  /** Never sold: only viewers send it, once his channel has this many followers. */
+  fan?: number;
   /** Shelf in the store. */
   kind?: ItemKind;
   /** Its product page, in a sentence or two. */
@@ -68,6 +71,8 @@ export interface ItemDef {
   air?: number;
   /** Litres of oil that run out where it breaks and along the way it rolls. Tyres lose their hold on it. */
   oil?: number;
+  /** Metres of road around the spot that its small contents cover when it breaks. They roll away under tyres and feet. */
+  rollers?: number;
   /** Bursts the tyres that roll over it. */
   spikes?: boolean;
   /** What it sets off when it breaks: gas that drives it along, gas that may blow up, rockets, thick smoke, a swarm. See tricks.ts. */
@@ -253,5 +258,22 @@ export const CATALOG: ItemDef[] = [
   {
     id: 'beehive', name: 'Beehive', price: 170, kind: 'scary', pitch: 'About four thousand bees, all of them in a mood. Sold as seen. Gloves not included.', mass: 5, size: 0.2,
     spheres: ball(0.17).concat([[0.05, 0, 0, 0.12], [-0.05, 0, 0, 0.12], [0, 0, 0.05, 0.12], [0, 0, -0.05, 0.12]]), sharpness: 0.3, friction: 0.7, restitution: 0.05, sound: 'soft', breakAt: 16, breaks: { how: 'shatter', count: 12, inside: M.clay }, pieces: { color: 0x9c8560, count: 60, size: 0.02 }, trick: 'bees', build: P.beehive,
+  },
+  // Not for sale anywhere: these come in the mail from viewers.
+  {
+    id: 'cutout', name: 'Cardboard you', fan: 0, kind: 'scary', mass: 3.2, size: 0.45, held: 0.95, spheres: corners(0.27, 0.88, 0.045, 0.035).concat([-0.45, 0, 0.45].flatMap((y) => [[0.2, y, 0.01, 0.035], [-0.2, y, -0.01, 0.035]] as Sphere[])),
+    sharpness: 0.1, friction: 0.55, restitution: 0.08, sound: 'soft', air: 0.55, alarm: 0.6, build: G.cutout,
+  },
+  {
+    id: 'ducks', name: 'Box of rubber ducks', fan: 0, kind: 'scary', mass: 9, size: 0.26, spheres: corners(0.28, 0.19, 0.2, 0.06).concat([[0, 0, 0, 0.13]]), sharpness: 0.3, friction: 0.7, restitution: 0.2, sound: 'rubber', alarm: 0.4,
+    breakAt: 22, breaks: { how: 'parts', count: 48, inside: M.clay }, rollers: 3.2, build: G.ducks,
+  },
+  {
+    id: 'slime', name: 'Bucket of slime', fan: 500, kind: 'messy', mass: 19, size: 0.17, spheres: barrel(0.15, 0.17, 0.05, 6, 3), sharpness: 0.8, friction: 0.5, restitution: 0.04, sound: 'wet', crush: 7000,
+    sheds: [{ part: 'handle', mass: 0.1 }], breakAt: 45, spill: { kind: 'paint', color: 0x5fd010, litres: 18, reach: 4 }, build: G.slime,
+  },
+  {
+    id: 'bust', name: 'Concrete bust of you', fan: 2000, kind: 'heavy', mass: 44, size: 0.2, spheres: corners(0.17, 0.32, 0.13, 0.08).concat([[0, 0, 0, 0.13]]), sharpness: 1.6, friction: 0.7, restitution: 0.05,
+    breakAt: 190, breaks: { how: 'shatter', count: 14, inside: M.concrete }, pieces: { color: 0x8b8984, count: 70, size: 0.022 }, build: G.bust,
   },
 ];

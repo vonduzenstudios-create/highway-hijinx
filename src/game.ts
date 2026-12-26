@@ -158,7 +158,7 @@ export class Game {
     const { round, ctx, gfx, player, shop } = this;
     if (!round.enabled || !shop) return;
     const home = new Home(round.figure!, {
-      shop, brand: { ...BRAND, dark: BRAND.teal, accent: BRAND.pink }, clicked: CLICKED, player, stage: (s) => { gfx.stage = s; },
+      shop, brand: { ...BRAND, dark: BRAND.teal, accent: BRAND.pink }, clicked: CLICKED, player, channel: this.stream, stage: (s) => { gfx.stage = s; },
     }, ctx);
     await home.load();
     for (let i = 0; i < ON_FILM && shop.paint(); i++); // what is seen on his monitor in the opening

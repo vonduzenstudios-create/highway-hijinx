@@ -23,6 +23,26 @@ const OWN: Record<string, Review[]> = {
     { stars: 4, text: 'Goes uphill slowly. Goes downhill first.', who: 'Marge, sore knees' },
     { stars: 5, text: 'Finally, a sofa and a bike lane.', who: 'Dale' },
   ],
+  'ring-light': [
+    { stars: 5, text: 'My eyes are two little circles now. So is my soul.', who: 'Aspiring anything' },
+    { stars: 4, text: 'Chat says I look less wanted.', who: 'Name withheld' },
+    { stars: 2, text: 'You can still see the kitchen behind me.', who: 'Trish' },
+  ],
+  'bike-camera': [
+    { stars: 5, text: 'Caught all four crashes at once.', who: 'Overpass hobbyist' },
+    { stars: 3, text: 'Also films what is behind you. I did not want to know.', who: 'Bo' },
+    { stars: 1, text: 'Low bridge.', who: 'Kevin from accounts' },
+  ],
+  'neon-sign': [
+    { stars: 5, text: 'I sent it.', who: 'Dale' },
+    { stars: 4, text: 'Hums a little. So do I now.', who: 'Marge, does not sleep' },
+    { stars: 1, text: 'My neighbor has one of these.', who: 'Verified neighbor' },
+  ],
+  'bridge-camera': [
+    { stars: 5, text: 'The footage was described in court as "stunning".', who: 'Anonymous for legal reasons' },
+    { stars: 5, text: 'You can see the exact moment I regret it.', who: 'P. Lunge' },
+    { stars: 4, text: 'Heavy to run with.', who: 'M. Haste' },
+  ],
 };
 
 const hash = (s: string): number => { let h = 2166136261; for (let i = 0; i < s.length; i++) h = Math.imul(h ^ s.charCodeAt(i), 16777619); return h >>> 0; };

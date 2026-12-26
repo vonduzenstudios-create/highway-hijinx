@@ -116,6 +116,9 @@ const cap: Field = (sx, y, z) => {
   return join(dome, Math.max(Math.hypot(sx / 0.082, (z - 0.09) / 0.095) * 0.08 - 0.08, Math.abs(y - lift) - 0.0035, 0.05 - z), 0.006);
 };
 
+/** His head and shoulders in one piece, cut off at the chest, for whoever wants him in stone. */
+export const statue: Field = (x, y, z) => within(join(join(hoodie(x, y, z), mask(x, y, z), 0.004), Math.min(cap(x, y, z), face(x, y, z)), 0.004), Math.max(1.36 - y, Math.abs(x) - 0.21), 0.02);
+
 /** Flat webbing, 4 cm wide, lying on the cloth. */
 const strap = (x: number, y: number, z: number, a: P3, b: P3) => limb(a[0] + (x - a[0]) * 0.45, y, z, [a[0], a[1], a[2]], [a[0] + (b[0] - a[0]) * 0.45, b[1], b[2]], 0.0075, 0.0075);
 
@@ -129,6 +132,16 @@ const pack: Field = (sx, y, z) => {
   for (let i = 0; i + 1 < s.length; i++) d = join(d, strap(x, y, z, s[i], s[i + 1]), 0.004);
   return d;
 };
+
+/** An action camera on his chest, on a harness that lies over the hoodie. */
+const LENS: P3 = [0, 1.327, 0.168];
+const harness: Field = (sx, y, z) => {
+  const belt = Math.max(hoodie(sx, y, z) - 0.0055, Math.abs(y - 1.285 - 0.06 * clamp((z + 0.02) / 0.1)) - 0.015, Math.abs(sx) - 0.168);
+  let d = join(belt, box(sx, y, z, [0, 1.332, 0.142], [0.038, 0.031, 0.016], 0.007), 0.005);
+  d = join(d, limb(sx, y, z, [LENS[0] + 0.012, LENS[1] + 0.008, 0.15], [LENS[0] + 0.012, LENS[1] + 0.008, 0.164], 0.0155, 0.0155), 0.002);
+  return d;
+};
+const lamp: Field = (sx, y, z) => egg(sx, y, z, [-0.024, 1.35, 0.158], [0.0048, 0.0048, 0.0048]);
 
 /** Surface of a field as a closed mesh (naive surface nets), skipping empty blocks. */
 export function skinOf(f: Field, min: P3, max: P3, h: number): { pos: Float32Array; nor: Float32Array; idx: Uint32Array } {
@@ -183,7 +196,7 @@ const SPAN: Partial<Record<string, P3>> = {
 };
 
 interface Part { field: Field; min: P3; max: P3; h: number; bones: string[]; look: Look }
-interface Look { color: number; roughness: number; cloth: number; metalness?: number }
+interface Look { glow?: number; color: number; roughness: number; cloth: number; metalness?: number }
 
 const PARTS: Part[] = [
   { field: hoodie, min: [-0.6, 0.84, -0.24], max: [0.6, 1.86, 0.2], h: 0.0085, bones: ['pelvis', 'spine', 'chest', 'head', 'arm', 'fore'], look: { color: 0x5c1a14, roughness: 0.95, cloth: 1 } },
@@ -196,6 +209,8 @@ const PARTS: Part[] = [
   { field: mask, min: [-0.12, 1.42, -0.04], max: [0.12, 1.7, 0.15], h: 0.005, bones: ['head'], look: { color: 0x14171c, roughness: 0.9, cloth: 1 } },
   { field: cap, min: [-0.11, 1.67, -0.13], max: [0.11, 1.82, 0.21], h: 0.004, bones: ['head'], look: { color: 0x15181d, roughness: 0.85, cloth: 1 } },
   { field: pack, min: [-0.23, 0.98, -0.41], max: [0.23, 1.56, 0.16], h: 0.0075, bones: ['pack', 'chest'], look: { color: 0x23261f, roughness: 0.8, cloth: 3 } },
+  { field: harness, min: [-0.18, 1.24, -0.18], max: [0.18, 1.39, 0.2], h: 0.0055, bones: ['chest'], look: { color: 0x0e0f11, roughness: 0.5, cloth: 0 } },
+  { field: lamp, min: [-0.034, 1.34, 0.148], max: [-0.014, 1.36, 0.168], h: 0.0025, bones: ['chest'], look: { color: 0x300000, roughness: 0.4, cloth: 0, glow: 0xff1408 } },
 ];
 
 function geometry(p: Part): BufferGeometry {
@@ -225,6 +240,7 @@ function geometry(p: Part): BufferGeometry {
 /** Cloth grain drawn from the rest position, so it sticks to the figure however he moves. */
 function material(l: Look): MeshStandardMaterial {
   const m = new MeshStandardMaterial({ color: new Color(l.color), roughness: l.roughness, metalness: l.metalness ?? 0 });
+  if (l.glow) { m.emissive.set(l.glow); m.emissiveIntensity = 5; }
   if (!l.cloth) return m;
   m.onBeforeCompile = (s: { vertexShader: string; fragmentShader: string; uniforms: Record<string, IUniform> }) => {
     s.vertexShader = s.vertexShader.replace('#include <common>', '#include <common>\nvarying vec3 vRest;').replace('#include <begin_vertex>', '#include <begin_vertex>\nvRest = position;');
@@ -256,6 +272,8 @@ export class Figure {
   /** The cap on his head, and the same cap once it has been knocked off. */
   private worn!: Mesh;
   private bag!: Mesh;
+  /** The camera on his chest. */
+  private readonly rig: Mesh[] = [];
   /** The bag once it is off his back. */
   private parcel = new Mesh();
   readonly hat = new Mesh();
@@ -272,6 +290,7 @@ export class Figure {
       m.bindMatrixInverse.identity();
       this.group.add(m);
       if (p.field === pack) { this.bag = m; this.parcel.geometry = m.geometry; this.parcel.material = m.material; }
+      if (p.field === harness || p.field === lamp) this.rig.push(m);
       if (p.field === cap) { this.worn = m; this.hat.geometry = m.geometry; this.hat.material = m.material; }
     }
     this.hat.castShadow = true; this.hat.visible = false; this.hat.matrixAutoUpdate = false;
@@ -285,8 +304,8 @@ export class Figure {
   /** Takes the bag off his back and puts it on the passenger seat of a car, or back on. */
   stow(car: Vehicle | null): void { this.ride = car; this.bag.visible = !car; this.parcel.visible = !!car; this.load(); }
   private ride: Vehicle | null = null;
-  /** With or without the bag, for when he is at home. */
-  set packed(on: boolean) { this.bag.visible = on; }
+  /** With or without the bag and the camera on his chest, for when he is at home. */
+  set packed(on: boolean) { this.bag.visible = on; for (const m of this.rig) m.visible = on; }
 
   private load(): void {
     if (!this.ride) return;

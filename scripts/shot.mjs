@@ -3,6 +3,7 @@
  *   node scripts/shot.mjs [out-dir] [scenario ...]
  * LEVEL=low draws at that graphics level, at the size it would have on a screen.
  * WEATHER=night-rain has that weather; see FORECASTS in src/core/weather.ts.
+ * PAGE=1 takes what lies over the game into the picture, too: counters, chat, cards.
  * STRICT=1 plays a graphics chip without mercy: where a shader does maths that GLSL leaves open (a power of a negative
  * number, `smoothstep` between equal edges), it gets not-a-number, and the guards against that are off. Fails on any such pixel.
  * A scenario is a file name plus steps run inside the page; see SCENES.
@@ -79,6 +80,9 @@ const SCENES = {
   desk: 'home("film", 4)', dive: 'home("bed", 1.4)', asleep: 'home("night", 0.6)', awake: 'home("night", 4)', doorstep: 'home("step", 3.2)', bicycle: 'home("leave", 2)', arrival: 'home("bridge", 3.4)',
   // The same with his trailer: what stands at the door, and the ride with a sofa on top of a piano.
   delivery: 'order(["trailer", "sofa", "gnome"], "step", 3.2)', trailer: 'order(["trailer", "sofa", "piano"], "leave", 2)', towing: 'order(["trailer", "sofa", "piano"], "bridge", 3.4)',
+  // Everything he can buy for his streams, and what viewers send: the parcels, his desk, his wall, the bridge.
+  mail: 'post("ducks", "slime", "cutout"); order(["gnome"], "step", 3.2)', studio: 'studio(); home("film", 1)', awards: 'studio(); home("bed", 0.3)', neon: 'studio(); home("night", 0.6)',
+  camera: 'studio(); home("bridge", 3.2)', kit: 'studio(); home("bridge", 6); until(() => game.round.phase === "play"); const p = game.player.pos; still(new V(p.x - 1.6, p.y + 0.1, p.z + 2.2), new V(p.x + 1.4, p.y - 0.7, p.z))',
   // Straight from the wheel, because a drive once left the road's bend behind and his room out of the picture.
   homecoming: 'drive(); press("KeyW"); go(20); home("night", 4)',
   // And things that keep going once they are down.
@@ -190,6 +194,8 @@ for (const name of want.length ? want : ['view']) {
       if (!bank.buy(list)) throw new Error('he cannot buy that'); h.host.shop.onDone(list);
       for (let i = 0; i < 3000 && (h.now !== part || h.t < s); i++) { if (h.now !== part) h.skip(ctx); go(1 / 60); }
     };
+    const studio = () => { game.shop.bank.settle(0, 5000, false); game.shop.bank.buy(['ring-light', 'bike-camera', 'neon-sign', 'bridge-camera'].map((id) => ({ id, count: 1 }))); game.stream.channel.put({ followers: 240000 }); };
+    const post = (...ids) => ids.forEach((id, i) => game.shop.bank.post({ id, count: 1, from: ['ducklord9000', 'tina_from_payroll', 'uncle_brake'][i % 3], note: ['one of them is not a duck', 'still warm', 'now you can be in two places at once'][i % 3] }));
     const hit = () => { game.round.enabled = true; go(2.5); drop('washing-machine', pick(), 0.9, 1.1, 0); go(5); game.round.aftermath(ctx); };
     /** The same with his bike on the bridge, and so much on the heat meter. The replay is skipped. */
     const mess = (level) => { const r = game.round; r.home.park(); go(2.5); drop('washing-machine', pick(), 0.9, 1.1, 0); go(5); r.heat.add(level - r.heat.level); go(1 / 60); if (r.phase === 'play') { if (level >= 1) until(() => r.heat.here); if (r.phase === 'play') r.aftermath(ctx); } r.skipAsked = true; };
@@ -211,7 +217,13 @@ for (const name of want.length ? want : ['view']) {
     const soft = ctx.vehicles.filter((v) => !v.driven).length;
     return { url, broken, late, cars: ctx.vehicles.length, soft, crashed: ctx.vehicles.filter((v) => v.crashed).length, simMs: +(sim / frames).toFixed(2), calls: ctx.renderer.info.render.calls, tris: ctx.renderer.info.render.triangles, bad: ctx.vehicles.filter((v) => !Number.isFinite(v.position.x)).length };
   }, SCENES[name] ?? name);
-  await writeFile(join(out, (SCENES[name] ? name : 'custom') + '.jpg'), Buffer.from(res.url.split(',')[1], 'base64'));
+  let shot = Buffer.from(res.url.split(',')[1], 'base64');
+  if (process.env.PAGE) {
+    // The canvas does not keep its picture, so a copy lies in its place.
+    await page.evaluate(async (url) => { const v = document.getElementById('view'), i = new Image(); i.src = url; await i.decode(); i.style.cssText = 'position:fixed;inset:0;width:100%;height:100%'; v.replaceWith(i); }, res.url);
+    shot = await page.screenshot({ type: 'jpeg', quality: 92 });
+  }
+  await writeFile(join(out, (SCENES[name] ? name : 'custom') + '.jpg'), shot);
   delete res.url; console.log(name, JSON.stringify(res));
   if (res.bad || res.broken || res.late.length) failed = true;
   await page.close();

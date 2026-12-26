@@ -7,6 +7,8 @@ import { Gauge } from './menu/gauge';
 import { Pace } from './menu/pace';
 import { load, parse, rateFor, save, type Settings } from './menu/settings';
 import { Bank } from './shop/bank';
+import { boost } from './shop/goods';
+import { fanMail } from './shop/mail';
 import { Shop } from './shop/shop';
 import { Overlay } from './stream/overlay';
 import { Speaker } from './stream/speaker';
@@ -94,12 +96,19 @@ function stock(game: Game, shop: Shop, tray: Tray, free: () => boolean): void {
   shop.wish = () => stream.channel.wish;
   const deal = () => {
     stream.counts = !free();
+    stream.gear = boost((id) => !free() && bank.count(id) > 0);
     player.supplies = free() ? null : bank;
     tray.stock(free() ? catalog.map(() => 1) : bank.stock);
     player.restock();
   };
   bank.onChange = () => { tray.stock(free() ? catalog.map(() => 1) : bank.stock); game.round.home?.unload(); };
-  game.onSettle = (round, busted) => { const got = stream.finish(busted); if (!free()) shop.settle(ledger.bill(), busted, round, ledger.thing, got); };
+  game.onSettle = (round, busted) => {
+    const got = stream.finish(busted);
+    if (free()) return;
+    shop.settle(ledger.bill(), busted, round, ledger.thing, got);
+    // Whoever watched may have put something in the mail.
+    for (const p of fanMail({ followers: stream.followers, evening: bank.past.rounds, trailer: bank.trailer, wish: stream.channel.wish?.id })) bank.post(p);
+  };
   game.onSupply = () => {
     const found = free() ? 0 : bank.scrounge();
     deal();
@@ -107,7 +116,6 @@ function stock(game: Game, shop: Shop, tray: Tray, free: () => boolean): void {
   };
   shop.onForget = () => { stream.channel.forget(); location.reload(); };
   game.ctx.events.on('shipped', (p) => { if (!free()) bank.post(p); });
-  shop.onForget = () => location.reload();
   game.onSupply();
 }
 
