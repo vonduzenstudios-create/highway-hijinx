@@ -112,6 +112,8 @@ export class ItemSystem implements System {
     const d = it.def, r = ctx.random, blow = impulse / d.mass;
     if (!ctx.items.includes(it)) return;
     if (blow > 1.2) it.crumple(point, normal, impulse);
+    // Inside a car it stays whole, but gas, smoke and rockets still get out.
+    if (it.aboard && !d.trick) return;
     // Loose parts go one at a time, the next one only to a hard enough knock.
     if (d.sheds && it.shed < d.sheds.length && blow > 2.4 + it.shed * 0.7) {
       const { part, mass } = d.sheds[it.shed++], o = it.detach(part);

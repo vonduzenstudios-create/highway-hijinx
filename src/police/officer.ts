@@ -243,7 +243,7 @@ export class Officer {
         see(o.position.x, o.position.z, o.velocity.x, o.velocity.z, fz * L + fx * W, fx * L + fz * W, others.some((a) => a.car === o && !a.out) ? 0.7 : 1);
       }
       // Junk: worth a swerve if there is still time for one.
-      for (const i of ctx.items) if (i.def.size > 0.16 && i.position.y < 1.6) see(i.position.x, i.position.z, i.velocity.x, i.velocity.z, i.def.size, i.def.size, i.def.mass > 5 ? 0.8 : 0.25);
+      for (const i of ctx.items) if (!i.aboard && i.def.size > 0.16 && i.position.y < 1.6) see(i.position.x, i.position.z, i.velocity.x, i.velocity.z, i.def.size, i.def.size, i.def.mass > 5 ? 0.8 : 0.25);
       return { cost, limit };
     };
     const was = this.aim;

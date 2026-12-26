@@ -64,6 +64,8 @@ export interface Mischief {
   readonly slicks: readonly { at: Vector3; radius: number; scare?: number }[];
   readonly clouds: readonly { at: Vector3; radius: number; long: number }[];
   readonly swarms: readonly { at: Vector3; amount: number; car: Vehicle | null }[];
+  /** What cars carry about that came in through the glass. */
+  readonly boarding?: { readonly guests: readonly { how: string; car: Vehicle; item: { position: Vector3 } }[] };
 }
 
 export interface Blaze { at: Vector3; radius: number; heat: number; car: Vehicle | null }
@@ -669,7 +671,7 @@ export class Person {
       if (rel < 2.4 || !b.inside(e.copy(p).setY(0.6), 0.2, hit)) continue;
       this.knock(ctx, d.set(v.x * 0.95, 1 + rel * 0.13, v.z * 0.95), 0.55); return true;
     }
-    for (const i of ctx.items) {
+    for (const i of ctx.items) if (!i.aboard) {
       const v = i.velocity, s = v.length();
       if (s < 3.5 || Math.hypot(i.position.x - p.x, i.position.z - p.z) > 0.24 + i.def.size || i.position.y > p.y + 1.8) continue;
       this.knock(ctx, d.copy(v).multiplyScalar((1.6 * i.def.mass) / (i.def.mass + 45)), clamp(i.position.y - p.y, 0.3, 1.6)); return true;
