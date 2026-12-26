@@ -1,13 +1,28 @@
 import './round.css';
+import type { HeatStage } from '../core/events';
+import type { Ending } from './acts';
+import { STAGES } from './heat';
 import { THROWS, type Tally } from './rules';
 
 const el = (cls: string) => { const d = document.createElement('div'); d.className = cls; return d; };
 const many = (n: number, one: string, more = `${one}s`) => `${n} ${n === 1 ? one : more}`;
 
-/** What the round shows on screen: throws left, a short line of help, the replay tag, the tally and the fade. */
+/** What the heat meter says. */
+const WORDS: Record<HeatStage, string> = {
+  cold: 'Nobody has noticed you', noticed: 'People are calling the police', wanted: 'The police are looking for you', hot: 'The police are close', coming: 'The police are on their way', here: 'The police are here',
+};
+
+/** What the round shows on screen: heat meter, throws left, the choice to go on, a short line of help, the replay tag, the tally and the fade. */
 export class RoundHud {
   private top = el('rd-top');
-  private name = el('rd-name');
+  private title = el('rd-name');
+  private gauge = el('rd-heat');
+  private fill = document.createElement('i');
+  private words = el('rd-words');
+  private card = el('rd-choice');
+  private risk = el('rd-risk');
+  private stake = el('rd-stake');
+  private leave = document.createElement('button');
   private pips = el('rd-pips');
   private hint = el('rd-hint');
   private tally = el('rd-tally');
@@ -17,26 +32,54 @@ export class RoundHud {
 
   constructor() {
     for (let i = 0; i < THROWS; i++) this.pips.append(document.createElement('i'));
-    this.top.append(this.name, this.pips);
+    const first = el('rd-row'), marks = STAGES.filter(([at]) => at > 0 && at < 1).map(([at]) => { const m = document.createElement('b'); m.style.left = `${at * 100}%`; return m; });
+    first.append(this.title, this.pips);
+    this.gauge.append(this.fill, ...marks);
+    for (const [k, v] of [['role', 'meter'], ['aria-label', 'Heat'], ['aria-valuemin', '0'], ['aria-valuemax', '100']]) this.gauge.setAttribute(k, v);
+    this.top.append(first, this.gauge, this.words);
+    this.heat(0, 'cold');
+    const ask = el('rd-ask'), stay = document.createElement('button'), both = el('rd-both'), key = (b: HTMLButtonElement, text: string, press: string) => { const k = document.createElement('kbd'); k.textContent = press; b.type = 'button'; b.append(text, k); };
+    ask.textContent = 'Keep streaming?';
+    key(stay, 'Keep streaming', 'Click'); key(this.leave, 'Ride home', 'B');
+    both.append(stay, this.leave);
+    this.card.append(ask, this.risk, this.stake, both); this.card.hidden = true; this.card.setAttribute('role', 'dialog'); this.card.setAttribute('aria-label', 'Keep streaming or ride home');
     this.pips.setAttribute('role', 'img');
     this.keys(false);
-    document.body.append(this.top, this.hint, this.tally, this.skip, this.veil, this.tag);
+    document.body.append(this.top, this.hint, this.tally, this.skip, this.veil, this.tag, this.card);
   }
 
-  /** What the odds are odds of: a chase, when the player gets to drive away from it. */
-  risk: 'getting busted' | 'a police chase' = 'getting busted';
+  /** Which stream it is. */
+  stream(n: number): void { this.title.textContent = `Stream ${n}`; }
 
-  /** Which round it is, and the odds of the police turning up at the end of it. */
-  round(n: number, chance: number): void {
-    const odds = document.createElement('span'); odds.textContent = `${Math.round(chance * 100)}% chance of ${this.risk}`;
-    this.name.replaceChildren(`Round ${n}`, odds);
+  /** The heat meter, `level` 0..1. */
+  heat(level: number, stage: HeatStage): void {
+    this.fill.style.transform = `scaleX(${level.toFixed(3)})`;
+    this.top.dataset.heat = stage;
+    this.words.textContent = WORDS[stage];
+    this.gauge.setAttribute('aria-valuenow', String(Math.round(level * 100)));
   }
 
-  /** How the getaway ended. */
-  verdict(busted: boolean, round: number, chance: number, next: number): void {
-    const pc = (x: number) => `${Math.round(x * 100)}%`, big = document.createElement('strong'), small = document.createElement('span');
-    big.textContent = busted ? 'Busted!' : 'Got away';
-    small.textContent = busted ? `Caught on round ${round}, at a ${pc(chance)} chance of ${this.risk}` : `Chance of ${this.risk} next round: ${pc(next)}`;
+  /** Asks whether to go on: `earned` is what the stream has made so far, null when nobody counts. Left out, the question goes away. */
+  choice(earned?: number | null): void {
+    const open = earned !== undefined;
+    document.body.classList.toggle('choosing', open);
+    this.card.hidden = !open;
+    if (open) this.stake.textContent = earned === null ? '' : `The damage has made you $${earned.toLocaleString('en-US')} so far. You lose it if they catch you.`;
+  }
+  /** How hot it is while he makes up his mind. */
+  warn(stage: HeatStage, seconds: number): void {
+    const text = stage === 'coming' ? `Police in ${seconds} s!` : WORDS[stage];
+    if (this.risk.textContent !== text) this.risk.textContent = text;
+    this.card.dataset.heat = stage;
+  }
+  /** Whether a click there means the bike. */
+  rides(at: EventTarget | null): boolean { return at instanceof Node && this.leave.contains(at); }
+
+  /** How the stream ended. */
+  verdict(how: Ending, waves: number): void {
+    const big = document.createElement('strong'), small = document.createElement('span');
+    [big.textContent, small.textContent] = how === 'busted' ? ['Busted!', 'The police keep what this stream made']
+      : how === 'car' ? ['Got away', 'In somebody else\u2019s car, with everything this stream made'] : ['Home safe', waves > 1 ? `${waves} waves, and nobody caught you` : 'Nobody caught you'];
     this.tally.replaceChildren(big, small);
     this.tally.classList.add('on');
   }

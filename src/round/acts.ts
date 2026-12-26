@@ -4,7 +4,10 @@ import type { Figure } from './figure';
 import type { Runner } from './runner';
 import type { View } from './shots';
 
-/** One act of the ending: the hijack, the drive, the arrest. RoundSystem runs them one after the other. */
+/** How a stream ended: he rode home in time, got away in somebody's car, or was caught. */
+export type Ending = 'bike' | 'car' | 'busted';
+
+/** One act of the ending: the ride home, the hijack, the drive, the arrest. RoundSystem runs them one after the other. */
 export interface Act {
   /** It is clear by now how it ended, so the words may go up. */
   readonly told: boolean;

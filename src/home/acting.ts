@@ -131,6 +131,16 @@ export function ride(bike: Bike, out: Stance, down = 0, push = 0, look = 0): Sta
   }), bike.group.matrixWorld, out);
 }
 
+/** From the side of the rail to the saddle, in the frame of the bike: a hand on the bar, the right leg over behind, and the left foot stays down. */
+export const MOUNT = new Move([
+  { t: 0, body: { hips: [1.62, 0.95, 0.12], yaw: -1.45, bend: [0.06, 0.1, 0.1, 0.05], hands: [[1.4, 0.95, 0.42], [1.5, 0.92, -0.2]], feet: [[1.32, ANKLE, 0.24], [1.8, 0.14, 0.0]], tip: [0, 0.6] } },
+  { t: 0.32, body: { hips: [1.08, 0.95, 0.06], yaw: -1.35, bend: [0.08, 0.14, 0.14, 0.1], hands: [[0.72, 1.05, 0.38], [0.86, 0.96, -0.1]], feet: [[1.24, 0.12, 0.2], [0.8, ANKLE, -0.06]], tip: [0.5, 0] } },
+  { t: 0.66, body: { hips: [0.56, 0.93, 0.02], yaw: -0.75, bend: [0.16, 0.22, 0.2, 0.08], hands: [[0.34, 1.1, 0.14], [-0.12, 1.1, 0.16]], feet: [[0.42, ANKLE, 0.06], [0.74, 0.14, -0.2]], tip: [0, 0.7] } },
+  { t: 1.0, body: { hips: [0.28, 0.98, -0.1], yaw: 0.2, bend: [0.36, 0.36, 0.3, 0], hands: [[0.32, 1.1, 0.12], [-0.25, 1.1, 0.13]], feet: [[0.36, ANKLE, 0.04], [0.1, 0.88, -0.66]], tip: [0, 1.2] } },
+  { t: 1.3, body: { hips: [0.06, 0.98, -0.14], yaw: 0.02, bend: [0.24, 0.32, 0.32, 0], hands: [[0.3, 1.1, 0.12], [-0.3, 1.1, 0.12]], feet: [[0.34, 0.12, 0.02], [-0.16, 0.5, -0.12]], tip: [0, 0.4] } },
+  { t: 1.6, body: { hips: [0.05, 0.96, -0.12], yaw: 0, bend: [0.24, 0.32, 0.32, 0], hands: [[0.3, 1.1, 0.12], [-0.3, 1.1, 0.12]], feet: [[0.34, 0.12, 0.02], [-0.13, 0.4, 0.02]] } },
+], true);
+
 /** From the saddle to his place at the rail, `x` metres ahead of the bike and `z` to its left. The kerb is `kerb` high. */
 export const dismount = (z: number, x: number, kerb: number): Move => {
   const rail: Body = { hips: [z, 0.94 + kerb, x], yaw: Math.PI / 2, bend: [0.05, 0.1, 0.12, 0.35], hands: [[z + 0.3, 1.02 + kerb, x + 0.24], [z + 0.3, 1.02 + kerb, x - 0.24]], feet: [[z - 0.02, ANKLE + kerb, x + 0.13], [z, ANKLE + kerb, x - 0.13]] };

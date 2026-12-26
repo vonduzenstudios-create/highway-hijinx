@@ -2,7 +2,7 @@ import { Vector3 } from 'three';
 import { describe, expect, it } from 'vitest';
 import { ambush, Bust, BUST, CHARGE, FARTS, LAND, LINE } from '../src/round/bust';
 import { Cop } from '../src/round/cop';
-import { bustChance, isCaught, RoundRules, THROWS } from '../src/round/rules';
+import { isCaught, RoundRules, THROWS } from '../src/round/rules';
 import { sit } from '../src/round/seat';
 import { Stance } from '../src/round/stance';
 import { footing, planRoute, REST, Runner, TOP, VAULT } from '../src/round/runner';
@@ -41,12 +41,6 @@ describe('round pacing', () => {
   });
 });
 
-describe('the odds of getting busted', () => {
-  it('start at 10% and go up by 10 points a round', () => {
-    expect([1, 2, 3, 9, 10, 14].map(bustChance)).toEqual([0.1, 0.2, 0.3, 0.9, 1, 1]);
-  });
-});
-
 describe('whether they got him', () => {
   it('is up to the drive, also after a chase', () => {
     expect(isCaught('away', true)).toBe(false);
@@ -69,6 +63,14 @@ describe('the getaway', () => {
         if (i > offBridge) expect(p.x * side).toBeGreaterThan(RAIL_X + 0.5);
         for (const t of trunks) expect(Math.hypot(p.x - t.x, p.z - t.z)).toBeGreaterThan(0.6);
       }
+    }
+  });
+  it('can be told which end to run for, away from a patrol car', () => {
+    for (const x of [-6.4, -20, 12]) for (const side of [1, -1] as const) {
+      const { points, offBridge } = planRoute(new Vector3(x, 0, -4.45), trunks, 60, footing, null, side), end = points[points.length - 1];
+      expect(end.x * side).toBeCloseTo(RAIL_X + VAULT, 1);
+      expect(end.z).toBeCloseTo(-side * 60, 1);
+      expect(points[offBridge].x * side).toBeGreaterThan(BRIDGE.reach);
     }
   });
   it('plants its feet, keeps its bones and never sinks into the ground', () => {

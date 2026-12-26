@@ -1,4 +1,4 @@
-import type { GameContext, System } from '../core/context';
+import { seen, type GameContext, type System } from '../core/context';
 import { LANES, laneX, ROAD_END, ROAD_START } from '../world/road';
 import { pace as slower } from '../drivers/conditions';
 import { FleetRenderer } from './fleet';
@@ -192,5 +192,9 @@ export class Traffic implements System {
     for (const v of ctx.vehicles) v.postStep(dt);
   }
 
-  render(ctx: GameContext, dt: number): void { this.fleet.update(ctx.vehicles, dt); }
+  render(ctx: GameContext, dt: number): void { this.fleet.update(seen(ctx), dt); }
+
+  /** Draws a car of `ctx.extras`, or stops doing so. Without room for one more it stays out of sight. */
+  show(v: Vehicle): void { this.fleet.add(v); }
+  hide(v: Vehicle): void { this.fleet.remove(v); }
 }
