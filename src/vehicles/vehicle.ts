@@ -549,12 +549,13 @@ export class Vehicle {
   private writePose(): void {
     const sy = Math.sin(this.yaw), cy = Math.cos(this.yaw), p = this.pitch, ro = this.roll, r = this.r;
     // Small-angle pitch (nose up positive) and roll (left side up positive) on top of yaw.
-    const L = [cy, ro, -sy], F = [sy, p, cy];
-    norm(F); const d = L[0] * F[0] + L[1] * F[1] + L[2] * F[2];
-    for (let i = 0; i < 3; i++) L[i] -= d * F[i];
-    norm(L);
-    const U = [F[1] * L[2] - F[2] * L[1], F[2] * L[0] - F[0] * L[2], F[0] * L[1] - F[1] * L[0]];
-    r.set([...L, ...U, ...F]);
+    let f = 1 / Math.sqrt(sy * sy + p * p + cy * cy);
+    const fx = sy * f, fy = p * f, fz = cy * f, d = cy * fx + ro * fy - sy * fz;
+    let lx = cy - d * fx, ly = ro - d * fy, lz = -sy - d * fz;
+    f = 1 / Math.sqrt(lx * lx + ly * ly + lz * lz); lx *= f; ly *= f; lz *= f;
+    r[0] = lx; r[1] = ly; r[2] = lz;
+    r[3] = fy * lz - fz * ly; r[4] = fz * lx - fx * lz; r[5] = fx * ly - fy * lx;
+    r[6] = fx; r[7] = fy; r[8] = fz;
     this.position.y = 0;
     const v = this.velocity;
     this.body.setPose(r, this.position.x, 0, this.position.z, v.x, 0, v.z, 0, this.yawRate, 0);

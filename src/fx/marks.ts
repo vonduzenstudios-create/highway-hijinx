@@ -4,6 +4,7 @@ import {
 } from 'three';
 import type { Vehicle, Wheel } from '../vehicles/vehicle';
 import { groundHeight } from '../world/road';
+import { send } from './upload';
 
 const M = new Matrix4(), Q = new Quaternion(), P = new Vector3(), S = new Vector3(), UP = new Vector3(0, 1, 0), n = new Vector3(), spin = new Quaternion(), col = new Color();
 
@@ -64,15 +65,15 @@ class Stains {
   add(x: number, z: number, size: number, color: number, spreadTo = size, seconds = 1): void {
     const i = this.head; this.head = (i + 1) % this.cap; this.mesh.count = Math.max(this.mesh.count, i + 1);
     const at = new Vector3(x, groundHeight(x, z) + 0.009, z), turn = this.r() * 6.28;
-    this.cell.setXY(i, Math.floor(this.r() * 2), Math.floor(this.r() * 2)); this.cell.needsUpdate = true;
-    this.mesh.setColorAt(i, col.set(color)); this.mesh.instanceColor!.needsUpdate = true;
+    this.cell.setXY(i, Math.floor(this.r() * 2), Math.floor(this.r() * 2)); send(this.cell, i, i + 1);
+    this.mesh.setColorAt(i, col.set(color)); send(this.mesh.instanceColor!, i, i + 1);
     this.place(i, at, size, turn);
     if (spreadTo > size) this.grown.set(i, { size, to: spreadTo, rate: 2.5 / seconds, m: at, turn }); else this.grown.delete(i);
   }
   private place(i: number, p: Vector3, size: number, turn: number): void {
     const h = 0.4; n.set(groundHeight(p.x - h, p.z) - groundHeight(p.x + h, p.z), 2 * h, groundHeight(p.x, p.z - h) - groundHeight(p.x, p.z + h)).normalize();
     M.compose(P.copy(p), Q.setFromUnitVectors(UP, n).multiply(spin.setFromAxisAngle(UP, turn)), S.set(size, 1, size));
-    this.mesh.setMatrixAt(i, M); this.mesh.instanceMatrix.needsUpdate = true;
+    this.mesh.setMatrixAt(i, M); send(this.mesh.instanceMatrix, i, i + 1);
   }
   update(dt: number): void {
     for (const [i, g] of this.grown) { g.size += (g.to - g.size) * Math.min(1, dt * g.rate); this.place(i, g.m, g.size, g.turn); if (g.to - g.size < 0.01) this.grown.delete(i); }
@@ -137,11 +138,12 @@ export class Marks {
         [[t.lx, t.lz, 0, t.v, t.dark], [t.rx, t.rz, 1, t.v, t.dark], [X + px, Z + pz, 0, nv, dark], [X - px, Z - pz, 1, nv, dark]].forEach(([x, z, a, b, k], q) => {
           this.pos.setXYZ(i + q, x, groundHeight(x, z) + 0.007, z); this.uv.setXY(i + q, a, b); this.tone.setXYZW(i + q, 0.012, 0.012, 0.013, k);
         });
+        for (const a of [this.pos, this.uv, this.tone]) send(a, i, i + 4);
         t.v = nv; wrote = true;
       }
       Object.assign(t, { x: X, z: Z, lx: X + px, lz: Z + pz, rx: X - px, rz: Z - pz, dark });
     }
-    if (wrote) { this.pos.needsUpdate = this.uv.needsUpdate = this.tone.needsUpdate = true; this.skid.geometry.setDrawRange(0, this.live * 6); }
+    if (wrote) this.skid.geometry.setDrawRange(0, this.live * 6);
     if (this.trails.size > 400) this.trails.clear();
   }
 }

@@ -7,6 +7,7 @@ import type { GameContext } from '../core/context';
 import { quality } from '../graphics/quality';
 import { shapeFor } from '../vehicles/shape';
 import type { Torch } from '../fx/burning';
+import { send } from '../fx/upload';
 import type { Vehicle } from '../vehicles/vehicle';
 import { bagAt, bagFront, Bags, bigBagAt, headBall, type BagShape } from './people/airbag';
 import { Crowd, MAX_PEOPLE, type Figure } from './people/crowd';
@@ -55,6 +56,8 @@ const FINE = 0.9, STEP = 0.0026;
 
 interface Actor {
   shown: Shown; seat: SeatedBody; foot: FootBody; face: Face; flesh: Flesh; flight: Flight; wish: SeatedWish; look: Vector3; bent: number;
+  /** Seconds since they were last posed. */
+  owed: number;
   /** The bag has met the face. */
   met: boolean;
   rows: Row[];
@@ -136,8 +139,11 @@ export class DriverFigures {
       let a = this.actors.get(p);
       if (!a) this.actors.set(p, (a = this.hire(p)));
       // Calm passengers far off sit still: nobody can tell, and it adds up.
-      const { shown } = a, idle = p.place.index > 0 && p.state === 'seat' && !p.car.crashed && p.brain.mood === 'calm' && shown.figure.indoors === 1;
-      if (idle && lensed(p.car.matrix.elements, ctx.camera) > (quality.level === 'low' ? DIM : 130)) shown.figure.matrix.copy(p.car.matrix); else this.pose(ctx, p, a, dt);
+      const { shown } = a, calm = p.state === 'seat' && !p.car.crashed && p.brain.mood === 'calm' && shown.figure.indoors === 1;
+      a.owed += dt;
+      // Calm drivers far off move their hands ten times a second instead of at every frame, each in their turn.
+      const still = calm && lensed(p.car.matrix.elements, ctx.camera) > (quality.level === 'low' ? DIM : 130) && (p.place.index > 0 || (a.owed < 0.1 && dt > 0));
+      if (still) shown.figure.matrix.copy(p.car.matrix); else { this.pose(ctx, p, a, a.owed); a.owed = 0; }
       this.list.push(shown);
     }
     this.draw(this.list, ctx.camera, ctx.time);
@@ -150,7 +156,7 @@ export class DriverFigures {
     return {
       shown: { car: p.car, place: p.place.index, figure, frame: p.car.matrix, seat: new Vector3(), steer: 0, fired: -1, phone: false, fire: 0, fume: 0, glasses },
       seat: new SeatedBody(p.quirk), foot: new FootBody(p.quirk), face: new Face(1 + Math.floor(p.quirk * 1e6)), flesh: new Flesh(), flight: new Flight(),
-      wish: { look: null, tone: 1, guard: p.flinch.arms, stiff: 0, duck: 0, spare: 'wheel', bag: null, fired: 0, ...(p.place.index ? { mount: GLOVEBOX, ride: { hands: 'lap', side: p.place.side, front: p.place.front, grip: gripIn(p.car, p.place), stamp: 0, doze: false } } : {}) }, look: new Vector3(), bent: -1, met: false, rows: [],
+      wish: { look: null, tone: 1, guard: p.flinch.arms, stiff: 0, duck: 0, spare: 'wheel', bag: null, fired: 0, ...(p.place.index ? { mount: GLOVEBOX, ride: { hands: 'lap', side: p.place.side, front: p.place.front, grip: gripIn(p.car, p.place), stamp: 0, doze: false } } : {}) }, look: new Vector3(), bent: -1, owed: 0, met: false, rows: [],
     };
   }
 
@@ -281,7 +287,7 @@ export class DriverFigures {
     });
     this.crowd.draw(list.map((s) => s.figure), camera);
     this.bags.end(); this.glasses.end();
-    for (const [m, n] of [[this.wheels, wheels], [this.phones, phones]] as const) { m.count = n; m.visible = n > 0; m.instanceMatrix.needsUpdate = true; }
+    for (const [m, n] of [[this.wheels, wheels], [this.phones, phones]] as const) { m.count = n; m.visible = n > 0; send(m.instanceMatrix, 0, n); }
   }
 
   /** Copies what is on screen now, for showing it again later. */

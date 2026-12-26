@@ -2,6 +2,7 @@ import {
   Color, CustomBlending, DataTexture, DynamicDrawUsage, InstancedBufferAttribute, InstancedMesh, LinearFilter, LinearMipmapLinearFilter, OneFactor,
   OneMinusSrcAlphaFactor, PlaneGeometry, RGBAFormat, ShaderMaterial, Vector3, type PerspectiveCamera,
 } from 'three';
+import { send } from './upload';
 import { AIR, air } from '../weather/air';
 import { BEND, ROAD_BEND } from '../world/bend';
 import { BRIDGE, groundHeight, PERIOD } from '../world/road';
@@ -76,7 +77,7 @@ export interface Puff {
 /** Smoke, dust, steam, powder: one pool of lit, slowly tearing clouds, drawn back to front. */
 export class Smoke {
   readonly mesh: InstancedMesh;
-  private list: (Required<Puff> & { age: number; seed: number; turn: number; floor: number })[] = [];
+  private list: (Required<Puff> & { age: number; seed: number; turn: number; floor: number; r: number; g: number; b: number; deep: number })[] = [];
   private a: InstancedBufferAttribute; private b: InstancedBufferAttribute; private c: InstancedBufferAttribute;
   private u;
 
@@ -129,13 +130,14 @@ export class Smoke {
 
   add(p: Puff, r: () => number): void {
     if (this.list.length >= this.cap) this.list.shift();
-    this.list.push({ vx: 0, vy: 0, vz: 0, grow: 0.8, rise: 0.25, drag: 1.4, ...p, age: 0, seed: Math.floor(r() * FRAMES), turn: r() * 6.28, floor: groundHeight(p.x, p.z) });
+    col.set(p.color);
+    this.list.push({ vx: 0, vy: 0, vz: 0, grow: 0.8, rise: 0.25, drag: 1.4, ...p, age: 0, seed: Math.floor(r() * FRAMES), turn: r() * 6.28, floor: groundHeight(p.x, p.z), r: col.r, g: col.g, b: col.b, deep: 0 });
   }
   clear(): void { this.list.length = 0; this.mesh.count = 0; }
 
   update(dt: number, time: number, camera: PerspectiveCamera): void {
     this.u.uLight.value.setRGB(1.6, 1.4, 1.1).multiplyScalar(air[AIR.sun]); this.u.uSky.value.setRGB(0.42, 0.52, 0.66).multiplyScalar(air[AIR.day]);
-    const e = camera.matrixWorld.elements, L = this.list, order: [number, number][] = [];
+    const e = camera.matrixWorld.elements, L = this.list;
     for (let i = L.length - 1; i >= 0; i--) { L[i].age += dt; if (L[i].age >= L[i].life) L.splice(i, 1); }
     for (let i = 0; i < L.length; i++) {
       const p = L[i], f = Math.exp(-p.drag * dt);
@@ -146,17 +148,17 @@ export class Smoke {
       p.size += p.grow * dt; p.grow *= Math.exp(-dt * 0.8);
       if (p.y < p.floor + p.size * 0.25) p.y = p.floor + p.size * 0.25;
       p.turn += dt * 0.12 * (p.seed % 2 ? 1 : -1);
-      order.push([i, (p.x - e[12]) * e[8] + (p.y - e[13]) * e[9] + (p.z - e[14]) * e[10]]);
+      p.deep = (p.x - e[12]) * e[8] + (p.y - e[13]) * e[9] + (p.z - e[14]) * e[10];
     }
-    order.sort((a, b) => a[1] - b[1]); // the camera looks down its own -z, so the farthest is the most negative
-    order.forEach(([i], q) => {
-      const p = L[i], u = p.age / p.life;
+    const order = [...L].sort((a, b) => a.deep - b.deep); // the camera looks down its own -z, so the farthest is the most negative
+    order.forEach((p, q) => {
+      const u = p.age / p.life;
       this.a.setXYZW(q, p.x, p.y, p.z, p.size);
-      col.set(p.color); this.b.setXYZW(q, col.r, col.g, col.b, p.alpha * Math.min(1, u * 14) * Math.min(1, (1 - u) * 2.2));
+      this.b.setXYZW(q, p.r, p.g, p.b, p.alpha * Math.min(1, u * 14) * Math.min(1, (1 - u) * 2.2));
       this.c.setXYZW(q, p.turn, p.seed, u * u, p.floor);
     });
     this.mesh.count = L.length;
-    if (L.length) this.a.needsUpdate = this.b.needsUpdate = this.c.needsUpdate = true;
+    for (const a of [this.a, this.b, this.c]) send(a, 0, L.length);
   }
 }
 
@@ -203,7 +205,7 @@ export class Sparks {
   add(x: number, y: number, z: number, vx: number, vy: number, vz: number, life: number, color?: number): void {
     const i = this.head, k = i * 3; this.head = (i + 1) % this.cap; this.live = Math.max(this.live, i + 1);
     this.p[k] = x; this.p[k + 1] = y; this.p[k + 2] = z; this.v[k] = vx; this.v[k + 1] = vy; this.v[k + 2] = vz; this.life[i] = this.total[i] = life;
-    if (color !== undefined) { col.set(color); this.t.setXYZW(i, col.r, col.g, col.b, 1); this.t.needsUpdate = true; } else if (this.t.array[i * 4 + 3]) { this.t.array[i * 4 + 3] = 0; this.t.needsUpdate = true; }
+    if (color !== undefined) { col.set(color); this.t.setXYZW(i, col.r, col.g, col.b, 1); send(this.t, i, i + 1); } else if (this.t.array[i * 4 + 3]) { this.t.array[i * 4 + 3] = 0; send(this.t, i, i + 1); }
   }
   clear(): void { this.life.fill(0); this.live = this.head = this.mesh.count = 0; }
   update(dt: number, eye: Vector3): void {
@@ -220,6 +222,6 @@ export class Sparks {
       this.a.setXYZW(i, p[k], p[k + 1], p[k + 2], this.t.array[i * 4 + 3] ? 0.1 : 0.007); this.c.setXYZW(i, v[k], v[k + 1], v[k + 2], Math.max(0, this.life[i] / this.total[i]));
     }
     this.mesh.count = any ? this.live : 0;
-    if (any) this.a.needsUpdate = this.c.needsUpdate = true; else this.live = this.head = 0;
+    if (any) { send(this.a, 0, this.live); send(this.c, 0, this.live); } else this.live = this.head = 0;
   }
 }

@@ -4,6 +4,7 @@ import {
 import type { Shard } from '../throwing/items';
 import type { Vehicle } from '../vehicles/vehicle';
 import type { Surfaces } from './surfaces';
+import { send } from './upload';
 
 const v3 = new Vector3(), M = new Matrix4(), Q = new Quaternion(), S = new Vector3(), col = new Color(), axis = new Vector3(), UP = new Vector3(0, 1, 0);
 
@@ -26,6 +27,8 @@ export class Chunks {
   private head = 0;
   private live = 0;
   readonly lo = new Vector3(); readonly hi = new Vector3();
+  /** The stretch of road with anything lying on it, so that cars elsewhere need not look: x and z from, then to. */
+  private spread = [Infinity, Infinity, -Infinity, -Infinity];
   /** Drops: called where one lands. */
   onLand?: (x: number, y: number, z: number, size: number, color: number, on: Vehicle | null) => void;
   private tint: Uint32Array;
@@ -41,9 +44,9 @@ export class Chunks {
   }
 
   clear(): void {
-    M.makeScale(0, 0, 0); this.life.fill(0); this.head = 0; this.live = 0; this.mesh.count = 0;
+    M.makeScale(0, 0, 0); this.life.fill(0); this.head = 0; this.live = 0; this.mesh.count = 0; this.spread = [Infinity, Infinity, -Infinity, -Infinity];
     for (let i = 0; i < this.cap; i++) this.mesh.setMatrixAt(i, M);
-    this.mesh.instanceMatrix.needsUpdate = true;
+    send(this.mesh.instanceMatrix, 0, this.cap);
   }
 
   add(x: number, y: number, z: number, vx: number, vy: number, vz: number, size: number, life: number, color: number, r: () => number): void {
@@ -51,7 +54,7 @@ export class Chunks {
     this.live = Math.max(this.live, i + 1); this.mesh.count = this.live;
     this.p[k] = x; this.p[k + 1] = y; this.p[k + 2] = z; this.v[k] = vx; this.v[k + 1] = vy; this.v[k + 2] = vz;
     this.size[i] = size; this.life[i] = life; this.asleep[i] = 0; this.spin[i * 2] = r() * 6; this.spin[i * 2 + 1] = (5 + r() * 25) * (r() < 0.5 ? -1 : 1);
-    this.tint[i] = color; this.mesh.setColorAt(i, col.set(color)); this.mesh.instanceColor!.needsUpdate = true;
+    this.tint[i] = color; this.mesh.setColorAt(i, col.set(color)); send(this.mesh.instanceColor!, i, i + 1);
   }
 
   /** The stretch of road that awake pieces cover. False when all are still. */
@@ -63,7 +66,7 @@ export class Chunks {
   }
 
   update(dt: number, on: Surfaces): void {
-    let moved = false;
+    let first = this.live, last = 0;
     const { p, v } = this;
     for (let i = 0; i < this.live; i++) {
       if (this.life[i] <= 0) continue;
@@ -71,26 +74,33 @@ export class Chunks {
       if (this.asleep[i] && this.life[i] > 0.4) continue;
       const k = i * 3, s = this.size[i];
       v[k + 1] -= 9.81 * dt;
-      const air = 1 - Math.min(0.5, (0.004 / s) * dt * Math.hypot(v[k], v[k + 1], v[k + 2]) * 0.35);
+      const air = 1 - Math.min(0.5, (0.004 / s) * dt * Math.sqrt(v[k] * v[k] + v[k + 1] * v[k + 1] + v[k + 2] * v[k + 2]) * 0.35);
       for (let a = 0; a < 3; a++) { v[k + a] *= air; p[k + a] += v[k + a] * dt; }
       const h = on.hit(p, v, k, s * 0.4, this.bounce, this.grip);
       if (h) {
         if (this.wet) { this.onLand?.(p[k], p[k + 1], p[k + 2], s, this.tint[i], h === 'ground' ? null : h); this.life[i] = 0; }
         this.spin[i * 2 + 1] *= 0.7;
-        if (h === 'ground' && Math.hypot(v[k], v[k + 1], v[k + 2]) < 0.2) this.asleep[i] = 1;
+        if (h === 'ground' && v[k] * v[k] + v[k + 1] * v[k + 1] + v[k + 2] * v[k + 2] < 0.04) {
+          const b = this.spread;
+          this.asleep[i] = 1;
+          b[0] = Math.min(b[0], p[k]); b[1] = Math.min(b[1], p[k + 2]); b[2] = Math.max(b[2], p[k]); b[3] = Math.max(b[3], p[k + 2]);
+        }
       }
       this.spin[i * 2] += this.spin[i * 2 + 1] * dt;
       const z = this.life[i] <= 0 ? 0 : s * Math.min(1, this.life[i] * 2.5);
       Q.setFromAxisAngle(axis.set(Math.sin(i), Math.cos(i * 2.3), Math.sin(i * 1.7)).normalize(), this.spin[i * 2]);
       M.compose(v3.fromArray(p, k), Q, S.setScalar(z));
       this.mesh.setMatrixAt(i, M);
-      moved = true;
+      if (i < first) first = i;
+      last = i + 1;
     }
-    if (moved) this.mesh.instanceMatrix.needsUpdate = true;
+    send(this.mesh.instanceMatrix, first, last);
   }
 
   /** Shoves loose bits lying near a passing or sliding car. */
   stir(x: number, z: number, reach: number, vx: number, vz: number, r: () => number): void {
+    const b = this.spread;
+    if (x < b[0] - reach || x > b[2] + reach || z < b[1] - reach || z > b[3] + reach) return;
     for (let i = 0; i < this.live; i++) {
       if (!this.asleep[i] || this.life[i] <= 0) continue;
       const k = i * 3, dx = this.p[k] - x, dz = this.p[k + 2] - z;

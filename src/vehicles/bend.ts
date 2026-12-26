@@ -8,7 +8,7 @@ import { housePane } from './house';
 import type { GlassPane, Vehicle } from './vehicle';
 
 const at = [0, 0, 0];
-const A = new Float64Array(24), B = new Float64Array(24);
+const S = new Float64Array(24), I = new Float64Array(9);
 
 /** What the vertex shader does, on the CPU. Used for hinges, occupants and panels that tear off. */
 const F = new Float64Array(9), O = new Float64Array(6);
@@ -17,28 +17,28 @@ function frame(v: Vehicle, x: number, y: number, z: number): void {
   latticeCoords(l, x, y, z, at);
   const i = Math.min(2, Math.max(0, Math.floor(at[0]))), j = Math.min(1, Math.max(0, Math.floor(at[1]))), k = Math.min(l.nz - 2, Math.max(0, Math.floor(at[2])));
   const gx = sat(at[0] - i), gy = sat(at[1] - j), gz = sat(at[2] - k);
+  // Slopes along the three grid axes and the value itself, for where the nodes are and where they were.
+  S.fill(0);
   for (let c = 0; c < 8; c++) {
-    const q = nodeIndex(i + (c & 1), j + ((c >> 1) & 1), k + (c >> 2)) * 3;
-    for (let a = 0; a < 3; a++) { A[c * 3 + a] = X[q + a]; B[c * 3 + a] = l.rest[q + a]; }
-  }
-  const mix = (P: Float64Array, a: number, d: number) => { // slope along grid axis d, or the value itself for d = 3
-    let s = 0;
-    for (let c = 0; c < 8; c++) {
-      const u = c & 1, w = (c >> 1) & 1, t = c >> 2;
-      const f = (d === 0 ? (u ? 1 : -1) : u ? gx : 1 - gx) * (d === 1 ? (w ? 1 : -1) : w ? gy : 1 - gy) * (d === 2 ? (t ? 1 : -1) : t ? gz : 1 - gz);
-      s += P[c * 3 + a] * f;
+    const u = c & 1, w = (c >> 1) & 1, t = c >> 2, q = nodeIndex(i + u, j + w, k + t) * 3;
+    const fu = u ? gx : 1 - gx, fw = w ? gy : 1 - gy, ft = t ? gz : 1 - gz;
+    const d0 = (u ? fw : -fw) * ft, d1 = (w ? fu : -fu) * ft, d2 = (t ? fu : -fu) * fw, all = fu * fw * ft;
+    for (let a = 0; a < 3; a++) {
+      const n = X[q + a], o = l.rest[q + a];
+      S[a] += n * d0; S[3 + a] += n * d1; S[6 + a] += n * d2; S[9 + a] += n * all;
+      S[12 + a] += o * d0; S[15 + a] += o * d1; S[18 + a] += o * d2; S[21 + a] += o * all;
     }
-    return s;
-  };
-  const D = [0, 1, 2].map((d) => [0, 1, 2].map((a) => mix(A, a, d))), E = [0, 1, 2].map((d) => [0, 1, 2].map((a) => mix(B, a, d)));
-  const [p, q, r] = E, det = p[0] * (q[1] * r[2] - q[2] * r[1]) - q[0] * (p[1] * r[2] - p[2] * r[1]) + r[0] * (p[1] * q[2] - p[2] * q[1]);
-  const inv = [ // rows: grid axis; columns: metres in the rest frame
-    [(q[1] * r[2] - r[1] * q[2]) / det, (r[0] * q[2] - q[0] * r[2]) / det, (q[0] * r[1] - r[0] * q[1]) / det],
-    [(r[1] * p[2] - p[1] * r[2]) / det, (p[0] * r[2] - r[0] * p[2]) / det, (r[0] * p[1] - p[0] * r[1]) / det],
-    [(p[1] * q[2] - q[1] * p[2]) / det, (q[0] * p[2] - p[0] * q[2]) / det, (p[0] * q[1] - q[0] * p[1]) / det],
-  ];
-  for (let a = 0; a < 3; a++) for (let c = 0; c < 3; c++) F[a * 3 + c] = D[0][a] * inv[0][c] + D[1][a] * inv[1][c] + D[2][a] * inv[2][c];
-  for (let a = 0; a < 3; a++) { O[a] = mix(A, a, 3); O[a + 3] = mix(B, a, 3); }
+  }
+  const p0 = S[12], p1 = S[13], p2 = S[14], q0 = S[15], q1 = S[16], q2 = S[17], r0 = S[18], r1 = S[19], r2 = S[20];
+  const det = p0 * (q1 * r2 - q2 * r1) - q0 * (p1 * r2 - p2 * r1) + r0 * (p1 * q2 - p2 * q1);
+  // Rows: grid axis; columns: metres in the rest frame.
+  I[0] = (q1 * r2 - r1 * q2) / det; I[1] = (r0 * q2 - q0 * r2) / det; I[2] = (q0 * r1 - r0 * q1) / det;
+  I[3] = (r1 * p2 - p1 * r2) / det; I[4] = (p0 * r2 - r0 * p2) / det; I[5] = (r0 * p1 - p0 * r1) / det;
+  I[6] = (p1 * q2 - q1 * p2) / det; I[7] = (q0 * p2 - p0 * q2) / det; I[8] = (p0 * q1 - q0 * p1) / det;
+  for (let a = 0; a < 3; a++) {
+    for (let c = 0; c < 3; c++) F[a * 3 + c] = S[a] * I[c] + S[3 + a] * I[3 + c] + S[6 + a] * I[6 + c];
+    O[a] = S[9 + a]; O[a + 3] = S[21 + a];
+  }
 }
 
 /** World position of a point of the undamaged car after the body has bent. */
