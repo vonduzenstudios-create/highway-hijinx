@@ -1,17 +1,19 @@
-import { Group, Quaternion, type Mesh, Vector3, type Object3D } from 'three';
+import { Group, Quaternion, type Material, type Mesh, Vector3, type Object3D } from 'three';
 import type { Weather } from '../core/weather';
-import type { GameContext, System } from '../core/context';
+import { mulberry, type GameContext, type System } from '../core/context';
 import { corners, wheelDef, type ItemDef } from './catalog';
 import { fracture, splitParts, type Piece } from './fracture';
 import { Item } from './item';
-import { Rubble } from './rubble';
-import { wholeModel } from './stock';
+import { Rubble, sampleOf } from './rubble';
+import { model, wholeModel } from './stock';
 
 const MAX_ITEMS = 70;
 /** Pieces lighter than this are drawn and tumble, but are too small to trouble a car. kg */
 const SOLID = 1.1;
 /** Most solid pieces one break may add. */
 const SOLID_COUNT = 9;
+/** How many ways there are for one thing to break. */
+const WAYS = 3;
 
 const at = new Vector3(), vel = new Vector3(), arm = new Vector3();
 
@@ -69,17 +71,28 @@ export class ItemSystem implements System {
 
   clear(ctx: GameContext): void { this.hurt.clear(); for (const i of [...ctx.items]) this.remove(ctx, i); }
 
-  /** Cuts an item's model up ahead of time, so breaking it costs nothing. */
-  prepare(ctx: GameContext, def: ItemDef): Piece[] | null {
+  /** One of the ways an item breaks. Cutting it up takes up to 0.1 s, so `samples()` does all of that before the game starts. */
+  private pieces(random: () => number, def: ItemDef): Piece[] | null {
     if (!def.breaks) return null;
-    let sets = this.broken.get(def.id);
-    if (!sets) this.broken.set(def.id, (sets = []));
-    if (sets.length < 3) {
-      const o = wholeModel(def);
-      sets.push(def.breaks.how === 'parts' ? splitParts(o) : fracture(o, def.breaks.count, def.breaks.inside(), ctx.random));
-      return sets[sets.length - 1];
+    let ways = this.broken.get(def.id);
+    if (!ways) this.broken.set(def.id, (ways = []));
+    if (ways.length >= WAYS) return ways[Math.floor(random() * WAYS)];
+    const { how, count, inside } = def.breaks, o = wholeModel(def), way = how === 'parts' ? splitParts(o) : fracture(o, count, inside(), random);
+    ways.push(way);
+    return way;
+  }
+
+  /** Cuts up all these things ahead of time, and returns one of each, whole and in pieces, for the picture that gets their shaders ready. */
+  samples(defs: readonly ItemDef[]): Object3D {
+    const out = new Group(), dice = mulberry(5), seen = new Set<Material>();
+    for (const d of defs) {
+      out.add(model(d));
+      for (let i = 0; i < WAYS; i++) for (const p of this.pieces(dice, d) ?? []) p.object.traverse((o) => {
+        const m = o as Mesh, mat = m.material as Material;
+        if (m.isMesh && !seen.has(mat)) { seen.add(mat); out.add(sampleOf(m)); }
+      });
     }
-    return sets[Math.floor(ctx.random() * sets.length)];
+    return out;
   }
 
   postStep(ctx: GameContext, dt: number): void {
@@ -108,7 +121,7 @@ export class ItemSystem implements System {
     it.spent = true;
     ctx.events.emit('itemBroke', { item: it, point, velocity: it.velocity });
     if (!d.breaks) return;
-    const pieces = this.prepare(ctx, d)!;
+    const pieces = this.pieces(r, d)!;
     pieces.forEach((p, i) => {
       const object = p.object.clone();
       this.rubble.adopt(object);

@@ -1,3 +1,4 @@
+import { BatchedMesh, type Object3D } from 'three';
 import { EventBus } from './core/events';
 import { mulberry, type GameContext, type System } from './core/context';
 import { FORECASTS, nextForecast, setWeather, WARMTH, weatherOf, type Forecast } from './core/weather';
@@ -27,6 +28,7 @@ import { CLICKED } from './shop/film';
 import type { Shop } from './shop/shop';
 import { gps } from './vehicles/carMaterial';
 import { Mirrors } from './vehicles/mirrors';
+import { samplePanel } from './vehicles/panels';
 import { Traffic } from './vehicles/traffic';
 import { WeatherSystem } from './weather/system';
 import { Environment } from './world/environment';
@@ -161,6 +163,22 @@ export class Game {
     this.environment.render(ctx); gfx.draw(true);
     round.home = home;
   }
+
+  /** Gets everything ready that shows only once something is hit, so that no hit has to wait for it. Again after a change of level. Leaves the road on screen. */
+  rehearse(): void {
+    const { gfx, ctx, items, traffic: { fleet } } = this;
+    let samples: Object3D[] = [];
+    if (!this.rehearsed) {
+      this.rehearsed = true;
+      const panel = samplePanel(ctx.vehicles[0]);
+      samples = [items.samples([...this.catalog, ...this.loot]), ...(panel ? [panel] : [])];
+    }
+    fleet.rehearsing = true;
+    try { gfx.rehearse(samples); } finally { fleet.rehearsing = false; }
+    for (const s of samples) s.traverse((o) => { if (o instanceof BatchedMesh) o.dispose(); });
+    gfx.draw(true);
+  }
+  private rehearsed = false;
 
   /** Advances game time without drawing. */
   simulate(dt: number): number {

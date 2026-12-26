@@ -104,6 +104,16 @@ export class Panel {
   place(): void { if (this.mesh) { this.mesh.matrix.copy(this.matrix); this.mesh.matrixWorldNeedsUpdate = true; } }
 }
 
+/** Some panel of this car, as it looks once torn off, to get its shaders ready. */
+export function samplePanel(v: Vehicle): Mesh | null {
+  const part = v.parts.find((p) => p.mount);
+  if (!part) return null;
+  placeHinge(v, part);
+  const panel = new Panel(v, part, new Vector3(), () => 0.5);
+  panel.sync();
+  return panel.bake(new Vector4());
+}
+
 /** Where every panel lay at one moment. */
 export type PanelFrame = Map<Panel, Float64Array>;
 

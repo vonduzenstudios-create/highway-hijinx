@@ -11,6 +11,7 @@ import { DENTS, makeCarMaterials, makeNodeTexture, MAX_VEHICLES, PARTS_AT, ROW, 
 import { shiftX, shiftY } from '../world/bend';
 import { fitted, fittedShade, strobe } from './policeCar';
 import { buildBig } from './big';
+import { topline } from './shape';
 import { HEAVY, lookOf, POLICE, SPECS, type VehicleSpec } from './spec';
 import { MAX_DENTS, MAX_SPLATS, type Vehicle } from './vehicle';
 
@@ -44,6 +45,8 @@ export class FleetRenderer {
   readonly group = new Group();
   /** The car whose windscreen the camera looks through, while something falls on it. */
   within: Vehicle | null = null;
+  /** While true every model is drawn both whole and damaged, to get all of that ready. */
+  rehearsing = false;
   private worn(v: Vehicle): boolean { return v === this.within || worn(v); }
   private nodes: DataTexture = makeNodeTexture();
   private looks = new Map<string, { clean: Look; worn: Look }>();
@@ -63,6 +66,7 @@ export class FleetRenderer {
       const look = (k: 'clean' | 'worn'): Look => ({
         bodies: LODS.map((_, lod) => { const b = bodyFor(s, lod); return this.batch([b.shell, b.glass], m[k], k === 'clean' ? [0, b.covered] : [b.belly, Infinity]); }), shade: this.batch([shade], m[k]),
       });
+      topline(s, 0); // makes the outline that flying splinters bounce off, or the first of them would wait for it
       this.looks.set(lookOf(s), { clean: look('clean'), worn: look('worn') });
     }
     const rubber = canSimplify(new MeshStandardMaterial({ color: 0x121213, roughness: 0.92 })), alloy = canSimplify(new MeshStandardMaterial({ color: 0xa9adb2, roughness: 0.32, metalness: 0.9 }));
@@ -213,6 +217,7 @@ export class FleetRenderer {
     }
     this.wheels.forEach((l, i) => { for (const m of l) { m.count = turned[i]; m.instanceMatrix.needsUpdate = true; } });
     this.shadeWheels(turned[2]);
+    if (this.rehearsing) for (const { clean, worn: hurt } of this.looks.values()) for (const l of [clean, hurt]) for (const b of [l.bodies[2], l.shade]) b.count ||= 1;
     for (const b of this.all) {
       const drawn = b.geos.length > 1;
       for (const g of b.geos) g.instanceCount = drawn ? b.count : 0;

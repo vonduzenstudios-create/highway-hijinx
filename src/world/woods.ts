@@ -192,6 +192,7 @@ export class Woods {
     canSimplify(woodMat, true); canSimplify(leafMat, true);
     const w = new InstancedMesh(m.wood, woodMat, FULL), l = new InstancedMesh(m.leaves, leafMat, FULL);
     // Their shadows come from the pictures, which cost two triangles a tree instead of thousands.
+    l.setColorAt(0, new Color(1, 1, 1)); // now, because a tint makes it another shader
     for (const o of [w, l]) { o.receiveShadow = true; o.frustumCulled = false; this.group.add(o); }
     this.wood.push(w); this.leaves.push(l);
   }
