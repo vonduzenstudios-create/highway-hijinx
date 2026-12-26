@@ -1,5 +1,6 @@
 import type { Vector3 } from 'three';
 import type { Item } from '../throwing/item';
+import type { PelletKind } from '../throwing/pellets';
 import type { PartName } from '../vehicles/shape';
 import type { GlassPane, Vehicle, Wheel } from '../vehicles/vehicle';
 
@@ -29,6 +30,8 @@ export interface GameEvents {
    * other side ('through'). On the way it may land in the lap of whoever sits in `seat`. Something flat 'clings' to the windscreen.
    */
   itemBoarded: { item: Item; vehicle: Vehicle; how: 'stuck' | 'inside' | 'lap' | 'clings' | 'through'; pane: GlassPane; point: Vector3; seat?: number };
+  /** One of dozens of small things, a golf ball or an egg, hits a car or, without `vehicle`, the road. It `burst` if it broke or split. */
+  pelletHit: { kind: PelletKind; vehicle: Vehicle | null; point: Vector3; speed: number; burst: boolean };
   /** Two cars, or a car and scenery (other = null). Fires every step while they grind together. */
   vehicleHit: {
     vehicle: Vehicle; other: Vehicle | null; surface: string; point: Vector3; normal: Vector3;

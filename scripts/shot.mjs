@@ -72,6 +72,11 @@ const SCENES = {
   // Things that do more than hit: oil from a drum, a load over the windscreens, spikes, somebody who is not somebody, a big ball, a piano.
   oil: 'lob("oil-drum"); go(2.2); still(new V(-14.5, 5.5, -8), new V(-8, 0, -26))',
   potty: 'go(1); const v = pick(); drop("porta-potty", v, 0.9, 0.5, 4); go(0.35); follow(v, 3.4, 2.1, 6.2)',
+  // Dozens of small things: golf balls, eggs, cans out of a vending machine. And a bell.
+  golf: 'go(1); const v = pick(); above("golf-balls", v, 37); go(1.05); follow(v, 2.6, 1.7, 4.2, 0, 1, 1)',
+  eggs: 'go(1); const v = pick(); above("eggs", v, 34); go(1.3); follow(v, 1.6, 2, 3.6, 0, 1, 0.8)',
+  vending: 'go(1); const v = pick(), m = above("vending-machine", v, 33); go(1.5); const p = m.position; still(new V(p.x + 4.5, 2.2, p.z + 5), p.clone().setY(0.7))',
+  bell: 'go(1); const v = pick(), m = above("church-bell", v, 33); go(1.1); const p = m.position; still(new V(p.x + 4, 2.4, p.z + 4), p.clone().setY(0.8))',
   spikes: 'go(1); const v = pick(); put("spike-strip", v.toWorld(0, 0.05, 12)); go(1.5); follow(v, 3.6, 0.9, 4.6)',
   mannequin: 'lob("mannequin", 0.5); go(1.5); const i = ctx.items.find((q) => q.def.id === "mannequin") ?? ctx.items[0]; still(i.position.clone().add(new V(-2.4, 1.6, 4)), i.position)',
   beach: 'lob("beach-ball"); go(2.6); const i = ctx.items.find((q) => q.def.id === "beach-ball"); still(i.position.clone().add(new V(-5, 2, 8)), i.position)',
@@ -160,6 +165,12 @@ for (const name of want.length ? want : ['view']) {
       const def = game.catalog.find((d) => d.id === id), p = v.toWorld(0.2, 0, ahead).addScaledVector(v.velocity, t);
       p.y = 1.3 + down * t + 4.9 * t * t; const item = game.items.spawn(ctx, def, p, ctx.camera.quaternion.clone().identity(), new V(0, -down, 0), new V(1, 2, 0));
       ctx.events.emit('itemThrown', { item }); go(t);
+    };
+    /** Lets a thing fall from six metres up, `ahead` metres in front of a car. */
+    const above = (id, v, ahead) => {
+      const p = v.position.clone(); p.y = 6; p.z += v.dir * ahead;
+      const item = game.items.spawn(ctx, find(id), p, ctx.camera.quaternion.clone().identity(), new V(0, 0.5, -8 * v.dir), new V(2, 1, 0));
+      ctx.events.emit('itemThrown', { item }); return item;
     };
     /** Throws a thing at a windscreen, `x` metres to the left of its middle. */
     const glass = (id, v, x) => {

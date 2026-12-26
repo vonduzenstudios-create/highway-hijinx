@@ -116,6 +116,12 @@ export class DriverSystem implements System {
     });
     ctx.events.on('vehicleHit', (e) => hit(e.vehicle, e.impulse, e.point));
     ctx.events.on('itemHitVehicle', (e) => { if (e.speed > 3) hit(e.vehicle, e.impulse * 3, e.point); });
+    ctx.events.on('pelletHit', ({ kind, vehicle, point, speed }) => {
+      const loud = (kind === 'golf' ? 0.25 : kind === 'can' ? 0.5 : 0.2) * Math.min(1.4, speed / 12);
+      if (vehicle) { this.minds.get(vehicle)?.forEach((r) => { if (r.mood === 'calm') r.startle(ctx, point); }); this.brains.get(vehicle)?.pelted(ctx, point, loud); }
+      if (speed > 4) for (const p of this.outside()) if (p.position.distanceTo(point) < 2.4) p.ducks(ctx, this.scene);
+    });
+    ctx.events.on('glassCracked', ({ vehicle, point }) => this.brains.get(vehicle)?.pelted(ctx, point, 0.8));
     if (!this.figures) return;
     ctx.scene.add(this.figures.group);
     return this.figures.load();

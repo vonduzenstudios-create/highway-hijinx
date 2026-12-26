@@ -12,6 +12,7 @@ import type { Tricks } from '../throwing/tricks';
 import { Bees } from './bees';
 import type { Burning } from './burning';
 import { Chunks, crumb, Shards } from './debris';
+import { Dozens } from './dozens';
 import { Marks } from './marks';
 import { Smoke, Sparks } from './smoke';
 import { Surfaces } from './surfaces';
@@ -34,6 +35,7 @@ export class Effects implements System {
   private vents: { item: Item; left: number; what: 'gas' | 'smoke' }[] = [];
   private rockets: { at: Vector3; v: Vector3; left: number }[] = [];
   private bees!: Bees;
+  private dozens!: Dozens;
 
   /** Someone breaking wind: where, and for how long it has gone on out of how long. */
   private wind = { at: new Vector3(), t: 1, seconds: 0 };
@@ -47,7 +49,7 @@ export class Effects implements System {
     this.glass.mesh.castShadow = false;
     this.bits = new Chunks(1500, crumb(5, 0.55), new MeshStandardMaterial({ roughness: 0.85, metalness: 0.05, flatShading: true }), 0.25, 0.16);
     this.wet = new Chunks(700, new SphereGeometry(0.5, 7, 5).scale(1, 1.25, 1), new MeshPhysicalMaterial({ roughness: 0.12, clearcoat: 1 }), 0, 1, true);
-    this.shards = new Shards(ctx.scene); this.smoke = new Smoke(900, r); this.sparks = new Sparks(1400); this.marks = new Marks(ctx.scene, r); this.bees = new Bees(ctx.scene);
+    this.shards = new Shards(ctx.scene); this.smoke = new Smoke(900, r); this.sparks = new Sparks(1400); this.marks = new Marks(ctx.scene, r); this.bees = new Bees(ctx.scene); this.dozens = new Dozens(ctx.scene);
     ctx.scene.add(this.glass.mesh, this.bits.mesh, this.wet.mesh, this.smoke.mesh, this.sparks.mesh);
     this.wet.onLand = (x, _y, z, size, color, car) => { if (!car && r() < 0.75) this.marks.wet.add(x, z, size * (5 + r() * 9), color); };
     if (this.items) this.items.onShard = (s) => this.shards.add(s, r);
@@ -75,6 +77,23 @@ export class Effects implements System {
       if (spill && hit && ctx.time - hit.time < 0.1) this.splat(hit.vehicle, p, spill);
       if (spill?.kind === 'foam') this.jets.push({ item, left: 4.5, color: spill.color });
       if (bursts) for (let i = 0; i < 30; i++) this.sparks.add(p.x, p.y, p.z, rnd(6), r() * 6, rnd(6), 0.15 + r() * 0.3);
+    });
+    on.on('pelletHit', ({ kind, vehicle: v, point: p, speed, burst }) => {
+      const vx = v?.velocity.x ?? 0, vz = v?.velocity.z ?? 0;
+      if (kind === 'egg') {
+        // Yolk and bits of shell fly on, and the rest runs.
+        for (let i = 0; i < 9; i++) this.wet.add(p.x, p.y + 0.02, p.z, vx * 0.8 + rnd(2.6), 0.4 + r() * 2.2, vz * 0.8 + rnd(2.6), 0.004 + r() * r() * 0.016, 4, r() < 0.5 ? 0xe8a81c : 0xe9e2c8, r);
+        for (let i = 0; i < 6; i++) this.bits.add(p.x + rnd(0.03), p.y + 0.02, p.z + rnd(0.03), vx * 0.9 + rnd(2.4), 0.5 + r() * 2, vz * 0.9 + rnd(2.4), 0.006 + r() * 0.01, 60, i % 3 ? 0xc98f63 : 0xf3ece0, r);
+        if (!v) this.marks.wet.add(p.x, p.z, 0.1, 0xd9a93a, 0.2 + r() * 0.12, 0.5);
+        return;
+      }
+      if (kind === 'can' && burst) {
+        for (let i = 0; i < 14; i++) this.wet.add(p.x, Math.max(0.03, p.y), p.z, vx * 0.7 + rnd(3), 0.8 + r() * 4.2, vz * 0.7 + rnd(3), 0.004 + r() * r() * 0.018, 4, 0x8c2a55, r);
+        this.smoke.add({ x: p.x, y: p.y + 0.05, z: p.z, vx: vx * 0.6 + rnd(1), vy: 1.4 + r(), vz: vz * 0.6 + rnd(1), size: 0.07, grow: 0.9, life: 0.35 + r() * 0.3, color: 0xf6dbe6, alpha: 0.3, rise: -2 }, r);
+        if (!v) this.marks.wet.add(p.x, p.z, 0.12, 0x3a1424, 0.3 + r() * 0.3, 0.7);
+      }
+      // It takes a flake of paint with it.
+      if (v && speed > 8) for (let i = 0; i < 3; i++) this.bits.add(p.x, p.y + 0.02, p.z, vx * 0.85 + rnd(2), 0.6 + r() * 2, vz * 0.85 + rnd(2), 0.003 + r() * 0.006, 30, v.color.getHex(), r);
     });
     on.on('vehicleHit', ({ vehicle: v, other, surface, impulse, speed, slide, point }) => {
       const hard = !!other || surface !== 'grass', vx = v.velocity.x, vz = v.velocity.z;
@@ -104,11 +123,15 @@ export class Effects implements System {
       const k = Math.min(1, speed / 10);
       for (let i = 0; i < 4 + 7 * k; i++) this.smoke.add({ x: p.x + rnd(0.35), y: Math.max(0.08, p.y - 0.35) + r() * 0.12, z: p.z + rnd(0.5), vx: rnd(1.6), vy: 0.2 + r() * 0.6, vz: rnd(2), size: 0.16 + r() * 0.16, grow: 1.1, life: 0.7 + r() * 1.1, color: 0x9c9488, alpha: 0.2 * (0.5 + 0.5 * k), rise: 0.03, drag: 2.2 }, r);
     });
+    const dusty = new WeakMap<Item, number>();
     on.on('itemHitWorld', ({ item, impulse, speed, point, surface }) => {
-      if (speed < 4) return;
+      // What slides along touches the road in every step. It need not vanish in its own dust.
+      const since = Math.abs(ctx.time - (dusty.get(item) ?? -9)), some = since < 0.7 ? 0.3 : 1;
+      if (speed < 4 || since < 0.09) return;
+      dusty.set(item, ctx.time);
       const k = Math.min(1, impulse / 500), dirt = surface === 'grass';
       if (item.def.sound === 'steel' || item.def.sound === 'tin') for (let i = 0; i < 10 * k + 2; i++) this.sparks.add(point.x, 0.03 + point.y, point.z, item.velocity.x * 0.5 + rnd(3), r() * 3, item.velocity.z * 0.5 + rnd(3), 0.1 + r() * 0.3);
-      for (let i = 0; i < 3 + 8 * k; i++) this.smoke.add({ x: point.x + rnd(0.3), y: point.y + 0.08, z: point.z + rnd(0.3), vx: rnd(2.2), vy: 0.2 + r() * 0.8, vz: rnd(2.2), size: 0.12 + 0.2 * k, grow: 0.9 + k, life: 0.7 + r() * 1.1, color: dirt ? 0x5d4a32 : 0x8a857c, alpha: 0.16 + 0.22 * k, rise: 0, drag: 3 }, r);
+      for (let i = 0; i < (3 + 8 * k) * some; i++) this.smoke.add({ x: point.x + rnd(0.3), y: point.y + 0.08, z: point.z + rnd(0.3), vx: rnd(2.2), vy: 0.2 + r() * 0.8, vz: rnd(2.2), size: 0.12 + 0.2 * k, grow: 0.9 + k, life: 0.7 + r() * 1.1, color: dirt ? 0x5d4a32 : 0x8a857c, alpha: 0.16 + 0.22 * k, rise: 0, drag: 3 }, r);
       if (!dirt) for (let i = 0; i < 10 * k; i++) this.bits.add(point.x + rnd(0.2), point.y + 0.03, point.z + rnd(0.2), rnd(3), 1 + r() * 2.5, rnd(3), 0.004 + r() * 0.014, 60, 0x4a4845, r);
     });
     on.on('engineDied', ({ vehicle }) => this.leaking.set(vehicle, 0));
@@ -208,7 +231,7 @@ export class Effects implements System {
   }
 
   /** Crumbs of glass and drops are too small to make out in a mirror. */
-  mirrored(on: boolean): void { for (const c of [this.glass, this.wet]) if (c) c.mesh.visible = !on; }
+  mirrored(on: boolean): void { this.dozens?.hide(on); for (const c of [this.glass, this.wet]) if (c) c.mesh.visible = !on; }
 
   /** Clean road for a new round. */
   clear(): void {
@@ -232,6 +255,7 @@ export class Effects implements System {
     }
     this.items?.rubble.sync();
     this.bees.draw(this.tricks?.swarms ?? [], ctx.time);
+    if (this.tricks) this.dozens.draw(this.tricks.pellets.frame);
     this.smoke.update(dt, ctx.time, ctx.camera);
   }
 

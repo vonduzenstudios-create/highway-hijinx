@@ -183,6 +183,41 @@ export function clang(b: Bank, r: Rnd, size: number): Float32Array {
   return finish(x, 1.5);
 }
 
+/** A quarter of a ton of bronze. It is played back at about 0.6 of its speed, like everything that heavy, which makes it a D sharp and doubles how long it rings. */
+export function bell(b: Bank, r: Rnd): Float32Array {
+  const x = secs(4.2), f = 1010;
+  // The parts of a bell's sound: the hum an octave below, the strike, the minor third that makes it sad, the fifth, the octave, and what is above.
+  for (const [k, d, g] of [[0.5, 1.7, 0.5], [1, 0.85, 0.75], [1.2, 0.8, 0.6], [1.5, 0.4, 0.3], [2, 0.65, 0.7], [2.51, 0.28, 0.3], [3.01, 0.26, 0.28], [4.17, 0.16, 0.22], [5.43, 0.09, 0.16], [6.8, 0.05, 0.12]])
+    // Two of each, a hair apart: that is why bells waver.
+    for (const q of [1, 1 + between(r, 0.0012, 0.003)]) ring(x, 0, f * k * q, d, g * 0.5, r() * 6);
+  thump(x, 0, 330, 120, 0.02, 0.5); lay(x, b[pick(r, ['steel1', 'steel2', 'steel3'])], 0, 0.5, between(r, 0.7, 0.9));
+  for (let i = 0; i < 400; i++) x[x.length - 1 - i] *= i / 400;
+  return finish(x, 1.2);
+}
+
+/** A golf ball on something hard: one short, hollow knock. */
+export function golf(r: Rnd): Float32Array {
+  const x = secs(0.12), f = between(r, 1750, 2300);
+  ring(x, 0, f, 0.009, 1); ring(x, 0, f * 2.32, 0.004, 0.5); ring(x, 0, f * 0.41, 0.012, 0.5);
+  hush(x, r, 0, 2500, 9000, 0.0003, 0.002, 0.5);
+  return finish(x);
+}
+
+/** Shell, then what was in it. */
+export function egg(b: Bank, r: Rnd): Float32Array {
+  const x = secs(0.4);
+  for (let i = 0; i < 5; i++) hush(x, r, i * i * 0.0022, 2600, 9500, 0.0004, 0.003, 0.5 / (1 + i * 0.4));
+  thump(x, 0, 240, 110, 0.02, 0.5); lay(x, b.squish, 0.008, 0.8, between(r, 1.7, 2.3));
+  return finish(x);
+}
+
+/** A can splits: a dent, a crack, and a second of spray. */
+export function fizz(b: Bank, r: Rnd): Float32Array {
+  const x = secs(1);
+  lay(x, b.tin1, 0, 0.9, between(r, 1.4, 1.8)); hush(x, r, 0.004, 3000, 11000, 0.002, 0.22, 0.8); hush(x, r, 0.01, 1200, 5000, 0.004, 0.08, 0.6);
+  return finish(x, 1.2);
+}
+
 /** Thin metal and wire: cans, trolleys, hubcaps. */
 export function rattle(b: Bank, r: Rnd): Float32Array {
   const x = secs(1);
