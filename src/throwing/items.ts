@@ -12,6 +12,10 @@ const MAX_ITEMS = 70;
 const SOLID = 1.1;
 /** Most solid pieces one break may add. */
 const SOLID_COUNT = 9;
+/** From this weight on, kg, a thing holds together for so many seconds of a hit: all of its weight goes into the car before it flies apart. */
+const HEAVY = 30, HOLDS = 0.1;
+/** Such a thing sinks into a car over many steps. The blows of about so many seconds count together against its `breakAt`. */
+const ADDS = 0.25;
 /** How many ways there are for one thing to break. */
 const WAYS = 3;
 
@@ -28,6 +32,10 @@ export class ItemSystem implements System {
   rubble!: Rubble;
   private hurt = new Map<Item, { impulse: number; point: Vector3; normal: Vector3 }>();
   private broken = new Map<string, Piece[][]>();
+  /** What heavy things have taken lately, N s. */
+  private strained = new WeakMap<Item, { sum: number; at: number }>();
+  /** Heavy things that have been hit too hard and are about to come apart. */
+  private giving = new Map<Item, { left: number; blow: number; spot: Vector3 }>();
 
   init(ctx: GameContext): void {
     this.rubble = new Rubble(ctx.scene);
@@ -69,7 +77,7 @@ export class ItemSystem implements System {
     ctx.scene.remove(it.object);
   }
 
-  clear(ctx: GameContext): void { this.hurt.clear(); for (const i of [...ctx.items]) this.remove(ctx, i); }
+  clear(ctx: GameContext): void { this.hurt.clear(); this.giving.clear(); for (const i of [...ctx.items]) this.remove(ctx, i); }
 
   /** One of the ways an item breaks. Cutting it up takes up to 0.1 s, so `samples()` does all of that before the game starts. */
   private pieces(random: () => number, def: ItemDef): Piece[] | null {
@@ -98,6 +106,7 @@ export class ItemSystem implements System {
   postStep(ctx: GameContext, dt: number): void {
     for (const [it, h] of this.hurt) this.damage(ctx, it, h.impulse, h.point, h.normal);
     this.hurt.clear();
+    for (const [it, g] of this.giving) if ((g.left -= dt) <= 0) { this.giving.delete(it); if (ctx.items.includes(it)) this.burst(ctx, it, g); }
     for (const it of [...ctx.items]) {
       it.age += dt;
       it.sync();
@@ -119,15 +128,29 @@ export class ItemSystem implements System {
       const { part, mass } = d.sheds[it.shed++], o = it.detach(part);
       if (o) this.release(ctx, it, { ...o, share: mass / d.mass }, r, 1.6);
     }
-    if (!d.breakAt || it.spent || impulse < d.breakAt) return;
+    if (!d.breakAt || it.spent) return;
+    let load = impulse;
+    if (d.mass >= HEAVY && blow > 0.5) {
+      const s = this.strained.get(it) ?? { sum: 0, at: ctx.time };
+      load = s.sum = s.sum * Math.exp((s.at - ctx.time) / ADDS) + impulse; s.at = ctx.time;
+      this.strained.set(it, s);
+    }
+    if (load < d.breakAt) return;
     it.spent = true;
-    ctx.events.emit('itemBroke', { item: it, point, velocity: it.velocity });
+    const where = { blow, spot: point.clone().sub(it.position) };
+    if (d.mass < HEAVY) this.burst(ctx, it, where); else this.giving.set(it, { ...where, left: HOLDS });
+  }
+
+  /** It has done its work and comes apart. */
+  private burst(ctx: GameContext, it: Item, { blow, spot }: { blow: number; spot: Vector3 }): void {
+    const d = it.def, r = ctx.random;
+    ctx.events.emit('itemBroke', { item: it, point: spot.clone().add(it.position), velocity: it.velocity });
     if (!d.breaks) return;
-    const pieces = this.pieces(r, d)!;
+    const off = d.sheds?.slice(0, it.shed).map((s) => s.part) ?? [], pieces = this.pieces(r, d)!.filter((p) => !p.name || !off.includes(p.name));
     pieces.forEach((p, i) => {
       const object = p.object.clone();
       this.rubble.adopt(object);
-      this.release(ctx, it, { ...p, object }, r, 0.6 + blow * 0.12, i < SOLID_COUNT);
+      this.release(ctx, it, { ...p, object }, r, (0.6 + blow * 0.12) * (1 - p.share), i < SOLID_COUNT);
     });
     this.remove(ctx, it);
   }
