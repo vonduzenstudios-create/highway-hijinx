@@ -6,7 +6,7 @@ import { BRIDGE } from '../world/road';
 import { send } from './upload';
 
 /** Links and pieces of cord at most, metres from link to link, and thickness of the cord. */
-const LINKS = 260, PIECES = 150, PITCH = 0.112, THICK = 0.024;
+const LINKS = 260, PIECES = 150, PITCH = 0.112, THICK = 0.024, ASIDE = 0.95;
 const M = new Matrix4(), Q = new Quaternion(), TWIST = new Quaternion(), S = new Vector3(1, 1, 1), UP = new Vector3(0, 1, 0), D = new Vector3(), P = new Vector3();
 
 /** Draws what ties things to the bridge: a chain link by link, a cord in short pieces. */
@@ -46,7 +46,9 @@ export class Ropes {
   /** The way it takes: over the railing, down to the edge of the bridge, and out to what hangs on it. Returns how many points that is. */
   private way({ pin, end, length, loose }: LineFrame, time: number): number {
     const p = this.points, side = Math.sign(pin.z), top = BRIDGE.deck + BRIDGE.parapet;
-    p[0].set(pin.x, BRIDGE.deck + 0.05, side * (BRIDGE.halfWidth - 0.21)); p[1].set(pin.x, top + 0.03, side * (BRIDGE.halfWidth - 0.21)); p[2].set(pin.x, top + 0.03, pin.z); p[3].copy(pin);
+    // It goes over the railing a step beside him, or it would hang right before his eyes.
+    const x = pin.x + ASIDE, inside = side * (BRIDGE.halfWidth - 0.21);
+    p[0].set(x, BRIDGE.deck + 0.05, inside); p[1].set(x, top + 0.03, inside); p[2].set(x, top + 0.03, pin.z); p[3].copy(pin);
     const n = 40;
     if (loose) {
       // Torn: what is left hangs down and swings itself out.
