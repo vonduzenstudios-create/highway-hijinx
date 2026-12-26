@@ -114,6 +114,23 @@ export class Witness {
   }
   private sure = { strikes: 0, smashes: 0 };
 
+  /**
+   * What there is to see right around second `t`, for a clip: how good a moment it is, from 0 to 1, and what happens in it.
+   * Two things at once are better than one. People who press late still get it, those who guess do not.
+   */
+  moment(t: number): { worth: number; what: 'flight' | 'fire' | 'smash' | 'strike' | null; car: Vehicle | null; item: Item | null } {
+    const near = (at: number) => { const d = t - at; return Math.max(0, 1 - Math.max(0, d > 0 ? d - 0.25 : -d - 0.1) / 0.5); }, seen: { much: number; what: 'flight' | 'fire' | 'smash' | 'strike'; car: Vehicle; item: Item | null }[] = [];
+    for (const s of this.strikes) seen.push({ much: near(s.t) * (1.1 + Math.min(0.7, s.impulse / 1500)), what: 'strike', car: s.car, item: s.item });
+    for (const s of this.smashes) seen.push({ much: near(s.t) * Math.min(1.9, weight(s) / 11000), what: 'smash', car: s.car, item: null });
+    for (const f of this.flights) seen.push({ much: Math.max(near(f.t), f.landed === null ? 0 : near(f.landed) * 0.9, t > f.t && t < (f.landed ?? f.t) ? 0.8 : 0) * 2.7, what: 'flight', car: f.car, item: null });
+    for (const b of this.burns) seen.push({ much: Math.max(near(b.t), b.down === null ? 0 : near(b.down), t > b.t && t < (b.out ?? b.t + 3) ? 0.6 : 0) * 1.9, what: 'fire', car: b.car, item: null });
+    for (const b of this.bangs) seen.push({ much: near(b.t) * (b.glasses ? 1.2 : 0.7), what: 'smash', car: b.car, item: null });
+    seen.sort((a, b) => b.much - a.much);
+    const best = seen[0];
+    if (!best || best.much < 0.05) return { worth: 0, what: null, car: null, item: null };
+    return { worth: 1 - Math.exp(-(best.much + 0.3 * seen.slice(1).reduce((n, s) => n + s.much, 0)) / 1.35), what: best.what, car: best.car, item: best.item };
+  }
+
   /** True while a thrown body is still on its way or someone is on fire, and for a moment after. */
   waiting(t: number): boolean { return this.flights.some((f) => f.rest === null || t < f.rest + 1) || this.burns.some((b) => b.out === null || t < b.out + 1); }
 

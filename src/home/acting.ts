@@ -34,6 +34,18 @@ export const CHEER = new Move([
   { t: 1.5, body: { ...sitting, bend: [-0.02, 0.1, 0.12, 0.05], hands: [at(-1.0, 1.1, -0.86), at(-0.8, 1.1, -0.86)] } },
 ], true);
 
+/** Into the webcam: a hand up, a wave, and both hands at his viewers. */
+export const HELLO = new Move([
+  { t: 0, body: { ...sitting, bend: [0.02, 0.2, 0.26, 0.12] } },
+  { t: 0.35, body: { ...sitting, bend: [0, 0.12, 0.16, 0.02], hands: [at(-1.1, 0.86, -1.0), at(-0.58, 1.3, -0.78)] } },
+  { t: 0.6, body: { ...sitting, bend: [0, 0.1, 0.14, -0.02], look: 0.12, hands: [at(-1.1, 0.86, -1.0), at(-0.48, 1.4, -0.8)] } },
+  { t: 0.82, body: { ...sitting, bend: [0, 0.1, 0.14, 0], look: -0.06, hands: [at(-1.1, 0.86, -1.0), at(-0.64, 1.4, -0.8)] } },
+  { t: 1.04, body: { ...sitting, bend: [0, 0.1, 0.14, -0.02], look: 0.12, hands: [at(-1.1, 0.86, -1.0), at(-0.48, 1.4, -0.8)] } },
+  { t: 1.35, body: { ...sitting, bend: [0.04, 0.2, 0.28, 0.06], hands: [at(-1.16, 1.12, -0.96), at(-0.64, 1.12, -0.96)] } },
+  { t: 1.6, body: { ...sitting, bend: [0.06, 0.26, 0.32, 0], hands: [at(-1.14, 1.2, -1.06), at(-0.66, 1.2, -1.06)] } },
+  { t: 2.4, body: { ...sitting, bend: [0.04, 0.22, 0.28, 0.12] } },
+], true);
+
 const hipsDown = BED.y + 0.115, lying = BED.x + 0.02;
 const flop: Body = {
   hips: at(lying, hipsDown, BED.z + 0.06), yaw: 0.02, bend: [1.56, 1.6, 1.58, 1.35], look: 0.75,

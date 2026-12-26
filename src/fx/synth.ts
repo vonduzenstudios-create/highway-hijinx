@@ -452,6 +452,16 @@ export function doorbell(): Float32Array {
   return finish(x);
 }
 
+/** Three short blasts of a can of compressed air, out of a small loudspeaker beside his bed. */
+export function airhorn(r: Rnd): Float32Array {
+  const x = secs(1.25), f = 440 * (0.97 + 0.06 * r());
+  for (const [at, long] of [[0, 0.13], [0.2, 0.13], [0.4, 0.62]]) for (const m of [1, 1.26, 1.5]) for (let h = 1; h * m * f < 8000; h++) {
+    const g = 0.5 / Math.pow(h, 0.8), w = (TAU * h * m * f) / RATE, from = Math.floor(at * RATE), n = Math.min(x.length - from, Math.floor((long + 0.12) * RATE));
+    for (let i = 0; i < n; i++) { const t = i / RATE; x[from + i] += Math.sin(w * i) * g * Math.min(1, t / 0.012) * (t < long ? 1 : Math.exp(-(t - long) * 45)) * (1 - 0.25 * Math.exp(-t * 30)); }
+  }
+  return finish(x);
+}
+
 /** A latch, and hinges that want oil. */
 export function doorOpens(b: Bank, r: Rnd): Float32Array {
   const x = secs(1.1);

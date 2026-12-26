@@ -6,7 +6,7 @@ import { FORECASTS, weatherOf } from '../src/core/weather';
 import { Bank } from '../src/shop/bank';
 import { Channel, FIRST_FANS, parseChannel } from '../src/stream/channel';
 import { REGULARS } from '../src/stream/fans';
-import { ASKS, CHAT, GIFTS } from '../src/stream/lines';
+import { ASKS, CHAT, CHIPS, CLIPS, GIFTS } from '../src/stream/lines';
 import { audience, generosity, Stream, tidy } from '../src/stream/stream';
 import { CATALOG } from '../src/throwing/catalog';
 import type { Item } from '../src/throwing/item';
@@ -43,7 +43,7 @@ describe('his channel', () => {
     c.put({ followers: 900, wish: { id: 'piano', from: 'a', bonus: 40 } });
     expect(new Channel(store).followers).toBe(900);
     expect(new Channel(store).wish!.id).toBe('piano');
-    expect(parseChannel('{"followers":-3,"wish":{"id":4}}')).toEqual({ followers: FIRST_FANS, streams: 0, peak: 0, donated: 0, wish: null });
+    expect(parseChannel('{"followers":-3,"wish":{"id":4}}')).toEqual({ followers: FIRST_FANS, streams: 0, peak: 0, donated: 0, days: 1, wish: null });
     expect(parseChannel('oops')).toBeNull();
     c.forget();
     expect(store.text).toBeNull();
@@ -60,12 +60,12 @@ describe('his channel', () => {
 describe('chat', () => {
   it('knows who says what, and fills in every blank', () => {
     const blanks = new Set<string>();
-    for (const [topic, list] of Object.entries({ ...CHAT, ...GIFTS, ...ASKS })) for (const l of list as readonly string[]) {
+    for (const [topic, list] of Object.entries({ ...CHAT, ...GIFTS, ...ASKS, ...CLIPS, chips: CHIPS })) for (const l of list as readonly string[]) {
       const bar = l.indexOf('|');
       if (bar >= 0) expect(Object.keys(REGULARS), l).toContain(l.slice(0, bar));
       for (const m of l.matchAll(/\{(\w+)\}/g)) blanks.add(`${topic} ${m[1]}`);
     }
-    const given = ['idle n', 'throw item', 'miss item', 'hit item', 'hit car', 'semi car', 'pileup n', 'asked want', 'item want'];
+    const given = ['idle n', 'throw item', 'miss item', 'hit item', 'hit car', 'semi car', 'pileup n', 'asked want', 'item want', 'desk n', 'look want', 'cart want', 'uncart want', 'voting want', 'voted want', 'strike item', 'strike car', 'smash car', 'flight car', 'fire car'];
     for (const b of blanks) expect(given).toContain(b);
   });
   it('talks about what happens, soon after it does', () => {
@@ -105,7 +105,7 @@ describe('money from chat', () => {
     expect(s.stream.request).toBe(r);
     const had = s.money(); s.hit('watermelon');
     expect(s.stream.request).toBeNull(); expect(told).toEqual(['filled']);
-    s.stream.finish(false);
+    s.stream.settle(false);
     expect(s.money()).toBeGreaterThanOrEqual(had + r.bonus);
   });
   it('counts wrecked cars for a pile-up, but not the car he drives', () => {
@@ -123,7 +123,7 @@ describe('money from chat', () => {
     expect(q.stream.request).toBeNull(); expect(q.money()).toBe(0);
   });
   it('keeps a wish until it comes true', () => {
-    const s = studio(); s.stream.shelf = () => [thing('gnome').def]; s.wait(1); s.stream.finish(false);
+    const s = studio(); s.stream.shelf = () => [thing('gnome').def]; s.wait(1); s.stream.settle(false);
     const wish = s.stream.channel.wish!;
     expect(wish.id).toBe('gnome');
     const again = studio(9, s.store.text); again.stream.owns = () => [thing('watermelon').def, thing('gnome').def];
@@ -133,12 +133,12 @@ describe('money from chat', () => {
   });
   it('hands everything over at the end, saves followers, and pays nothing in free play', () => {
     const s = studio(); s.wait(5); for (let i = 0; i < 12; i++) { s.crash(); s.events.emit('driverEjected', { vehicle: car(), position: P, velocity: P }); }
-    const t = s.stream.finish(true);
+    const t = s.stream.settle(true);
     expect(t.donated).toBe(s.money()); expect(t.donated).toBeGreaterThan(0); expect(t.gained).toBeGreaterThan(20);
     expect(new Channel(s.store).followers).toBe(FIRST_FANS + t.gained);
-    expect(s.stream.live).toBe(false);
+    expect(s.stream.live).toBe(true); // he never turns it off
     const f = studio(); f.stream.counts = false; f.wait(60); for (let i = 0; i < 12; i++) f.crash();
-    f.stream.finish(false);
+    f.stream.settle(false);
     expect(f.money()).toBe(0); expect(f.store.text).toBeNull();
   });
   it('has fans who mail him things, two a stream at most, and nothing dear while he is small', () => {

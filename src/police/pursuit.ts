@@ -12,6 +12,8 @@ export interface Garage { add(ctx: GameContext, v: Vehicle): boolean; remove(ctx
 const JOIN = [0, 16, 36], FLEET = 5;
 /** Metres past which they have lost sight of the car, and for how many seconds until they give up. */
 const CLEAR = 135, PATIENCE = 6;
+/** The same once they cannot follow his livestream any more, and how much of having lost him is undone when a viewer tells on him. */
+const BLIND = 95, STUMPED = 3.5, TOLD = 0.6;
 /** Seconds in which nobody gives up yet: a car stuck behind traffic is replaced by another. */
 const GRACE = 25;
 /** Standing within this many metres of a policeman for this long is an arrest. */
@@ -37,6 +39,8 @@ export class Pursuit {
   hold = 0;
   /** 0..1, how nearly they have lost the player. */
   lost = 0;
+  /** They watch his livestream while they chase him. */
+  watching = true;
   readonly officers: Officer[] = [];
   private quarry: Vehicle | null = null;
   private way: 1 | -1 = 1;
@@ -76,6 +80,9 @@ export class Pursuit {
     ];
     if (this.send(ctx)) this.nextCar = 1;
   }
+
+  /** Somebody who watches his stream has told them where he is. */
+  tip(): void { this.lost = Math.max(0, this.lost - TOLD); }
 
   /** Everybody goes home. Takes the patrol cars off the road. */
   clear(ctx: GameContext): void {
@@ -143,7 +150,7 @@ export class Pursuit {
   /** Reinforcements, giving up and arrests. */
   private dispatch(ctx: GameContext, dt: number, able: Officer[], stopped: boolean): void {
     // Thick snow hides him sooner.
-    const SIGHT = Math.min(CLEAR, this.quarry!.weather.sight * 1.1);
+    const SIGHT = Math.min(this.watching ? CLEAR : BLIND, this.quarry!.weather.sight * 1.1);
     const seen = able.some((o) => o.gap < SIGHT), near = able.some((o) => Math.abs(o.gap) < REACH && o.car.speed < CRAWL + 2);
     const slow = this.quarry!.speed < CRAWL;
     const wanted = JOIN.reduce((n, t) => n + +(this.clock >= t), 0);
@@ -155,7 +162,7 @@ export class Pursuit {
     if (this.still > FOUND && !seen && this.clock > this.nextCar) this.nextCar = this.clock + (this.send(ctx) ? 9 : 0.5);
     this.hold = Math.min(1, Math.max(0, this.hold + (near && slow ? (dt / ARREST) * (stopped ? 1 : HEMMED) : -dt / 1.2)));
     if (this.still > FOUND + 8) this.hold = 1; // everyone who could come is stuck: the net closes all the same
-    this.lost = seen || stopped || this.clock < GRACE ? Math.max(0, this.lost - dt / 2) : Math.min(1, this.lost + dt / PATIENCE);
+    this.lost = seen || stopped || this.clock < GRACE ? Math.max(0, this.lost - dt / 2) : Math.min(1, this.lost + dt / (this.watching ? PATIENCE : STUMPED));
     if (this.hold >= 1) this.end(ctx, 'caught');
     else if (this.lost >= 1) this.end(ctx, 'escaped');
   }

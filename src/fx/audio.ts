@@ -35,7 +35,7 @@ const RECIPES: Record<string, [number, (b: S.Bank, r: () => number) => Float32Ar
   wood: [2, (b, r) => S.woodHit(b, r, false)], woodBreak: [2, (b, r) => S.woodHit(b, r, true)],
   soft: [2, (_b, r) => S.soft(r, false)], softBreak: [2, (_b, r) => S.soft(r, true)], pop: [2, S.pop], tackle: [2, S.tackle],
   bodyFall: [3, (_b, r) => S.bodyFall(r)], chime: [1, () => S.chime()], coins: [1, () => S.coins()], faceSlap: [3, (_b, r) => S.faceSlap(r)], glassesFall: [2, (_b, r) => S.glassesFall(r)],
-  click: [2, (_b, r) => S.click(r)], bedBounce: [2, (_b, r) => S.bedBounce(r)], snore: [2, (_b, r) => S.snore(r)], doorbell: [1, () => S.doorbell()],
+  click: [2, (_b, r) => S.click(r)], bedBounce: [2, (_b, r) => S.bedBounce(r)], snore: [2, (_b, r) => S.snore(r)], doorbell: [1, () => S.doorbell()], airhorn: [2, (_b, r) => S.airhorn(r)],
   doorOpens: [1, S.doorOpens], bikeBell: [1, (_b, r) => S.bikeBell(r)], bikeBrake: [1, (_b, r) => S.bikeBrake(r)],
   piano: [2, (b, r) => S.piano(b, r, false)], pianoBreak: [2, (b, r) => S.piano(b, r, true)], balloon: [2, (_b, r) => S.balloon(r)], blowout: [3, S.blowout],
   explosion: [2, S.explosion], rocket: [3, (_b, r) => S.rocket(r)], rocketBurst: [3, S.rocketBurst], buzz: [1, (_b, r) => S.buzz(r)],
@@ -44,7 +44,7 @@ const RECIPES: Record<string, [number, (b: S.Bank, r: () => number) => Float32Ar
 
 /** What his place sounds like: which take, how loud, how fast. */
 const HOUSEHOLD: Record<Household, [string, number, number]> = {
-  click: ['click', 0.5, 1], chair: ['wood', 0.35, 0.7], step: ['soft', 0.5, 0.9], bounce: ['bedBounce', 0.9, 1], snore: ['snore', 0.8, 1], bell: ['doorbell', 0.6, 1],
+  alarm: ['airhorn', 0.55, 1], click: ['click', 0.5, 1], chair: ['wood', 0.35, 0.7], step: ['soft', 0.5, 0.9], bounce: ['bedBounce', 0.9, 1], snore: ['snore', 0.8, 1], bell: ['doorbell', 0.6, 1],
   door: ['doorOpens', 0.7, 1], box: ['soft', 0.6, 1.2], bicycle: ['bikeBell', 0.5, 1], brake: ['bikeBrake', 0.35, 1], stand: ['steel', 0.25, 1.5],
 };
 

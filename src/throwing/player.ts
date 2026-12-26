@@ -7,6 +7,8 @@ import type { ItemSystem } from './items';
 
 /** Eye height over the deck. The kerb he stands on takes 0.16 of it. */
 const EYE = 2.1, FOV = 65, ZOOM = 27;
+/** How far his aim wanders when he has not slept at all, radians, and how fast it trembles on top. */
+const SWAY = 0.03, TREMBLE = 0.0035;
 const ease = (x: number) => { const t = Math.max(0, Math.min(1, x)); return t * t * (3 - 2 * t); };
 
 /** Seconds to wind up fully. A bottle is up in a moment, a washing machine takes a heave. */
@@ -55,6 +57,9 @@ export class Player implements System {
   enabled = true;
   /** False when there is nothing left to throw. Walking and looking still work. */
   armed = true;
+  /** How little he has slept, 0 to 1. His hands show it. */
+  tired = 0;
+  private sway = 0;
   private vel = new Vector3();
   private keys = new Set<string>();
   private charging = false;
@@ -172,7 +177,10 @@ export class Player implements System {
     this.lean += (leanOut(this.pos, this.yaw, this.pitch) - this.lean) * Math.min(1, dt * 7);
     this.eye(c.position);
     c.position.y += Math.sin(this.bob) * 0.022;
-    c.rotation.set(this.pitch - this.hand.kick * 0.035 + this.charge * 0.02, this.yaw, 0, 'YXZ');
+    const t = (this.sway += dt), drift = SWAY * this.tired, shake = TREMBLE * this.tired * (0.4 + this.charge);
+    c.rotation.set(
+      this.pitch - this.hand.kick * 0.035 + this.charge * 0.02 + drift * (0.6 * Math.sin(t * 1.31) + 0.4 * Math.sin(t * 2.27 + 1)) + shake * Math.sin(t * 41),
+      this.yaw + drift * (0.6 * Math.sin(t * 0.97 + 2) + 0.4 * Math.sin(t * 1.93)) + shake * Math.sin(t * 37 + 1), 0, 'YXZ');
     const fov = c.fov + ((this.zooming ? ZOOM : FOV) - c.fov) * Math.min(1, dt * 11);
     if (Math.abs(fov - c.fov) > 0.01) { c.fov = fov; c.updateProjectionMatrix(); }
     this.hand.render(c, CATALOG[this.selected], dt, this.charge, this.armed && this.has(CATALOG[this.selected]) && !(this.zooming && !this.charging), Math.sin(this.bob * 0.5) * 0.012);

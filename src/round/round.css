@@ -15,6 +15,9 @@
 .rd-risk { margin-top: 6px; font-size: 17px; color: var(--heat); }
 .rd-stake { margin-top: 4px; font-size: 15px; line-height: 1.35; }
 .rd-stake:empty { display: none; }
+.rd-crowd { margin-top: 12px; font-size: 15px; line-height: 1.35; }
+.rd-crowd[hidden] { display: none; }
+.rd-crowd i { display: block; height: 8px; margin-bottom: 6px; border-radius: 3px; background: linear-gradient(90deg, #e0202f var(--stay), #5a606b var(--stay)); }
 .rd-both { display: flex; gap: 10px; margin-top: 16px; }
 .rd-both button { flex: auto; white-space: nowrap; display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 11px 12px; border: 0; border-radius: 4px; background: #f5f2ea; color: #14171b; font: inherit; font-size: 16px; font-weight: 600; cursor: pointer; }
 .rd-both button:hover { background: #fff; }

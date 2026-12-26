@@ -22,6 +22,7 @@ export class RoundHud {
   private card = el('rd-choice');
   private risk = el('rd-risk');
   private stake = el('rd-stake');
+  private crowd = el('rd-crowd');
   private leave = document.createElement('button');
   private pips = el('rd-pips');
   private hint = el('rd-hint');
@@ -36,20 +37,18 @@ export class RoundHud {
     first.append(this.title, this.pips);
     this.gauge.append(this.fill, ...marks);
     for (const [k, v] of [['role', 'meter'], ['aria-label', 'Heat'], ['aria-valuemin', '0'], ['aria-valuemax', '100']]) this.gauge.setAttribute(k, v);
+    this.title.textContent = 'Throws left';
     this.top.append(first, this.gauge, this.words);
     this.heat(0, 'cold');
     const ask = el('rd-ask'), stay = document.createElement('button'), both = el('rd-both'), key = (b: HTMLButtonElement, text: string, press: string) => { const k = document.createElement('kbd'); k.textContent = press; b.type = 'button'; b.append(text, k); };
-    ask.textContent = 'Keep streaming?';
-    key(stay, 'Keep streaming', 'Click'); key(this.leave, 'Ride home', 'B');
+    ask.textContent = 'Another wave?';
+    key(stay, 'Stay and throw', 'Click'); key(this.leave, 'Ride home', 'B');
     both.append(stay, this.leave);
-    this.card.append(ask, this.risk, this.stake, both); this.card.hidden = true; this.card.setAttribute('role', 'dialog'); this.card.setAttribute('aria-label', 'Keep streaming or ride home');
+    this.card.append(ask, this.risk, this.stake, this.crowd, both); this.card.hidden = true; this.card.setAttribute('role', 'dialog'); this.card.setAttribute('aria-label', 'Stay for another wave or ride home');
     this.pips.setAttribute('role', 'img');
     this.keys(false);
     document.body.append(this.top, this.hint, this.tally, this.skip, this.veil, this.tag, this.card);
   }
-
-  /** Which stream it is. */
-  stream(n: number): void { this.title.textContent = `Stream ${n}`; }
 
   /** The heat meter, `level` 0..1. */
   heat(level: number, stage: HeatStage): void {
@@ -59,12 +58,18 @@ export class RoundHud {
     this.gauge.setAttribute('aria-valuenow', String(Math.round(level * 100)));
   }
 
-  /** Asks whether to go on: `earned` is what the stream has made so far, null when nobody counts. Left out, the question goes away. */
-  choice(earned?: number | null): void {
+  /** Asks whether to go on: `earned` is what the damage has made so far, null when nobody counts. Left out, the question goes away. `bid` is what chat says to it. */
+  choice(earned?: number | null, bid?: { stay: number; pays: number } | null): void {
     const open = earned !== undefined;
     document.body.classList.toggle('choosing', open);
     this.card.hidden = !open;
     if (open) this.stake.textContent = earned === null ? '' : `The damage has made you $${earned.toLocaleString('en-US')} so far. You lose it if they catch you.`;
+    this.crowd.hidden = !bid;
+    if (open && bid) {
+      const bar = document.createElement('i'), says = document.createElement('span'), stay = Math.round(bid.stay * 100);
+      bar.style.setProperty('--stay', `${stay}%`); says.textContent = `${stay}% of chat want you to stay, and pay $${bid.pays} if you do.`;
+      this.crowd.replaceChildren(bar, says);
+    }
   }
   /** How hot it is while he makes up his mind. */
   warn(stage: HeatStage, seconds: number): void {
@@ -78,8 +83,8 @@ export class RoundHud {
   /** How the stream ended. */
   verdict(how: Ending, waves: number): void {
     const big = document.createElement('strong'), small = document.createElement('span');
-    [big.textContent, small.textContent] = how === 'busted' ? ['Busted!', 'The police keep what this stream made']
-      : how === 'car' ? ['Got away', 'In somebody else\u2019s car, with everything this stream made'] : ['Home safe', waves > 1 ? `${waves} waves, and nobody caught you` : 'Nobody caught you'];
+    [big.textContent, small.textContent] = how === 'busted' ? ['Busted!', 'The police keep what the damage made. Chat keeps watching']
+      : how === 'car' ? ['Got away', 'In somebody else\u2019s car, with everything the damage made'] : ['Home safe', waves > 1 ? `${waves} waves, and nobody caught you` : 'Nobody caught you'];
     this.tally.replaceChildren(big, small);
     this.tally.classList.add('on');
   }
@@ -99,7 +104,7 @@ export class RoundHud {
   /** The player has the wheel: still none of the throwing display, but nothing to skip either. */
   driving(on: boolean): void { document.body.classList.toggle('driving', on); }
 
-  private keys(replay: boolean): void { this.skip.textContent = replay ? 'Space: next shot, Enter: skip replay' : 'Space to skip'; }
+  private keys(replay: boolean): void { this.skip.textContent = replay ? 'Click: clip this moment, Space: next shot, Enter: skip replay' : 'Space to skip'; }
 
   /** The film at home: what the keys do, or nothing while the store is open. */
   home(on: boolean, shopping = false): void { if (on) this.skip.textContent = 'Space: next scene, Enter: straight to the bridge'; else this.keys(false); this.skip.style.display = shopping ? 'none' : ''; }

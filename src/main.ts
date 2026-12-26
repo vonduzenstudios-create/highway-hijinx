@@ -7,10 +7,11 @@ import { Gauge } from './menu/gauge';
 import { Pace } from './menu/pace';
 import { load, parse, rateFor, save, type Settings } from './menu/settings';
 import { Bank } from './shop/bank';
-import { boost } from './shop/goods';
+import { boost, GOODS } from './shop/goods';
 import { fanMail } from './shop/mail';
 import { Shop } from './shop/shop';
 import { Overlay } from './stream/overlay';
+import { morning } from './stream/sleep';
 import { Speaker } from './stream/speaker';
 import { Tray } from './throwing/tray';
 
@@ -55,6 +56,7 @@ async function boot(): Promise<void> {
   player.onSelect(player.selected);
   if (shop) stock(game, shop, tray, () => !!menu?.settings.free);
   const overlay = new Overlay(game.stream);
+  game.aside = () => overlay.beside();
   game.window.onChange = () => {
     document.body.classList.toggle('driving', game.window.active);
     loot.stock(game.window.left); loot.select(game.window.selected);
@@ -79,7 +81,7 @@ async function boot(): Promise<void> {
   game.rehearse();
   game.sparing = true;
   if (params.has('drive')) round.takeWheel(ctx); // straight into the getaway car, to try it out
-  run(game, menu, shop!, [tray, loot], overlay, () => slow);
+  run(game, menu, shop!, [tray, loot], overlay, () => slow, fit);
   // One still picture of the road stands behind the menu.
   game.frame(0, false);
   addEventListener('resize', fit); fit();
@@ -91,6 +93,10 @@ function stock(game: Game, shop: Shop, tray: Tray, free: () => boolean): void {
   const { player, ledger, catalog, stream } = game, { bank } = shop;
   stream.owns = () => (free() ? [] : catalog.filter((d) => bank.count(d.id) > 0));
   stream.shelf = () => catalog.filter((d) => d.price && !bank.count(d.id) && d.price <= Math.max(60, bank.money) && (!d.bulky || bank.trailer));
+  // Offers to chip in are for what he could pay with that help.
+  stream.wares = () => GOODS.filter((d) => d.price && d.price * 0.6 <= bank.money && (!d.bulky || bank.trailer) && !(d.keeps && bank.count(d.id)));
+  stream.onDeal = () => shop.refresh();
+  shop.crowd = stream;
   stream.mails = () => catalog.filter((d) => d.price && (!d.bulky || bank.trailer));
   stream.onDonation = (dollars) => bank.earn(dollars);
   shop.wish = () => stream.channel.wish;
@@ -101,9 +107,12 @@ function stock(game: Game, shop: Shop, tray: Tray, free: () => boolean): void {
     tray.stock(free() ? catalog.map(() => 1) : bank.stock);
     player.restock();
   };
-  bank.onChange = () => { tray.stock(free() ? catalog.map(() => 1) : bank.stock); game.round.home?.unload(); };
+  // Each night is told once, when he stands at the rail.
+  let told = false;
+  game.ctx.events.on('home', ({ part }) => { if (part === 'night') told = false; });
+  bank.onChange = () => { shop.refresh(); tray.stock(free() ? catalog.map(() => 1) : bank.stock); game.round.home?.unload(); };
   game.onSettle = (round, busted) => {
-    const got = stream.finish(busted);
+    const got = stream.settle(busted);
     if (free()) return;
     shop.settle(ledger.bill(), busted, round, ledger.thing, got);
     // Whoever watched may have put something in the mail.
@@ -112,7 +121,10 @@ function stock(game: Game, shop: Shop, tray: Tray, free: () => boolean): void {
   game.onSupply = () => {
     const found = free() ? 0 : bank.scrounge();
     deal();
-    return found ? `You found ${found === 1 ? 'a bottle' : `${found} bottles`} by the road.` : undefined;
+    player.tired = free() ? 0 : stream.tired;
+    const slept = told ? '' : morning(player.tired);
+    told = true;
+    return [slept, found ? `You found ${found === 1 ? 'a bottle' : `${found} bottles`} by the road.` : ''].filter(Boolean).join(' ') || undefined;
   };
   shop.onForget = () => { stream.channel.forget(); location.reload(); };
   game.ctx.events.on('shipped', (p) => { if (!free()) bank.post(p); });
@@ -120,9 +132,14 @@ function stock(game: Game, shop: Shop, tray: Tray, free: () => boolean): void {
 }
 
 /** Plays while the menu is closed, and draws nothing at all while it is open. */
-function run(game: Game, menu: Menu, shop: Shop, trays: Tray[], overlay: Overlay, slow: () => boolean): void {
+function run(game: Game, menu: Menu, shop: Shop, trays: Tray[], overlay: Overlay, slow: () => boolean, fit: () => void): void {
   const { ctx, gfx, player, round, drive, audio, stream } = game, speaker = new Speaker(), view = gfx.renderer.domElement, pace = new Pace(), meter = $('meter'), gauge = new Gauge();
   let last = 0, drawn = 0, since = 0, spent = 0, sending = 0, running = false, asked = 0, nap = 0;
+
+  // The best clip of the evening is what the paper prints.
+  let best = 0, print = false;
+  ctx.events.on('clipped', ({ worth }) => { if (worth > best) { best = worth; print = true; } });
+  ctx.events.on('streamOver', () => { best = 0; });
 
   const next = () => {
     if (!running) return;
@@ -139,7 +156,7 @@ function run(game: Game, menu: Menu, shop: Shop, trays: Tray[], overlay: Overlay
     ctx.timeScale += ((slow() ? 0.14 : 1) - ctx.timeScale) * Math.min(1, dt * 9);
     game.frame(dt);
     overlay.update(now);
-    if (round.photogenic && !shop.snapped) shop.snap(view);
+    if (print || (round.photogenic && !shop.snapped)) { shop.snap(view); print = false; }
     if (!trays.some((t) => t.paint(ctx))) shop.paint(); // one picture a frame
     $('charge').style.transform = `scaleX(${player.charge || game.window.charge})`;
     document.body.classList.toggle('leaning', game.window.leaning > 0.6);
@@ -188,7 +205,9 @@ function run(game: Game, menu: Menu, shop: Shop, trays: Tray[], overlay: Overlay
     }));
   };
   const apply = (settings: Settings) => {
+    const wide = overlay.beside();
     overlay.shown = settings.chat; speaker.on = settings.aloud;
+    if (shopping() && overlay.beside() !== wide) fit();
     pace.fps = settings.fps; gfx.period = pace.period;
     meter.hidden = !settings.meter; meter.textContent = '';
     if (gfx.level !== settings.level || game.forecast !== asForecast(settings.weather)) redraw();
@@ -205,7 +224,12 @@ function run(game: Game, menu: Menu, shop: Shop, trays: Tray[], overlay: Overlay
 
   // Esc frees the mouse, and the browser keeps that key to itself. Looking at something else pauses too.
   document.addEventListener('pointerlockchange', () => { if (!document.pointerLockElement && !shopping()) pause(); });
-  addEventListener('keydown', (e) => { if (e.code === 'Escape') pause(); });
+  addEventListener('keydown', (e) => {
+    if (e.code === 'Escape') pause();
+    // What he answers his chat: yes to a dare, quiet for the night, and off the air.
+    if (e.repeat) return;
+    if (e.code === 'KeyF') stream.accept(); else if (e.code === 'KeyM') stream.mute(); else if (e.code === 'KeyL') stream.goDark();
+  });
   document.addEventListener('visibilitychange', () => { if (document.hidden) pause(); });
   addEventListener('blur', pause);
 }
