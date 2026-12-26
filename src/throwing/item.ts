@@ -7,7 +7,7 @@ import { model } from './stock';
 /** A place where the object has been knocked in, in its own frame. */
 interface Crush { p: Vector3; n: Vector3; depth: number; r: number }
 /** An object's looks at one moment. */
-export interface ItemFrame { p: Vector3; v: Vector3; q: Quaternion; crushes: number; airborne: boolean }
+export interface ItemFrame { p: Vector3; v: Vector3; q: Quaternion; crushes: number; airborne: boolean; full: boolean }
 interface Skin { mesh: Mesh; rest: Float32Array; toLocal: Matrix4 }
 
 const X = new Vector3(), Y = new Vector3(), Z = new Vector3(), V = new Vector3(), D = new Vector3(), M = new Matrix4();
@@ -25,6 +25,10 @@ export class Item {
   aboard: Vehicle | null = null;
   /** Already burst, so it will not again. */
   spent = false;
+  /** What it holds (`scatter`) is still in it. The part of the model called 'load' shows it. */
+  get full(): boolean { return this.holds; }
+  set full(on: boolean) { if (on === this.holds) return; this.holds = on; const load = this.object.getObjectByName('load'); if (load) load.visible = on; }
+  private holds = true;
   /** How many of `def.sheds` have come off. */
   shed = 0;
   age = 0;
@@ -96,14 +100,14 @@ export class Item {
   }
 
   /** Everything about the object that shows, for the instant replay. */
-  snapshot(): ItemFrame { return { p: this.position.clone(), v: this.velocity.clone(), q: this.object.quaternion.clone(), crushes: this.crushes.length, airborne: this.airborne }; }
+  snapshot(): ItemFrame { return { p: this.position.clone(), v: this.velocity.clone(), q: this.object.quaternion.clone(), crushes: this.crushes.length, airborne: this.airborne, full: this.holds }; }
 
   /** Shows the object as it was between two copies, `k` 0..1. For drawing only. */
   restore(a: ItemFrame, b: ItemFrame, k: number): void {
     this.position.lerpVectors(a.p, b.p, k); this.velocity.lerpVectors(a.v, b.v, k);
     this.object.position.copy(this.position);
     this.object.quaternion.slerpQuaternions(a.q, b.q, k);
-    this.airborne = a.airborne;
+    this.airborne = a.airborne; this.full = a.full;
     const shown = a.crushes < this.crushes.length ? a.crushes : Infinity;
     if (this.shown !== shown) { this.shown = shown; this.stale = true; }
   }

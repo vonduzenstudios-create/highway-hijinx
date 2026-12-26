@@ -511,6 +511,12 @@ export class Person {
     if (d < 7.5) this.knock(ctx, e.multiplyScalar((power * (1 - d / 9)) / (d || 1)).setY(2.2), 1);
   }
 
+  /** It rains golf balls round their feet. */
+  ducks(ctx: GameContext, scene: Scene): void {
+    if (this.state !== 'foot' || this.act === 'cower' || this.act === 'blaze') return;
+    this.begin(ctx, scene, 'cower'); this.say(ctx, this.brain.traits.nerve < 0.5 ? 'scream' : 'gasp', 0.6);
+  }
+
   /** The player ran: people nearby shout and point. */
   alarm(ctx: GameContext, scene: Scene): void {
     if (this.state === 'foot' && this.act !== 'cower' && this.act !== 'blaze' && scene.culprit && this.brain.traits.nerve > 0.15) this.begin(ctx, scene, 'rant');

@@ -146,7 +146,8 @@ describe('money from chat', () => {
     s.events.on('shipped', (p) => { sent.push(p.id); expect(p.from + p.note).not.toMatch(/[{}]/); });
     s.wait(1); for (let i = 0; i < 80; i++) s.events.emit('driverEjected', { vehicle: car(), position: P, velocity: P });
     expect(sent.length).toBe(2);
-    for (const id of sent) expect(thing(id).def.price).toBeLessThan(100);
+    // All those people in the air have won him followers, and with them come dearer things, but never past what so many can afford.
+    for (const id of sent) expect(thing(id).def.price).toBeLessThanOrEqual(40 * generosity(s.stream.followers) ** 2);
   });
   it('is in the bank at once, and stays there when he is caught', () => {
     const store = memory(), b = new Bank(store); b.earn(40); b.settle(1000, 500, true);

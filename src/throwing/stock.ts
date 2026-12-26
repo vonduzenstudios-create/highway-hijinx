@@ -8,7 +8,7 @@ const kept = new WeakMap<Built, { whole: Object3D; light: Object3D }>();
 
 function stock(def: Built): { whole: Object3D; light: Object3D } {
   let s = kept.get(def);
-  if (!s) { const whole = def.build(); kept.set(def, (s = { whole, light: compact(whole, (def.sheds ?? []).map((q) => q.part)) })); }
+  if (!s) { const whole = def.build(); kept.set(def, (s = { whole, light: compact(whole, ['load', ...(def.sheds ?? []).map((q) => q.part)]) })); }
   return s;
 }
 /** The model with every part separate, for cutting up. Do not change it. */

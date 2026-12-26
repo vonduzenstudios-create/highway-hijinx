@@ -201,3 +201,23 @@ export function beehive(): Object3D {
   const bees = Array.from({ length: 16 }, (_, i) => { const a = i * 2.4, y = -0.14 + (i % 7) * 0.045, q = 0.187 - Math.abs(y + 0.02) * 0.32; return new DodecahedronGeometry(0.0095).scale(1.5, 0.8, 0.8).rotateY(a * 3).translate(Math.cos(a) * q, y, Math.sin(a) * q); });
   return group(mesh(g, std(map ? 0xffffff : 0x9c8560, 0.95, 0, { map })), mesh(weld([rod([-0.24, 0.23, 0.02], [0.26, 0.265, -0.03], 0.016), rod([0.05, 0.25, 0], [0.16, 0.36, 0.05], 0.009)]), std(0x4a3826, 0.95)), mesh(new CylinderGeometry(0.03, 0.026, 0.01, 14), dark(), 0, -0.236), mesh(weld(bees), std(0xc98a12, 0.6)));
 }
+
+/** Half the height of the church bell without its crown, the radius of its lip, and how far its weight lies below the middle. */
+export const BELL = { half: 0.29, lip: 0.37, low: 0.031 };
+/** A bronze church bell with its crown, the lettering round its shoulder and the clapper. */
+export function churchBell(): Object3D {
+  const { half: H, lip: R } = BELL, bronze = std(0x5c4f33, 0.5, 0.8, { side: DoubleSide });
+  // Outside from the crown down to the lip, then the inside back up: thick where the clapper strikes.
+  const wall: [number, number][] = [[0, H], [0.12, H - 0.002], [0.175, H - 0.02], [0.196, H - 0.055], [0.203, H - 0.1], [0.208, H - 0.106], [0.208, H - 0.118], [0.205, H - 0.124], [0.21, H - 0.2], [0.215, H - 0.206], [0.215, H - 0.216], [0.213, H - 0.222],
+    [0.226, H - 0.32], [0.25, H - 0.42], [0.283, H - 0.49], [0.29, H - 0.494], [0.293, H - 0.505], [0.325, H - 0.545], [R - 0.004, H - 0.572], [R, -H + 0.004], [R - 0.012, -H], [R - 0.045, -H + 0.022], [0.27, H - 0.49], [0.215, H - 0.38], [0.185, H - 0.2], [0.17, H - 0.07], [0.11, H - 0.045], [0, H - 0.045]];
+  const loop = (x: number, z: number) => new TorusGeometry(0.045, 0.014, 7, 12, Math.PI).translate(0, 0, 0).rotateY(Math.atan2(x, z)).translate(x, H - 0.01, z);
+  const band = label(1024, 64, '#6b5c3c', (c) => { c.fillStyle = '#2e2412'; c.font = '700 40px Georgia, serif'; c.textAlign = 'center'; c.fillText('VOCO  VIVOS  ·  EXCITO  AURIGAS  ·  MDCCLXXXIX', 512, 46, 980); });
+  const g = group(
+    mesh(lathe(wall, 40), bronze),
+    mesh(lathe([[0.2095, H - 0.196], [0.2065, H - 0.13]], 40), std(band ? 0xffffff : 0x8a6635, 0.45, 0.8, { map: band })),
+    mesh(weld([loop(0.045, 0), loop(-0.045, 0), loop(0, 0.045), loop(0, -0.045), new CylinderGeometry(0.03, 0.035, 0.07, 12).translate(0, H + 0.03, 0)]), bronze),
+    mesh(weld([new CylinderGeometry(0.014, 0.018, 0.4, 8).translate(0, H - 0.25, 0), new SphereGeometry(0.052, 14, 10).translate(0, -H + 0.09, 0), new CylinderGeometry(0.02, 0.012, 0.08, 8).translate(0, -H + 0.02, 0)]), std(0x3a3632, 0.5, 0.8)),
+  );
+  g.position.y = BELL.low;
+  return group(g);
+}

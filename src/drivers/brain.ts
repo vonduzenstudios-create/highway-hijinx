@@ -286,6 +286,17 @@ export class DriverBrain {
   }
   private flinched: Flinch | null = null;
 
+  /** Something small rattles against the car: `loud` 0 to 1. The first makes them look up, a hail of it makes them brake. */
+  pelted(ctx: GameContext, at: Vector3, loud: number): void {
+    if (this.car.crashed || this.absent) return;
+    const t = ctx.time, was = this.din.level * Math.exp((this.din.t - t) / 0.7);
+    this.din.level = was + loud; this.din.t = t;
+    if (this.din.level > 1.1 && this.traits.nerve < 0.85) this.dodge(ctx, at.clone(), this.car.position.x, 0.3, 0.25, 0.35 + 0.3 * loud);
+    else if (this.din.level > 0.4 && was <= 0.4) this.flinch(ctx, at, Math.sign(this.car.position.x - at.x) || 1, 0.6);
+    else this.startle(ctx, at, false);
+  }
+  private din = { level: 0, t: 0 };
+
   /**
    * Sees something that will hit the car, `seconds` from now, at `landX` across the road and `wide` metres to each
    * side of that. Eyes lock on it, then the foot goes, usually too late. Most people only brake. The bold also steer

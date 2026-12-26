@@ -4,6 +4,8 @@ import { frustum, type Hull } from '../physics/hull';
 import * as M from './models';
 import * as G from './gifts';
 import * as P from './props';
+import * as D from './dozens';
+import type { Scatter } from './pellets';
 
 type Sphere = [number, number, number, number];
 
@@ -43,7 +45,7 @@ export interface ItemDef {
   friction: number;
   restitution: number;
   /** What it is made of, for the ear. Default stone. */
-  sound?: 'stone' | 'steel' | 'tin' | 'ceramic' | 'glass' | 'wet' | 'rubber' | 'wood' | 'soft' | 'piano' | 'balloon';
+  sound?: 'stone' | 'steel' | 'tin' | 'ceramic' | 'glass' | 'wet' | 'rubber' | 'wood' | 'soft' | 'piano' | 'balloon' | 'bell';
   /** Crumples: the force it takes to push it in, newtons. Omit for things that only break or bounce. */
   crush?: number;
   /** Named parts of the model that come off when it is hit hard, in order, with their mass. */
@@ -73,6 +75,8 @@ export interface ItemDef {
   oil?: number;
   /** Metres of road around the spot that its small contents cover when it breaks. They roll away under tyres and feet. */
   rollers?: number;
+  /** Opens and lets go of dozens of small things. The part of the model called 'load' vanishes once it is empty. */
+  scatter?: Scatter;
   /** Bursts the tyres that roll over it. */
   spikes?: boolean;
   /** Light and flat: the wind presses it across a windscreen for a few seconds. Its long side is y, its thin one z. */
@@ -136,6 +140,8 @@ const barrel = (radius: number, high: number, r: number, n: number, rings: numbe
   const a = ((i + (k % 2) * 0.5) / n) * Math.PI * 2;
   return [Math.cos(a) * (radius - r), (k / (rings - 1) - 0.5) * 2 * (high - r), Math.sin(a) * (radius - r), r] as Sphere;
 })).flat();
+/** One ring of `n` spheres lying at height `y`. */
+const ringOf = (radius: number, y: number, r: number, n: number): Sphere[] => Array.from({ length: n }, (_, i) => { const a = (i / n) * Math.PI * 2; return [Math.cos(a) * (radius - r), y, Math.sin(a) * (radius - r), r]; });
 
 export const CATALOG: ItemDef[] = [
   { id: 'bowling-ball', name: 'Bowling ball', price: 45, kind: 'heavy', starter: 1, pitch: 'Sixteen pounds, three holes, no mercy. Lane not included.', mass: 7.2, size: 0.11, spheres: ball(0.11), sharpness: 1.35, friction: 0.25, restitution: 0.3, build: M.bowlingBall },
@@ -277,5 +283,23 @@ export const CATALOG: ItemDef[] = [
   {
     id: 'bust', name: 'Concrete bust of you', fan: 2000, kind: 'heavy', mass: 44, size: 0.2, spheres: corners(0.17, 0.32, 0.13, 0.08).concat([[0, 0, 0, 0.13]]), sharpness: 1.6, friction: 0.7, restitution: 0.05,
     breakAt: 190, breaks: { how: 'shatter', count: 14, inside: M.concrete }, pieces: { color: 0x8b8984, count: 70, size: 0.022 }, build: G.bust,
+  },
+  // Dozens of small things at once: see pellets.ts.
+  {
+    id: 'golf-balls', name: 'Bucket of golf balls', price: 38, kind: 'scary', pitch: 'Eighty genuine range balls. Fore! Also five, six, seven and all lanes after that.', mass: 4.4, size: 0.16, spheres: barrel(0.14, 0.15, 0.05, 6, 3), sharpness: 0.6, friction: 0.5, restitution: 0.15, sound: 'soft', alarm: 0.45,
+    scatter: { kind: 'golf', count: 80, after: 0.28, force: 12, spread: 3.4 }, build: D.golfBucket,
+  },
+  {
+    id: 'eggs', name: 'Tray of eggs', price: 9, kind: 'messy', pitch: 'Thirty large brown eggs from very relaxed hens. Handle with care, or do not handle at all.', mass: 2, size: 0.13, spheres: corners(0.15, 0.035, 0.125, 0.02), sharpness: 0.2, friction: 0.7, restitution: 0.03, sound: 'soft', alarm: 0.25,
+    scatter: { kind: 'egg', count: 30, after: 0.32, force: 6, spread: 2.1 }, build: D.eggTray,
+  },
+  {
+    id: 'vending-machine', name: 'Vending machine', price: 850, kind: 'heavy', bulky: 'box', pitch: 'Stocked with 48 cans of Zlurp. Takes coins, bills and hatchbacks. Dispenses when struck.', mass: 330, size: 0.6, held: 1.25,
+    spheres: corners(D.VENDING[0], D.VENDING[1], D.VENDING[2], 0.12).concat([-0.28, 0.28].flatMap((y) => ringOf(0.5, y, 0.14, 4).map(([x, , z, r]) => [x * 0.9, y, z * 0.72, r] as Sphere)), [[0, 0, 0, 0.27]]),
+    crush: 70000, sharpness: 1.2, friction: 0.55, restitution: 0.03, sound: 'tin', sheds: [{ part: 'door', mass: 26 }], scatter: { kind: 'can', count: 48, force: 700, spread: 3.2, front: true }, build: D.vendingMachine,
+  },
+  {
+    id: 'church-bell', name: 'Church bell', price: 740, kind: 'heavy', bulky: 'odd', pitch: 'Solid bronze, cast in 1789, D sharp. Everyone within a mile will know exactly when it lands.', mass: 240, size: 0.32, held: 0.8,
+    spheres: balanced([...ringOf(P.BELL.lip, -P.BELL.half + 0.07, 0.07, 8), ...ringOf(0.27, -0.02, 0.07, 6), ...ringOf(0.215, P.BELL.half - 0.08, 0.075, 6)]), sharpness: 1.7, friction: 0.45, restitution: 0.08, sound: 'bell', build: P.churchBell,
   },
 ];
