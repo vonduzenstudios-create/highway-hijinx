@@ -10,7 +10,8 @@
     "typecheck": "tsc --noEmit",
     "test": "vitest run",
     "check": "npm run typecheck && npm test && vite build",
-    "shot": "node scripts/shot.mjs"
+    "shot": "node scripts/shot.mjs",
+    "kernel": "node scripts/kernel/build.mjs"
   },
   "dependencies": {
     "three": "^0.188.0"

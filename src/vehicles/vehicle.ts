@@ -90,6 +90,8 @@ const UNSPRUNG = 34;
 const FULL = 17;
 /** What one wheel of a car carries, N. Bigger wheels are built for their share. */
 const CAR_LOAD = 4000;
+/** Room for what an object may do within a step that nobody saw coming, metres. */
+const NEAR = 0.4;
 const SAG = 0.075, DAMPER = 4200, GRIP = 0.95, GRAVITY = 9.81;
 /** On a road with less hold than this, against the dry, wheels lock far from full braking and engines spin them. */
 const SLICK = 0.9;
@@ -487,7 +489,7 @@ export class Vehicle {
   private tyre(w: Wheel, vx: number, vz: number, fx: number, fz: number, load: number, toStop: number, h: number): void {
     const share = this.share, c = this.controls, { road } = w, hold = GRIP * this.grip * road.hold * w.hold * (1 - 0.4 * w.flat);
     const vl = vx * fx + vz * fz, vt = vx * fz - vz * fx; // forward, leftward
-    const v = Math.hypot(vl, vt);
+    const v = Math.sqrt(vl * vl + vt * vt);
     const cap = toStop / h;
     const locked = c.handbrake && !w.steered;
     let brake = (locked ? 1 : c.brake) * load * 1.15;
@@ -496,7 +498,7 @@ export class Vehicle {
     let along = drive - Math.sign(vl) * Math.min(brake + load * (0.012 + road.drag + DRAG_FLAT * w.flat), Math.abs(vl) * cap * 0.5);
     const slipAngle = Math.atan2(vt, Math.abs(vl) + 0.4);
     let across = -Math.sign(vt) * Math.min(load * hold * Math.min(1, (Math.abs(slipAngle) * 9 * road.bite) / road.hold), Math.abs(vt) * cap * 0.5);
-    const limit = load * hold, f = Math.hypot(along, across);
+    const limit = load * hold, f = Math.sqrt(along * along + across * across);
     w.slip = 0;
     // Newer cars keep their wheels turning on a slippery road. In older ones they lock as soon as the brake asks for more than there is.
     const lock = locked || (road.hold > SLICK ? c.brake > 0.85 : !this.airbags && brake > limit * 1.05);
@@ -574,14 +576,32 @@ export class Vehicle {
     return [L, [F[1] * L[2] - F[2] * L[1], F[2] * L[0] - F[0] * L[2], F[0] * L[1] - F[1] * L[0]], F];
   }
 
+  /** Reads from the frame how the car is turned, into `r`. */
+  private readTurn(): void {
+    const { x } = this.body, { frameNodes } = this.lattice, r = this.r, [L0, U0, F0] = this.restBasis;
+    let fx = 0, fy = 0, fz = 0, lx = 0, ly = 0, lz = 0;
+    for (let i = 0; i < 8; i++) {
+      const k = frameNodes[i] * 3, f = i < 4 ? 1 : -1, l = i % 2 ? 1 : -1;
+      fx += f * x[k]; fy += f * x[k + 1]; fz += f * x[k + 2];
+      lx += l * x[k]; ly += l * x[k + 1]; lz += l * x[k + 2];
+    }
+    let s = 1 / (Math.sqrt(lx * lx + ly * ly + lz * lz) || 1); lx *= s; ly *= s; lz *= s;
+    const d = fx * lx + fy * ly + fz * lz; fx -= d * lx; fy -= d * ly; fz -= d * lz;
+    s = 1 / (Math.sqrt(fx * fx + fy * fy + fz * fz) || 1); fx *= s; fy *= s; fz *= s;
+    const ux = fy * lz - fz * ly, uy = fz * lx - fx * lz, uz = fx * ly - fy * lx;
+    for (let c = 0; c < 3; c++) {
+      const p = L0[c], q = U0[c], w = F0[c];
+      r[c * 3] = lx * p + ux * q + fx * w; r[c * 3 + 1] = ly * p + uy * q + fy * w; r[c * 3 + 2] = lz * p + uz * q + fz * w;
+    }
+  }
+
+  /** The same and where it is, for everybody else. */
   private readFrame(): void {
-    const x = this.body.x, rest = this.lattice.rest, r = this.r, now = this.basis(x), was = this.restBasis;
-    const c = [0, 0, 0], c0 = [0, 0, 0];
+    this.readTurn();
+    const x = this.body.x, rest = this.lattice.rest, r = this.r, c = [0, 0, 0], c0 = [0, 0, 0];
     for (const q of this.lattice.frameNodes) for (let a = 0; a < 3; a++) {
       c[a] += x[q * 3 + a] / 8; c0[a] += rest[q * 3 + a] / 8;
     }
-    for (let col = 0; col < 3; col++) for (let row = 0; row < 3; row++)
-      r[col * 3 + row] = now[0][row] * was[0][col] + now[1][row] * was[1][col] + now[2][row] * was[2][col];
     this.position.set(
       c[0] - r[0] * c0[0] - r[3] * c0[1] - r[6] * c0[2],
       c[1] - r[1] * c0[0] - r[4] * c0[1] - r[7] * c0[2],
@@ -635,7 +655,6 @@ export class Vehicle {
     if (!touched) return;
     if (stands) for (let k = 0, g = h / o.mass; k < v.length; k += 3) { v[k] += jx * g; v[k + 1] += jy * g; v[k + 2] += jz * g; }
     else o.rigidify();
-    o.stillTime = 0;
   }
 
   /** A wheel against the flat faces of a ramp. The same tyre as in `runOver`, on a surface instead of a point. */
@@ -660,13 +679,12 @@ export class Vehicle {
     bump[0] += Ff * fx; bump[1] += Fy; bump[2] += Ff * fz;
     if (w.rise > 0.02) w.spinRate -= Math.sign(w.spinRate) * Math.min(Math.abs(w.spinRate), (Math.abs(T) * R * h) / 1.6);
     o.pushAt(face[0], face[1], face[2], -Ff * fx * h, -Fy * h, -Ff * fz * h, o.v, null);
-    o.stillTime = 0;
   }
 
   /** Suspension and tyres once the body is simulated. */
   private softForces(h: number): void {
-    if (this.sub++ % 4 === 0) this.readFrame();
-    const r = this.r, { v, invMass } = this.body, share = this.share;
+    if (this.sub++ % 4 === 0) this.readTurn();
+    const r = this.r, { v, invMass, near } = this.body, share = this.share;
     // The engine pulls whatever hangs on the hitch as well.
     this.push = 1; for (let t = this.tows; t; t = t.tows) this.push += t.spec.mass / this.spec.mass;
     if (r[4] < 0.35) { for (const w of this.wheels) { w.slip = 0; w.spinRate *= 0.9995; } return; }
@@ -680,10 +698,10 @@ export class Vehicle {
       }
       const st = w.steered ? this.controls.steer : 0, cs = Math.cos(st), sn = Math.sin(st);
       let fx = r[6] * cs + r[0] * sn, fz = r[8] * cs + r[2] * sn;
-      const l = Math.hypot(fx, fz) || 1; fx /= l; fz /= l;
+      const l = Math.sqrt(fx * fx + fz * fz) || 1; fx /= l; fz /= l;
       const R = this.spec.wheelRadius, hang = p.y - 0.11 - R;
-      bump.fill(0);
-      for (const o of this.body.near) this.runOver(w, o, p, vx, vz, fx, fz, h);
+      bump[0] = bump[1] = bump[2] = 0;
+      for (const o of near) if (within(o, p, R + NEAR)) this.runOver(w, o, p, vx, vz, fx, fz, h);
       w.comp = R - SINK * w.flat + w.rise - p.y;
       const squash = w.comp + SAG, clear = w.rise > 0.004 || bump[1] > 0;
       let load = squash <= 0 ? 0 : (w.load / SAG) * squash - DAMPER * w.heft * (vy - Math.max(-1.5, Math.min(1.5, w.riseV)));
@@ -708,6 +726,11 @@ export class Vehicle {
       }
     }
   }
+}
+
+/** Whether a wheel's hub is this close to where a loose object is during this step. */
+function within({ min, max }: SoftBody, p: Vector3, reach: number): boolean {
+  return p.x > min[0] - reach && p.x < max[0] + reach && p.z > min[2] - reach && p.z < max[2] + reach;
 }
 
 /** Whether a ring of spheres is upright, going by three of them. */

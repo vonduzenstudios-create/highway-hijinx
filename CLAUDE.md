@@ -5,6 +5,7 @@ Three.js + TypeScript + Vite, WebGL 2. The goal is photoreal looks, realistic cr
 ## Commands
 - `npm run check` runs types, tests and the build. CI runs the same on every PR.
 - `npm run build && npm run shot shots close wall` saves pictures of named scenes (`SCENES` in `scripts/shot.mjs`), or pass your own code as the scene. It fails on shader errors, page errors or NaN positions. Look at the pictures after any visual change. `LEVEL=low` in front draws at that graphics level. It uses software rendering, so ignore its draw speed. `STRICT=1` in front finds maths that software rendering forgives and some graphics cards do not: run it after any shader change.
+- `npm run kernel` compiles the inner loops of the crash solver after a change to `scripts/kernel/kernel.ts` (downloads the AssemblyScript compiler).
 - Every merge to `main` is checked and published to https://vonduzenstudios-create.github.io/highway-hijinx/ by `.github/workflows/pages.yml`. The site sits in a subfolder, so load files by relative path.
 - Page options: `?seed=7` replays the same traffic, `?pr=1` sets pixel ratio, `?manual` stops the clock so scripts step it, and turns rounds off unless you add `?rounds`. `?level=low` picks a graphics level; `?manual` and `?measure` use high unless told. `?drive` starts at the wheel of the getaway car, with the usual odds of police (`?busted&drive` makes them certain). `?weather=night-rain` picks the weather (names in `FORECASTS`); scripts have a clear day unless they ask. `window.game` is the running game. Scripts have every item without end; `?manual&shop` gives them the store and what the player owns.
 
@@ -66,6 +67,10 @@ Work is split across parallel threads. Stay in your folders. If you need a chang
 ## How crashes work
 - Untouched cars are `driven`: a cheap tyre model moves them. First contact hands the body to the solver (`soft`), with the same tyre model, so an injured car can still brake and steer.
 - A car is a grid of about 120 heavy nodes joined by 1,000 beams (`lattice.ts`), solved 960 times a second. A beam bends for good when its force passes `yield`. Tune crash feel with the yields and the cabin factor in `lattice.ts`, not with visual tricks.
+- The inner loops run in WebAssembly (`kernel.ts`, source in `scripts/kernel`), about three times as fast as JavaScript. The arrays of a `SoftBody` lie in its memory, so everybody else reads and writes them as usual, but never replace one. `SoftBody.solveBeams()` and its neighbours are the same maths in JavaScript, for when it cannot load. `tests/kernel.test.ts` holds the two together to the last bit.
+- `untangle()` sorts beams so that neighbours in the list share no node and two can be solved at once. Checked against the old order: crush depth and speeds after a crash stay within a few percent.
+- A wreck sleeps after a second in which no node got further than 8 mm (`SoftBody.lies()`), and then costs nothing. Speed is no measure: parked wrecks tremble at up to half a metre a second and go nowhere.
+- `PhysicsWorld.flat` is how far to each side the ground is level, so nodes there skip `ground()`.
 - The GPU bends the visible body: every vertex stores its place in the grid (`aLatt`), and node positions arrive in one float texture, a row per car. Any mesh in the car frame works if it has `aLatt` from `latticeCoords()`. On the CPU, `vehicle.deform(x, y, z)` gives the same answer.
 - Thrown objects are `rigid`: they answer contacts as a whole, all touching points solved together, so rebound equals `restitution`. Old overlap is eased out without adding speed.
 - Wheels touch loose objects in `Vehicle.runOver()`: the tyre squashes, climbs with its tread (`Wheel.rise`) and presses the thing into the road. `round` items (tyres) get past the `flimsy` skin at the front and are what launches cars. Measured at 24 to 30 m/s with a tyre in a wheel's path: about 1 in 6 cars rolls over, 4 in 10 lift a wheel over half a metre.
@@ -75,7 +80,7 @@ Work is split across parallel threads. Stay in your folders. If you need a chang
 - Car into car, checked at closing speeds of 15 to 45 m/s: noses shorten by 0.3 to 1.1 m and end speeds follow momentum. Keep it that way when tuning.
 - Worked metal hardens (`HARDEN`), and the first half metre at each end is soft (`TIP`), so a narrow object bites in and a wall does not.
 - Small hits add a `Dent`, finer than the grid. Cracks, chipped paint, dirt, soot and splatter are drawn per pixel in `carMaterial.ts` from rest-pose position. `bend.ts` repeats what the vertex shader and `hhPane()` do there: change them together.
-- Game time moves in whole 1/960 s substeps, so slow motion is the same simulation, not a blend. More than 40 substeps in a frame slows the game instead of piling up.
+- Game time moves in whole 1/960 s substeps, so slow motion is the same simulation, not a blend. More than 40 substeps in a frame slows the game instead of piling up. For players (`game.sparing`) the limit drops further, to 16 at the least, when a frame's simulation would take over 16 ms.
 
 ## How cars are built and come apart
 - `shape.ts` is the source for everything about a body: `DESIGNS` holds the numbers per model and `Shape` is a distance field of the outside. `lattice.ts`, `cuts.ts`, `bodyMesh.ts` and `fx/surfaces.ts` all read it, so mesh, physics and debris agree.

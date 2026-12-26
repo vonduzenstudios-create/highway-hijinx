@@ -1,4 +1,5 @@
 import { nearest, type Hull } from './hull';
+import { Arena, roomFor } from './kernel';
 
 /**
  * A body is a cloud of heavy spheres (nodes) joined by beams. A beam holds its length until
@@ -56,8 +57,37 @@ export interface SoftBodyDef {
 /** Yield force gained per unit of strain a beam has been through. */
 const HARDEN = 2;
 
+/** Metres a node may wander while its body counts as lying still. */
+const STIR = 0.008;
+/** Whole numbers in the list that tells the kernel where a body's arrays are. */
+const LIST = 18;
+
 let nextId = 1;
 const scratch = new Float64Array(6);
+
+/**
+ * Puts beams in an order in which neighbours in the list share no node, as far as that goes. The solver then takes two at
+ * a time, and the processor works ahead on the next ones.
+ */
+export function untangle(beams: readonly BeamDef[]): BeamDef[] {
+  const left = [...beams], out: BeamDef[] = [], recent: number[] = [];
+  while (left.length) {
+    // Only the partner in a pair must be free. What came before that is a wish.
+    let i = left.findIndex((b) => !recent.includes(b.a) && !recent.includes(b.b));
+    if (i < 0 && out.length % 2) { const { a, b } = out[out.length - 1]; i = left.findIndex((q) => q.a !== a && q.a !== b && q.b !== a && q.b !== b); }
+    const [b] = left.splice(Math.max(0, i), 1);
+    out.push(b); recent.push(b.a, b.b);
+    if (recent.length > 14) recent.splice(0, 2);
+  }
+  return out;
+}
+
+/** How many beams at the start of the list can be solved in pairs. */
+function paired(beams: readonly BeamDef[]): number {
+  let i = 0;
+  for (; i + 1 < beams.length; i += 2) { const p = beams[i], q = beams[i + 1]; if (p.a === q.a || p.a === q.b || p.b === q.a || p.b === q.b) break; }
+  return i;
+}
 
 function widest(skin: Int32Array, x: Float64Array): number {
   let most = 0;
@@ -94,6 +124,8 @@ export class SoftBody {
   readonly beamBreak: Float64Array;
   /** Metres each beam has been bent in total, back and forth. Worked metal hardens. */
   readonly beamWork: Float64Array;
+  /** What each beam holds by now: its yield, hardened by that work. */
+  readonly beamHold: Float64Array;
 
   readonly rigid: boolean;
   readonly round: boolean;
@@ -124,6 +156,26 @@ export class SoftBody {
   /** Seconds spent almost still. */
   stillTime = 0;
 
+  /** Where the nodes were when it last went anywhere. */
+  private spot: Float64Array | null = null;
+  /**
+   * Whether it stays where it is. Parked wrecks keep trembling: single nodes reach half a metre a second and go nowhere,
+   * so what counts is how far they get.
+   */
+  lies(): boolean {
+    const { x, v, spot } = this;
+    let slow = true;
+    for (let k = 0; k < v.length && slow; k++) slow = v[k] < 0.12 && v[k] > -0.12;
+    if (slow) return true;
+    if (spot) {
+      let k = 0;
+      while (k < x.length && x[k] - spot[k] < STIR && spot[k] - x[k] < STIR) k++;
+      if (k === x.length) return true;
+      spot.set(x);
+    } else this.spot = x.slice();
+    return false;
+  }
+
   /** Called once per substep before integration. Add forces by changing `v`. */
   applyForces?: (h: number) => void;
 
@@ -131,10 +183,12 @@ export class SoftBody {
     this.kind = def.kind;
     this.n = def.mass.length;
     this.rest = Float64Array.from(def.rest);
-    this.x = Float64Array.from(def.rest);
-    this.xp = Float64Array.from(def.rest);
-    this.v = new Float64Array(this.n * 3);
-    this.invMass = new Float64Array(this.n);
+    const nb = def.beams.length, n3 = this.n * 3;
+    const arena = new Arena(this, roomFor([n3, n3, n3, this.n, nb, nb, nb, nb, nb, nb, LIST / 2], [nb, nb]));
+    this.x = arena.floats(n3); this.x.set(def.rest);
+    this.xp = arena.floats(n3); this.xp.set(def.rest);
+    this.v = arena.floats(n3);
+    this.invMass = arena.floats(this.n);
     this.radius = Float64Array.from(def.radius);
     let m = 0, mr = 0;
     for (let i = 0; i < this.n; i++) {
@@ -144,14 +198,16 @@ export class SoftBody {
     }
     this.mass = m;
     this.maxRadius = mr;
-    const nb = def.beams.length;
-    this.beamA = new Int32Array(nb);
-    this.beamB = new Int32Array(nb);
-    this.beamLen = new Float64Array(nb);
-    this.beamLen0 = new Float64Array(nb);
-    this.beamYield = new Float64Array(nb);
-    this.beamBreak = new Float64Array(nb);
-    this.beamWork = new Float64Array(nb);
+    this.beamA = arena.ints(nb);
+    this.beamB = arena.ints(nb);
+    this.beamLen = arena.floats(nb);
+    this.beamLen0 = arena.floats(nb);
+    this.beamYield = arena.floats(nb);
+    this.beamBreak = arena.floats(nb);
+    this.beamWork = arena.floats(nb);
+    this.beamHold = arena.floats(nb);
+    this.list = arena.at ? arena.floats(LIST / 2) : null;
+    if (this.list) this.describe(paired(def.beams));
     def.beams.forEach((b, i) => {
       this.beamA[i] = b.a;
       this.beamB[i] = b.b;
@@ -162,7 +218,7 @@ export class SoftBody {
         this.rest[a3 + 2] - this.rest[b3 + 2],
       );
       this.beamLen[i] = this.beamLen0[i] = l;
-      this.beamYield[i] = b.yield;
+      this.beamYield[i] = this.beamHold[i] = b.yield;
       this.beamBreak[i] = b.breakStrain ?? Infinity;
     });
     this.skin = Int32Array.from(def.skin ?? []);
@@ -180,6 +236,25 @@ export class SoftBody {
     this.restitution = def.restitution ?? 0.05;
     this.owner = def.owner;
   }
+
+  /** Tells the kernel where this body's numbers are, or null while plain JavaScript solves it. */
+  private list: Float64Array | null;
+  private describe(pairs: number): void {
+    const w = this.words;
+    [this.x, this.xp, this.v, this.invMass, this.beamA, this.beamB, this.beamLen, this.beamLen0, this.beamYield, this.beamBreak, this.beamWork, this.beamHold].forEach((a, i) => { w[i] = a.byteOffset; });
+    w[12] = this.x.length; w[13] = pairs; w[14] = this.beamA.length;
+  }
+  private get words(): Int32Array { const l = this.list!; return new Int32Array(l.buffer, l.byteOffset, LIST); }
+  /** Address for the kernel, 0 without one. */
+  get address(): number { return this.list?.byteOffset ?? 0; }
+  /** Takes over what the kernel has counted since the last call. */
+  collect(): void {
+    const w = this.words, l = this.list!;
+    this.deformVersion += w[15]; this.crushEnergy += l[8];
+    w[15] = 0; l[8] = 0;
+  }
+  /** Solves this body in plain JavaScript from now on. For tests. */
+  plain(): void { this.list = null; }
 
   /**
    * Places every node at rest pose moved by a rotation (column-major 3x3) and translation,
@@ -390,10 +465,29 @@ export class SoftBody {
     for (let a = 0; a < 3; a++) { min[a] -= pad; max[a] += pad; }
   }
 
+  // The next three do in plain JavaScript what scripts/kernel/kernel.ts does. Change them together.
+
+  /** Moves every node on by one substep. `fall` is what gravity adds to the speed. */
+  advance(h: number, fall: number): void {
+    const { x, xp, v } = this;
+    for (let k = 0; k < x.length; k += 3) {
+      v[k + 1] += fall;
+      xp[k] = x[k]; xp[k + 1] = x[k + 1]; xp[k + 2] = x[k + 2];
+      x[k] += v[k] * h; x[k + 1] += v[k + 1] * h; x[k + 2] += v[k + 2] * h;
+    }
+  }
+
+  /** Reads the speeds from how far the nodes came in this substep. */
+  settle(h: number): void {
+    const { x, xp, v } = this;
+    for (let k = 0; k < x.length; k++) v[k] = (x[k] - xp[k]) / h;
+  }
+
+  /** Lets every beam pull its two nodes back to its length, and bends those that cannot hold. */
   solveBeams(h: number): void {
-    const { x, invMass, beamA, beamB, beamLen, beamLen0, beamYield, beamBreak, beamWork } = this;
+    const { x, invMass, beamA, beamB, beamLen, beamLen0, beamYield, beamBreak, beamWork, beamHold } = this;
     const h2 = h * h;
-    let yielded = false;
+    let yielded = false, spent = 0;
     for (let i = 0; i < beamA.length; i++) {
       const L = beamLen[i];
       if (L < 0) continue;
@@ -403,27 +497,31 @@ export class SoftBody {
       if (d < 1e-9) continue;
       const wa = invMass[a], wb = invMass[b];
       let lambda = (d - L) / (wa + wb);
-      const L0 = beamLen0[i], ratio = d / L0;
-      let fy = beamYield[i] * (1 + (HARDEN * beamWork[i]) / L0);
-      // Squashed metal bottoms out; stretched metal is stronger than buckling metal.
-      if (d < L) { if (ratio < 0.55) { const q = (0.55 - ratio) * 6; fy *= 1 + q * q * 6; } }
-      else fy *= 3 + (ratio > 1.15 ? (ratio - 1.15) * 60 : 0);
-      const cap = fy * h2;
-      if (lambda > cap || lambda < -cap) {
-        const full = lambda;
-        lambda = lambda > 0 ? cap : -cap;
-        // The part of the stretch that the capped force could not hold becomes permanent.
-        const slip = (full - lambda) * (wa + wb);
-        beamLen[i] = Math.max(L + slip, L0 * 0.12);
-        this.crushEnergy += Math.abs(slip) * fy;
-        beamWork[i] += Math.abs(slip);
-        yielded = true;
-        if (ratio - 1 > beamBreak[i]) { beamLen[i] = -1; continue; }
+      // Most beams hold and need no closer look.
+      if (Math.abs(lambda) > beamHold[i] * h2) {
+        const L0 = beamLen0[i], ratio = d / L0;
+        let fy = beamHold[i];
+        // Squashed metal bottoms out; stretched metal is stronger than buckling metal.
+        if (d < L) { if (ratio < 0.55) { const q = (0.55 - ratio) * 6; fy *= 1 + q * q * 6; } }
+        else fy *= 3 + (ratio > 1.15 ? (ratio - 1.15) * 60 : 0);
+        const cap = fy * h2;
+        if (lambda > cap || lambda < -cap) {
+          const full = lambda;
+          lambda = lambda > 0 ? cap : -cap;
+          // The part of the stretch that the capped force could not hold becomes permanent.
+          const slip = (full - lambda) * (wa + wb);
+          beamLen[i] = Math.max(L + slip, L0 * 0.12);
+          spent += Math.abs(slip) * fy;
+          beamWork[i] += Math.abs(slip);
+          beamHold[i] = beamYield[i] * (1 + (HARDEN * beamWork[i]) / L0);
+          yielded = true;
+          if (ratio - 1 > beamBreak[i]) { beamLen[i] = -1; continue; }
+        }
       }
       const s = lambda / d;
       x[a3] += dx * s * wa; x[a3 + 1] += dy * s * wa; x[a3 + 2] += dz * s * wa;
       x[b3] -= dx * s * wb; x[b3 + 1] -= dy * s * wb; x[b3 + 2] -= dz * s * wb;
     }
-    if (yielded) this.deformVersion++;
+    if (yielded) { this.crushEnergy += spent; this.deformVersion++; }
   }
 }
