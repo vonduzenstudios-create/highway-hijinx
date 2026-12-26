@@ -130,6 +130,16 @@ export class Effects implements System {
       const k = Math.min(1, speed / 10);
       for (let i = 0; i < 4 + 7 * k; i++) this.smoke.add({ x: p.x + rnd(0.35), y: Math.max(0.08, p.y - 0.35) + r() * 0.12, z: p.z + rnd(0.5), vx: rnd(1.6), vy: 0.2 + r() * 0.6, vz: rnd(2), size: 0.16 + r() * 0.16, grow: 1.1, life: 0.7 + r() * 1.1, color: 0x9c9488, alpha: 0.2 * (0.5 + 0.5 * k), rise: 0.03, drag: 2.2 }, r);
     });
+    on.on('itemDragged', ({ item: { def }, vehicle: v, point: p, speed, force }) => {
+      if (!force) return;
+      // It throws up sparks, crumbs and dust all along the way it has gone since the last time.
+      const k = Math.min(1, speed / 22), vx = v.velocity.x, vz = v.velocity.z, steel = def.sound === 'steel' || def.sound === 'tin', dirt = this.dry(ctx, p.x, p.z) ? 1 : 0;
+      const x = (u: number) => p.x - vx * 0.06 * u + rnd(def.size * 0.7), z = (u: number) => p.z - vz * 0.06 * u + rnd(0.15);
+      if (steel) for (let i = 0; i < 18 * k; i++) { const u = r(), f = 0.2 + 0.6 * r(); this.sparks.add(x(u), p.y + 0.03, z(u), vx * f + rnd(2.8), 0.6 + 4 * r() * r(), vz * f + rnd(2.8), 0.2 + 0.5 * r()); }
+      if (r() < 0.75 * k) this.smoke.add({ x: x(r()), y: p.y + 0.08, z: z(r()), vx: vx * 0.35 + rnd(0.7), vy: 0.3 + r() * 0.5, vz: vz * 0.35 + rnd(0.7), size: 0.13, grow: 0.95, life: 0.6 + r() * 0.9, color: dirt ? 0xa8a49c : 0xe4e8ea, alpha: steel ? 0.12 : 0.24 }, r);
+      if (!steel && def.pieces) for (let i = 0; i < 2.5 * k; i++) this.bits.add(x(r()), p.y + 0.05, z(r()), vx * 0.5 + rnd(2), 1 + r() * 2.5, vz * 0.5 + rnd(2), def.pieces.size * (0.3 + 0.5 * r()), 60, def.pieces.color, r);
+      if (dirt && !steel && r() < 0.6 * k) this.marks.dry.add(x(r()), p.z - vz * 0.03, 0.18 + 0.2 * r(), def.pieces?.color ?? 0x8d8a84);
+    });
     const dusty = new WeakMap<Item, number>();
     on.on('itemHitWorld', ({ item, impulse, speed, point, surface }) => {
       // What slides along touches the road in every step. It need not vanish in its own dust.

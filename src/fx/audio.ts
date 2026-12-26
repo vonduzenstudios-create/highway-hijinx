@@ -210,6 +210,13 @@ export class GameAudio implements System {
     e.on('itemBoarded', ({ item, how, point }) => { if (how === 'clings') say('flap', point, item.def.cloth ? 1 : 0.5, item.def.cloth ? 1 : 1.3); });
     e.on('cashGrabbed', ({ position }) => say('rustle', position, 0.5));
     e.on('carGlued', ({ point, vehicle }) => say('squelch', point, 1, vehicle.spec.mass > 5000 ? 0.7 : 1));
+    e.on('itemDragged', ({ item, vehicle, point, speed, force, first }) => {
+      const { sound = 'stone', mass } = item.def, hard = sound === 'steel' || sound === 'tin';
+      if (first) say(hard ? 'tin' : 'panel', point, 0.7, 0.8);
+      // Steel on asphalt screams, everything else only grumbles.
+      const g = this.grind.get(vehicle), much = force * (hard ? 3800 : sound === 'soft' || sound === 'rubber' ? 260 : 1100) * Math.min(1.3, 0.6 + mass / 60) * Math.min(1, speed / 15);
+      if (!g) this.grind.set(vehicle, { at: point.clone(), force: much }); else { g.force = Math.max(g.force, much); g.at.copy(point); }
+    });
     e.on('itemHooked', ({ point }) => { say('steel', point, 0.8, 1.35); say('panel', point, 0.6, 1.2); });
     e.on('tetherPulled', ({ kind, point, force }) => say(kind === 'chain' ? 'chain' : 'stretch', point, kind === 'chain' ? Math.min(1, 0.25 + force / 60000) : 1));
     e.on('tetherSnapped', ({ point }) => say('twang', point, 1.1));

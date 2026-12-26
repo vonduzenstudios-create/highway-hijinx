@@ -76,7 +76,7 @@ const flutter = (t: number): number => 0.045 * (1 - Math.cos(t * 0.83)) * (0.75 
 /** What it is worth when a thing goes through the glass, by what becomes of it. */
 const GUEST: Record<GameEvents['itemBoarded']['how'], number> = { stuck: 0.04, clings: 0.05, inside: 0.06, through: 0.07, lap: 0.1 };
 /** The topic for each of his cameras. */
-const CAMERAS: Record<Footage, Topic> = { fall: 'camFall', seat: 'camSeat', verge: 'camVerge', smash: 'camSmash', wall: 'camWall', bag: 'camBag', flight: 'camFlight', fire: 'camFire', money: 'camMoney', shoes: 'camShoes' };
+const CAMERAS: Record<Footage, Topic> = { fall: 'camFall', seat: 'camSeat', verge: 'camVerge', smash: 'camSmash', wall: 'camWall', bag: 'camBag', flight: 'camFlight', fire: 'camFire', money: 'camMoney', shoes: 'camShoes', drag: 'camDrag' };
 /** Whole dollars as people give them: small sums exact, larger ones round. */
 export const tidy = (n: number): number => Math.max(1, n < 10 ? Math.round(n) : n < 100 ? Math.round(n / 5) * 5 : Math.round(n / 25) * 25);
 
@@ -246,6 +246,7 @@ export class Stream implements System {
       if (n === 1) this.feat(0.03, 'crash', kind, 3, { car: called(vehicle) }, mine);
       else if (n % DOZENS === 0) this.feat(0.015, 'crash', 'dozens', 2, { n: String(n) }, mine);
     });
+    on('itemDragged', ({ item, vehicle, first }) => { if (first && vehicle.pilot !== 'player') this.feat(0.04, 'crash', 'dragged', 3, { item: plain(item.def), car: called(vehicle) }); });
     on('itemHooked', ({ vehicle }) => this.feat(0.08, 'big', 'hooked', 3, { car: called(vehicle) }));
     on('tetherPulled', ({ kind }) => { if (kind === 'bungee') this.feat(0.06, 'big', 'yanked', 4); });
     on('tetherSnapped', () => this.feat(0.03, 'crash', 'snapped', 3));

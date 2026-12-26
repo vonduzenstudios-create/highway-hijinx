@@ -17,8 +17,8 @@ export interface Flight { t: number; car: Vehicle; /** 0 is the driver, 1 beside
 /** Someone whose clothes caught fire: the way they ran from then on, when they were down on the road, and when it was out. */
 export interface Burn { t: number; car: Vehicle; /** As in `Flight`. */ seat: number; path: { t: number; p: Vector3 }[]; down: number | null; out: number | null }
 
-/** People on the road doing something worth a look: after the money, or stuck in glue. From when to when, around where, and how much of it. */
-export interface Antic { kind: 'money' | 'glue'; t: number; to: number; car: Vehicle; at: Vector3; much: number }
+/** Something odd worth a look: people after the money or stuck in glue, or a car that drags a thing along. From when to when, around where, and how much of it. */
+export interface Antic { kind: 'money' | 'glue' | 'drag'; t: number; to: number; car: Vehicle; at: Vector3; much: number; item?: Item }
 
 /** What the replay is about: who was hit first, the worst of what followed, the airbags, who was thrown out, who caught fire, and what else people did. `quiet` if nothing crashed. */
 export interface Incident { strike: Strike; smashes: Smash[]; bangs: Bang[]; flights: Flight[]; burns: Burn[]; antics?: Antic[]; quiet?: boolean }
@@ -71,6 +71,10 @@ export class Witness {
     };
     events.on('cashGrabbed', ({ vehicle, position, count }) => antic('money', vehicle, position, count));
     events.on('personGlued', ({ vehicle, position }) => antic('glue', vehicle, position, 1));
+    events.on('itemDragged', ({ item, vehicle, point }) => {
+      const a = this.antics.find((q) => q.item === item && q.car === vehicle);
+      if (a) { a.much++; a.to = Math.min(a.t + 5, now() + 0.9); } else this.antics.push({ kind: 'drag', t: now(), to: now() + 1, car: vehicle, at: point.clone(), much: 1, item });
+    });
     events.on('petrolLit', ({ vehicle, point }) => { if (vehicle) this.lit.push({ t: now(), car: vehicle, at: point.clone() }); });
     events.on('personBurns', ({ vehicle, seat = 0, stage, position }) => {
       if (stage === 'alight') { this.burns.push({ t: now(), car: vehicle, seat, path: [{ t: now(), p: position.clone().setY(position.y + 1) }], down: null, out: null }); return; }
@@ -166,7 +170,7 @@ export class Witness {
   pick(from: number, to: number, max = SHOWN, kept = (a: number, _b: number) => a >= from): Incident | null {
     const inside = (t: number) => t >= from + 0.5 && t <= to;
     const smashes = this.smashes.filter((s) => s.t <= to - 0.3 && kept(s.t - 0.5, s.t + 0.3)), strikes = this.strikes.filter((s) => s.t <= to && kept(s.t - 0.5, s.t + 0.3));
-    const antics = (['money', 'glue'] as const).flatMap((k) => this.antics.filter((a) => a.kind === k && a.t < to - 1 && kept(a.t - 0.5, Math.min(to, a.t + 2))).sort((a, b) => b.much - a.much).slice(0, 1));
+    const antics = (['money', 'glue', 'drag'] as const).flatMap((k) => this.antics.filter((a) => a.kind === k && (k !== 'drag' || a.much > 12) && a.t < to - 1 && kept(a.t - 0.5, Math.min(to, a.t + 2))).sort((a, b) => b.much - a.much).slice(0, 1));
     let best: Strike | null = null, top = -Infinity;
     for (const s of strikes) {
       // What came of it: everything that crashed in the next seconds, most of all the car itself.

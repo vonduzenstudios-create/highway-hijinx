@@ -5,6 +5,7 @@ import { MAX_SPLATS, type Vehicle } from '../vehicles/vehicle';
 import type { Spill } from './catalog';
 import type { Item } from './item';
 import { Boarding } from './boarding';
+import { Drags } from './drags';
 import { Pellets, type PelletFrame } from './pellets';
 import { Sheets } from './sheets';
 import { Tethers, type LineFrame } from './tethers';
@@ -46,6 +47,8 @@ export class Tricks implements System {
   readonly tethers = new Tethers();
   /** Bedsheets in the air and over cars. */
   readonly sheets = new Sheets();
+  /** What cars drag along under their noses. */
+  readonly drags = new Drags();
   readonly clouds: readonly Cloud[] = this.unruly.clouds;
   readonly swarms: Swarm[] = this.unruly.swarms;
   /** Cars that have been told about because glue holds them. */
@@ -53,7 +56,7 @@ export class Tricks implements System {
   private leaks: { item: Item; left: number; owed: number }[] = [];
 
   init(ctx: GameContext): void {
-    this.boarding.init(ctx); this.pellets.init(ctx); this.tethers.init(ctx);
+    this.boarding.init(ctx); this.pellets.init(ctx); this.tethers.init(ctx); this.drags.init(ctx);
     this.pellets.onSpread = (kind, at) => {
       // They take the grip off tyres one by one, but people see all of them at once.
       if (kind === 'egg' || kind === 'bill') return;
@@ -132,6 +135,7 @@ export class Tricks implements System {
     for (const v of ctx.vehicles) this.tyres(ctx, v, dt);
     this.sheets.lift();
     this.boarding.postStep(ctx, dt);
+    this.drags.postStep(ctx, dt);
     this.sheets.step(ctx, dt);
     this.pellets.step(ctx, dt);
     this.tethers.postStep(ctx, dt);
@@ -179,7 +183,7 @@ export class Tricks implements System {
   }
 
   clear(ctx: GameContext): void {
-    this.unruly.clear(); this.boarding.clear(); this.pellets.clear(); this.tethers.clear(); this.sheets.clear(); this.glued.clear();
+    this.unruly.clear(); this.boarding.clear(); this.pellets.clear(); this.tethers.clear(); this.sheets.clear(); this.drags.clear(); this.glued.clear();
     this.slicks.length = this.leaks.length = 0;
     for (const v of ctx.vehicles) for (const w of v.wheels) { w.hold = 1; w.flat = 0; w.tack = 0; }
   }

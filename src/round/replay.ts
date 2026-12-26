@@ -204,10 +204,26 @@ function folly(a: Antic, tape: Tape, sun: Vector3): Angle {
   };
 }
 
+/** A camera on the bumper, just above the road, looks at what the car drags along under it. */
+function scrape(a: Antic, tape: Tape, sun: Vector3): Angle {
+  const { car, item } = a, s = car.spec, aim = new Vector3(), side = car.forward.z * sun.x - car.forward.x * sun.z > 0 ? 1 : -1;
+  return {
+    name: 'Along for the ride', shows: 'drag', car, item, placed: 'stuck to the bumper', rides: true, from: Math.max(tape.first(a.t), a.t - 0.5), to: Math.min(tape.end, a.to), pace: around(a.t, 0.8, 0.3, 0.05, 0.3),
+    look(t, dt, out) {
+      const k = smooth((t - a.t) / 3);
+      car.toWorld(side * (s.width / 2 + 1.5 - 0.3 * k), 0.62, s.length / 2 + 2.3 - 1.5 * k, out.pos);
+      out.pos.y = Math.max(0.35, out.pos.y);
+      car.toWorld(0, 0.45, s.length / 2 - 0.1, A);
+      if (item && t > a.t && tape.spot(item, t)) A.lerp(item.position, 0.55);
+      aim.lerp(A, follow(dt, 10)); out.look.copy(aim); out.fov = 56;
+    },
+  };
+}
+
 /** The angles worth showing, in order. */
 export function planReplay(i: Incident, tape: Tape, people: Eyes, sun: Vector3): Angle[] {
   const { strike: s, smashes } = i, out: Angle[] = [];
-  const antics = (i.antics ?? []).map((a) => folly(a, tape, sun));
+  const antics = (i.antics ?? []).map((a) => (a.kind === 'drag' ? scrape : folly)(a, tape, sun));
   if (i.quiet) return antics.filter((a) => a.to - a.from > 0.6);
   // No ride down with a thing that had been lying there for a while.
   if (s.item && s.t - s.thrown < 5 && tape.spot(s.item, s.t - 0.1)) out.push(falling(s, tape));
