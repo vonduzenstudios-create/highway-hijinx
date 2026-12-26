@@ -5,6 +5,7 @@ import {
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { buildBody, buildShade, LODS, type BodyGeometry } from './bodyMesh';
 import { quality } from '../graphics/quality';
+import { canSimplify } from '../graphics/simple';
 import { AIR, air } from '../weather/air';
 import { DENTS, makeCarMaterials, makeNodeTexture, MAX_VEHICLES, PARTS_AT, ROW, SPLATS, STATE, type CarMaterials } from './carMaterial';
 import { shiftX, shiftY } from '../world/bend';
@@ -68,7 +69,7 @@ export class FleetRenderer {
       topline(s, 0); // makes the outline that flying splinters bounce off, or the first of them would wait for it
       this.looks.set(lookOf(s), { clean: look('clean'), worn: look('worn') });
     }
-    const rubber = new MeshStandardMaterial({ color: 0x121213, roughness: 0.92 }), alloy = new MeshStandardMaterial({ color: 0xa9adb2, roughness: 0.32, metalness: 0.9 });
+    const rubber = canSimplify(new MeshStandardMaterial({ color: 0x121213, roughness: 0.92 })), alloy = canSimplify(new MeshStandardMaterial({ color: 0xa9adb2, roughness: 0.32, metalness: 0.9 }));
     const wheel = (g: BufferGeometry, m: MeshStandardMaterial) => { const w = new InstancedMesh(g, m, WHEELS); w.frustumCulled = false; w.receiveShadow = true; w.count = 0; this.group.add(w); return w; };
     const plain = tyreGeometry(14, true);
     this.wheels = [[wheel(tyreGeometry(), rubber), wheel(rimGeometry(), alloy)], [wheel(plain, rubber), wheel(new CylinderGeometry(0.66, 0.66, 0.4, 12).rotateZ(-Math.PI / 2), alloy)], [wheel(new CylinderGeometry(0.98, 0.98, 0.6, 14).rotateZ(-Math.PI / 2), rubber)],

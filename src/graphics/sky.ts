@@ -11,8 +11,8 @@ export const HAZE = /* glsl */ `
 ${AIR_GLSL}
 #define HH_SUN ${vec(SUN)}
 vec3 hhHaze(vec3 d) {
-  float s = max(0., dot(d, HH_SUN));
-  return vec3(${inAir('haze')}, hhAir[1], hhAir[2]) * (.82 + .25 * s) + vec3(${inAir('glare')}, hhAir[4], hhAir[5]) * (.12 * s * s * s + .5 * pow(s, 24.));
+  float s = max(0., dot(d, HH_SUN)), s8 = s * s; s8 *= s8; s8 *= s8;
+  return vec3(${inAir('haze')}, hhAir[1], hhAir[2]) * (.82 + .25 * s) + vec3(${inAir('glare')}, hhAir[4], hhAir[5]) * (.12 * s * s * s + .5 * s8 * s8 * s8);
 }`;
 
 /** The photographed sky: `tint` and `power` make a night or a storm of it, `glow` is the light of its sun or moon, whose disc that can be left out when the sky is used as a light source. */
