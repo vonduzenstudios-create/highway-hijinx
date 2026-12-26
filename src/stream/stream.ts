@@ -40,10 +40,13 @@ interface Ware { id: string; name: string; price?: number }
 
 /** Seconds: how long a request stands, how long a throw may take to count, how long a donation stays up. */
 const STANDS = 45, FLIES = 10, SHOWS = 5;
-/** Seconds after which a throw that did nothing is a miss. What hangs on a chain swings back and gets another chance. */
-const MISSED = 4.5, SWINGS = 12;
+/** Seconds after which a throw that did nothing is a miss. What hangs on a chain swings back, and what lies in wait on the road needs somebody to come along. */
+const MISSED = 4.5, WAITS = 20;
+const patience = (d: ItemDef): number => (d.tether?.kind === 'chain' || d.oil || d.glue || d.rollers || d.spikes || d.hull || d.scatter?.kind === 'bill' ? WAITS : MISSED);
 /** So many small things on cars, golf balls or eggs, are worth another word. */
 const DOZENS = 15;
+/** So many bank notes picked up, too. */
+const WAD = 25;
 /** Most parcels promised in one evening, and most offers while he shops. */
 const PARCELS = 2, DEALS = 3;
 /** Seconds that an offer in the store stands, and that news of a clip stays up. */
@@ -75,6 +78,10 @@ export const audience = (followers: number, hype: number): number => (4 + 0.35 *
 const flutter = (t: number): number => 0.045 * (1 - Math.cos(t * 0.83)) * (0.75 + 0.25 * Math.sin(t * 2.1));
 /** What it is worth when a thing goes through the glass, by what becomes of it. */
 const GUEST: Record<GameEvents['itemBoarded']['how'], number> = { stuck: 0.04, clings: 0.05, inside: 0.06, through: 0.07, lap: 0.1 };
+/** What nobody wants to miss: all other talk stops for it, or it drowns in what they say about the pile-up. */
+const RARE: ReadonlySet<Topic> = new Set<Topic>(['scramble', 'shoes', 'lap', 'slimed', 'ghost', 'yanked']);
+/** The bright green of slime, which deserves words of its own. */
+const slimy = (color: number): boolean => { const r = color >> 16, g = (color >> 8) & 255, b = color & 255; return g > 150 && g > 1.6 * r && g > 1.6 * b; };
 /** The topic for each of his cameras. */
 const CAMERAS: Record<Footage, Topic> = { fall: 'camFall', seat: 'camSeat', verge: 'camVerge', smash: 'camSmash', wall: 'camWall', bag: 'camBag', flight: 'camFlight', fire: 'camFire', money: 'camMoney', shoes: 'camShoes', drag: 'camDrag' };
 /** Whole dollars as people give them: small sums exact, larger ones round. */
@@ -187,6 +194,8 @@ export class Stream implements System {
   private flown: { item: ItemDef; at: number; hit: boolean } | null = null;
   /** Small things on cars since the last throw. */
   private pelted = 0;
+  /** Bank notes picked up since then. */
+  private grabbed = 0;
   /** The thing asked for, once it has left his hands. */
   private tried = -Infinity;
 
@@ -213,7 +222,7 @@ export class Stream implements System {
     e.on('home', ({ part, first }) => { if (this.phase === 'home' && part) this.part(part, !!first); });
     on('itemThrown', ({ item }) => {
       if (this.phase !== 'play') return;
-      this.flown = { item: item.def, at: this.clock, hit: false }; this.quiet = 0; this.pelted = 0;
+      this.flown = { item: item.def, at: this.clock, hit: false }; this.quiet = 0; this.pelted = this.grabbed = 0;
       this.react('throw', 1, { item: plain(item.def) });
       if (this.request?.item?.id === item.def.id) this.tried = this.clock;
       this.dares.thrown(item.def);
@@ -237,7 +246,8 @@ export class Stream implements System {
     on('tyreBurst', () => { this.thrill(0.02, 'crash'); this.react('tyre', 1); this.landed(); });
     on('itemBroke', ({ item }) => { if (item.def.trick === 'bees') { this.react('bees', 3); this.landed(); } });
     on('itemBoarded', ({ item, vehicle, how }) => {
-      if (vehicle.pilot !== 'player') this.feat(GUEST[how], 'aboard', how, how === 'lap' ? 4 : 3, { item: plain(item.def), car: called(vehicle) });
+      const topic = item.def.cloth && how === 'clings' ? 'ghost' : how;
+      if (vehicle.pilot !== 'player') this.feat(GUEST[how], 'aboard', topic, how === 'lap' ? 4 : 3, { item: plain(item.def), car: called(vehicle) });
     });
     on('pelletHit', ({ kind, vehicle }) => {
       if (!vehicle || vehicle.pilot === 'player' || kind === 'bill') return;
@@ -250,6 +260,14 @@ export class Stream implements System {
     on('itemHooked', ({ vehicle }) => this.feat(0.08, 'big', 'hooked', 3, { car: called(vehicle) }));
     on('tetherPulled', ({ kind }) => { if (kind === 'bungee') this.feat(0.06, 'big', 'yanked', 4); });
     on('tetherSnapped', () => this.feat(0.03, 'crash', 'snapped', 3));
+    on('cashGrabbed', ({ count }) => {
+      const was = this.grabbed, n = (this.grabbed += count);
+      if (!was) this.feat(0.08, 'scramble', 'scramble', 4);
+      else if (Math.floor(n / WAD) > Math.floor(was / WAD)) this.feat(0.03, 'scramble', 'wad', 3, { n: String(n) });
+    });
+    on('carGlued', ({ vehicle }) => { if (vehicle.pilot !== 'player') this.feat(0.03, 'crash', 'glued', 2, { car: called(vehicle) }); });
+    on('personGlued', () => this.feat(0.06, 'big', 'shoes', 3));
+    on('personDaubed', ({ color }) => this.feat(0.04, 'big', slimy(color) ? 'slimed' : 'daubed', 3));
     on('rocketFired', () => this.feat(0.006, 'fire', 'rockets', 3));
     on('itemVents', ({ what }) => this.feat(0.03, 'crash', what, 3));
     on('airbagHitFace', ({ glasses }) => { if (glasses) this.react('glasses', 2); });
@@ -391,9 +409,13 @@ export class Stream implements System {
     this.landed();
   }
 
+  /** What was asked for is on its way, or lies in wait. */
+  private get flying(): boolean { const d = this.request?.item; return !!d && this.clock - this.tried < Math.max(FLIES, patience(d)); }
+
   /** A thing did what people hoped it would. `mine`: it was the one he threw last. */
   private feat(much: number, cause: Cause, topic: Topic, most: number, words?: Words, mine = true): void {
     if (this.phase !== 'play' && this.phase !== 'aftermath') return;
+    if (RARE.has(topic)) this.hush(topic);
     this.thrill(much, cause); this.react(topic, most, words);
     if (mine) this.landed();
   }
@@ -401,7 +423,7 @@ export class Stream implements System {
   /** Something came of the last throw, if only by way of fright or oil. */
   private landed(): void {
     if (this.flown) this.flown.hit = true;
-    if (this.request?.item && this.clock - this.tried < FLIES) this.fill();
+    if (this.request?.item && this.flying) this.fill();
   }
 
   /** Something worth watching happened. All that happens in one good round comes to about 1. */
@@ -739,9 +761,9 @@ export class Stream implements System {
   private playing(dt: number): void {
     const { flown, request: r } = this;
     this.quiet += dt;
-    if (flown && !flown.hit && this.clock - flown.at > (flown.item.tether?.kind === 'chain' ? SWINGS : MISSED)) { this.flown = null; this.hype *= 0.7; this.react('miss', 3, { item: plain(flown.item) }); }
+    if (flown && !flown.hit && this.clock - flown.at > patience(flown.item)) { this.flown = null; this.hype *= 0.7; this.react('miss', 3, { item: plain(flown.item) }); }
     if (r) {
-      const flying = this.clock - this.tried < FLIES, was = Math.ceil(r.left);
+      const { flying } = this, was = Math.ceil(r.left);
       if (!flying) r.left -= dt;
       if (Math.ceil(r.left) !== was) this.changes++;
       if (r.left <= 0) this.drop(`Too late. ${r.from} kept the $${r.bonus}`);
@@ -797,7 +819,8 @@ export class Stream implements System {
     if (queue.length && queue[0].at <= now) { this.write(queue.shift()!.line); return; }
     if (queue.length || now - this.spoke < gap * 2.2 + 3 * (1 - this.hype)) return;
     if (this.scene === 'bridge') {
-      if (this.flown || this.hype > 0.3) { this.spoke = now; return; }
+      // They hold their breath while something is in the air.
+      if ((this.flown && !this.flown.hit && this.clock - this.flown.at < MISSED) || this.hype > 0.3) { this.spoke = now; return; }
       this.write(this.lines(this.quiet > 25 && this.dice() < 0.5 ? 'boring' : 'idle', 1, { n: String(this.followers) })[0]);
     } else this.write(this.lines(SCENES[this.scene].talk, 1, { n: String(this.followers) })[0]);
   }
