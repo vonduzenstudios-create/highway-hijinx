@@ -7,6 +7,7 @@ import { box, dark, gloss, group, label, lathe, mesh, once, paint, rod, std, ste
 
 /** Several meshes that stay together when the thing breaks up, and what they weigh. */
 const piece = (kg: number, ...o: Object3D[]) => { const g = group(...o); g.userData.whole = true; g.userData.kg = kg; return g; };
+const called = <T extends Object3D>(name: string, o: T): T => { o.name = name; return o; };
 const at = <T extends Object3D>(o: T, x: number, y: number, z: number, rx = 0, ry = 0, rz = 0): T => { o.position.set(x, y, z); o.rotation.set(rx, ry, rz); return o; };
 const place = (g: BufferGeometry, x: number, y: number, z: number) => g.translate(x, y, z);
 /** A limb: a round bar whose thickness changes along the way, oval across. */
@@ -67,7 +68,7 @@ export function portaPotty(): Object3D {
   lid.computeVertexNormals();
   g.add(back, left, right, at(door, 0, -0.02, D / 2 + 0.01), at(frame, 0, y, D / 2));
   g.add(at(piece(7, mesh(lid, white)), 0, H / 2 - 0.05, 0), at(piece(16, mesh(box(W + 0.06, 0.1, D + 0.06, 0.02, 2), slopTank()), mesh(weld([place(box(0.12, 0.08, D + 0.1, 0.01, 1), -0.4, -0.07, 0), place(box(0.12, 0.08, D + 0.1, 0.01, 1), 0.4, -0.07, 0)]), dark())), 0, -H / 2 + 0.1, 0));
-  const tank = piece(8, mesh(box(1, 0.42, 0.5, 0.03, 3), inner), mesh(new TorusGeometry(0.17, 0.028, 8, 28).rotateX(Math.PI / 2).scale(1, 0.6, 1.15), dark(), 0, 0.225), mesh(new CylinderGeometry(0.15, 0.15, 0.004, 24), std(0x0c3f63, 0.15), 0, 0.213));
+  const tank = piece(110, mesh(box(1, 0.42, 0.5, 0.03, 3), inner), mesh(new TorusGeometry(0.17, 0.028, 8, 28).rotateX(Math.PI / 2).scale(1, 0.6, 1.15), dark(), 0, 0.225), mesh(new CylinderGeometry(0.15, 0.15, 0.004, 24), std(0x0c3f63, 0.15), 0, 0.213));
   g.add(at(tank, 0, -H / 2 + 0.36, -0.26), at(piece(0.6, mesh(new CylinderGeometry(0.06, 0.06, 0.1, 18).rotateZ(Math.PI / 2), std(0xf4f3ee, 0.95))), 0.44, -0.2, -0.05));
   return g;
 }
@@ -107,13 +108,13 @@ export function piano(): Object3D {
   const W = 1.48, H = 1.2, black = gloss(0x0b0a0a, 0.12, 1), iron = std(0x9c7a35, 0.42, 0.8), wood = std(0x8a5c33, 0.75), felt = std(0x7c1c20, 0.95), ivory = gloss(0xf3efe2, 0.25, 0.7), g = new Group();
   const slab = (kg: number, w: number, h: number, d: number, x: number, y: number, z: number) => at(piece(kg, mesh(box(w, h, d, 0.008, 2), black)), x, y, z);
   for (const s of [-1, 1]) g.add(slab(14, 0.04, H, 0.36, s * (W / 2 - 0.02), 0, -0.1), slab(6, 0.06, 0.12, 0.26, s * (W / 2 - 0.03), 0.02, 0.15), slab(3, 0.05, 0.56, 0.05, s * (W / 2 - 0.05), -0.32, 0.25));
-  g.add(slab(9, W, 0.03, 0.4, 0, H / 2 + 0.01, -0.09), slab(8, W - 0.09, 0.42, 0.022, 0, 0.34, 0.06), slab(9, W - 0.09, 0.5, 0.022, 0, -0.31, 0.06), slab(12, W - 0.08, 0.08, 0.36, 0, -H / 2 + 0.04, -0.09), slab(13, W - 0.04, 0.05, 0.28, 0, -0.045, 0.15));
+  g.add(called('lid', slab(9, W, 0.03, 0.4, 0, H / 2 + 0.01, -0.09)), called('front', slab(8, W - 0.09, 0.42, 0.022, 0, 0.34, 0.06)), slab(9, W - 0.09, 0.5, 0.022, 0, -0.31, 0.06), slab(12, W - 0.08, 0.08, 0.36, 0, -H / 2 + 0.04, -0.09), slab(13, W - 0.04, 0.05, 0.28, 0, -0.045, 0.15));
   // The iron frame with its strings, on the soundboard.
   const bars: BufferGeometry[] = [place(box(W - 0.12, 0.07, 0.03, 0.006, 1), 0, 0.5, 0), place(box(W - 0.12, 0.09, 0.03, 0.006, 1), 0, -0.48, 0)], wires: BufferGeometry[] = [];
   for (const x of [-0.66, -0.3, 0.12, 0.45, 0.66]) bars.push(place(box(0.045, 1, 0.035, 0.006, 1), x, 0, 0));
   for (let i = 0; i < 44; i++) { const x = -0.63 + (i / 43) * 1.26, bass = i < 14; wires.push(rod([x, 0.48, 0.022 + (bass ? 0.014 : 0)], [x + (bass ? 0.3 : -0.06), -0.45 + (bass ? 0 : 0.3 * (i / 43)), 0.022 + (bass ? 0.014 : 0)], bass ? 0.0028 : 0.0014)); }
   const pins = Array.from({ length: 44 }, (_, i) => place(new CylinderGeometry(0.0035, 0.0035, 0.03, 5).rotateX(Math.PI / 2), -0.63 + (i / 43) * 1.26, 0.5 + 0.018 * ((i % 3) - 1), 0.022));
-  g.add(at(piece(104, mesh(weld(bars), iron), mesh(weld([...wires, ...pins]), steel()), mesh(box(W - 0.1, H - 0.12, 0.014, 0.004, 1), wood, 0, 0, -0.03)), 0, 0, -0.2));
+  g.add(at(piece(200, mesh(weld(bars), iron), mesh(weld([...wires, ...pins]), steel()), mesh(box(W - 0.1, H - 0.12, 0.014, 0.004, 1), wood, 0, 0, -0.03)), 0, 0, -0.2));
   // Hammers on their rail.
   const heads = Array.from({ length: 40 }, (_, i) => [rod([-0.62 + i * 0.0318, 0, 0.02], [-0.62 + i * 0.0318, 0.12, -0.02], 0.0035), place(box(0.014, 0.022, 0.05, 0.004, 1), -0.62 + i * 0.0318, 0.13, -0.03)]);
   g.add(at(piece(5, mesh(weld([...heads.map((q) => q[0]), place(box(1.3, 0.03, 0.03, 0.004, 1), 0, 0, 0.02)]), wood), mesh(weld(heads.map((q) => q[1])), felt)), 0, 0.12, -0.07));

@@ -29,6 +29,11 @@ export const nodeIndex = (i: number, j: number, k: number) => i + NX * (j + NY *
 
 /** Strength of the first half metre at each end, relative to the structure behind it. */
 const TIP = 0.4;
+/**
+ * Roof and bonnet against the frame below them. A roof holds about four times the weight of its car before it comes
+ * down onto people, which a piano from a bridge goes far beyond. A bonnet is a lid of thin sheet: only the engine stops things.
+ */
+const ROOF = 0.5, LID = 0.6;
 /** Most cross sections a frame may have. */
 const MOST = 18;
 
@@ -86,10 +91,11 @@ function build(s: VehicleSpec): Lattice {
     const inCabin = cabin(z), upper = a[1] + b[1] >= 3;
     let f = inCabin ? 3.4 : Math.abs(z - s.frontAxle) < 0.35 ? 1.5 : 1;
     // Above the belt a car is mostly glass and thin pillars.
-    if (inCabin && upper) f = 1.3;
+    if (inCabin && upper) f = ROOF;
     // Bumper cover, grille and lamps give way first; the rails behind them take the real loads.
     const tip = Math.min(a[2], b[2]) >= nz - 2 || (Math.max(a[2], b[2]) <= 1 && !(s.truck && s.hitch));
     if (!inCabin) f *= tip ? TIP : 1.3;
+    if (!inCabin && z > s.cowl && upper) f *= LID;
     const inner = (i: number) => i > 0 && i < NX - 1;
     if (inCabin && a[1] !== b[1] && upper && (inner(a[0]) || inner(b[0]))) f = 0.12;
     beams.push({ a: qa, b: qb, yield: base * f * scale });

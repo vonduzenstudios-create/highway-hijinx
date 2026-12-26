@@ -56,7 +56,7 @@ export interface ItemDef {
   level?: boolean;
   /** Low and as grey as the road: drivers make it out only from this close, metres. */
   seenFrom?: number;
-  /** Impulse (N·s) in one step that breaks it apart. Omit for unbreakable. */
+  /** Impulse (N·s) that breaks it apart: in one step, from 30 kg on of a quarter of a second. Omit for unbreakable. */
   breakAt?: number;
   /** Real pieces: cut the model into `count` shards, or let its `parts` fly. */
   breaks?: { how: 'shatter' | 'parts'; count: number; inside: () => Material };
@@ -150,20 +150,20 @@ export const CATALOG: ItemDef[] = [
   },
   { ...wheelDef(0.33), id: 'tyre', name: 'Spare tyre', price: 80, kind: 'flying', pitch: 'All-season grip. Rolls a surprisingly long way when nobody is holding it. No returns once airborne.' },
   {
-    id: 'washing-machine', name: 'Washing machine', price: 420, kind: 'heavy', bulky: 'box', pitch: 'Eight programs, including Spin. Delivery to the curb, or past it.', mass: 64, size: 0.36, spheres: corners(0.3, 0.43, 0.3, 0.07).concat([[0, 0, 0, 0.225]]), crush: 26000, sharpness: 1.3,
+    id: 'washing-machine', name: 'Washing machine', price: 420, kind: 'heavy', bulky: 'box', pitch: 'Eight programs, including Spin. Delivery to the curb, or past it.', mass: 84, size: 0.36, spheres: corners(0.3, 0.43, 0.3, 0.07).concat([[0, 0, 0, 0.225]]), crush: 26000, sharpness: 1.3,
     friction: 0.6, restitution: 0.03, sound: 'tin', sheds: [{ part: 'lid', mass: 3 }, { part: 'door', mass: 3.5 }, { part: 'back', mass: 1.5 }, { part: 'knob', mass: 0.1 }], build: M.washingMachine,
   },
   {
-    id: 'toilet', name: 'Toilet', price: 140, kind: 'heavy', pitch: 'Genuine vitreous china with a soft-close lid. The landing is up to you.', mass: 26, size: 0.28, spheres: corners(0.19, 0.38, 0.29, 0.1).concat([[0, 0, 0, 0.16]]), sharpness: 1.5, friction: 0.45, restitution: 0.04, sound: 'ceramic',
-    breakAt: 110, breaks: { how: 'shatter', count: 22, inside: M.china }, pieces: { color: 0xf0ede4, count: 90, size: 0.018 }, spill: { kind: 'water', color: 0x2a2f33, litres: 2 }, build: M.toilet,
+    id: 'toilet', name: 'Toilet', price: 140, kind: 'heavy', pitch: 'Genuine vitreous china with a soft-close lid. The landing is up to you.', mass: 40, size: 0.28, spheres: corners(0.19, 0.38, 0.29, 0.1).concat([[0, 0, 0, 0.16]]), sharpness: 1.5, friction: 0.45, restitution: 0.04, sound: 'ceramic',
+    breakAt: 170, breaks: { how: 'shatter', count: 22, inside: M.china }, pieces: { color: 0xf0ede4, count: 90, size: 0.018 }, spill: { kind: 'water', color: 0x2a2f33, litres: 2 }, build: M.toilet,
   },
   {
     id: 'paint-can', name: 'Paint can', price: 32, kind: 'messy', pitch: 'One coat covers everything. We do mean everything.', mass: 6.8, size: 0.1, spheres: corners(0.085, 0.096, 0.085, 0.032).concat([[0, 0, 0, 0.064]]), crush: 6500, sharpness: 1.4, friction: 0.4, restitution: 0.05, sound: 'tin',
     sheds: [{ part: 'lid', mass: 0.15 }, { part: 'handle', mass: 0.1 }], breakAt: 38, spill: { kind: 'paint', color: 0x0f5fc4, litres: 5 }, build: () => M.paintCan(0x0f5fc4),
   },
   {
-    id: 'television', name: 'Old TV', price: 35, kind: 'heavy', pitch: 'Vintage tube set, 40 channels, slight implosion risk.', mass: 24, size: 0.26, spheres: corners(0.31, 0.23, 0.22, 0.09).concat([[0, 0, 0, 0.18]]), sharpness: 1.3, friction: 0.55, restitution: 0.03, sound: 'glass',
-    breakAt: 105, bursts: true, breaks: { how: 'shatter', count: 18, inside: M.plasticInside }, pieces: { color: 0x24302b, count: 80, size: 0.016 }, build: M.television,
+    id: 'television', name: 'Old TV', price: 35, kind: 'heavy', pitch: 'Vintage tube set, 40 channels, slight implosion risk.', mass: 38, size: 0.26, spheres: corners(0.31, 0.23, 0.22, 0.09).concat([[0, 0, 0, 0.18]]), sharpness: 1.3, friction: 0.55, restitution: 0.03, sound: 'glass',
+    breakAt: 165, bursts: true, breaks: { how: 'shatter', count: 18, inside: M.plasticInside }, pieces: { color: 0x24302b, count: 80, size: 0.016 }, build: M.television,
   },
   {
     id: 'flour', name: 'Bag of flour', price: 12, kind: 'messy', starter: 1, pitch: 'Ten kilos of plain flour. Bakes 14 loaves or one very sudden snowstorm.', mass: 10, size: 0.18, spheres: corners(0.14, 0.21, 0.08, 0.05).concat([[0, 0, 0, 0.06]]), crush: 1500, sharpness: 0.4, friction: 0.7, restitution: 0.01, sound: 'soft',
@@ -176,8 +176,8 @@ export const CATALOG: ItemDef[] = [
     id: 'anvil', name: 'Anvil', price: 260, kind: 'heavy', pitch: 'Hand-forged, as seen in cartoons. Falls exactly the way you remember.', mass: 75, size: 0.14, spheres: corners(0.09, 0.145, 0.2, 0.05).concat([[0, 0, 0, 0.07]]), sharpness: 2.2, friction: 0.5, restitution: 0.06, sound: 'steel', build: M.anvil,
   },
   {
-    id: 'safe', name: 'Safe', price: 480, kind: 'heavy', bulky: 'box', pitch: 'Fireproof, burglar-proof, and now being tested against hatchbacks.', mass: 95, size: 0.3, spheres: corners(0.25, 0.29, 0.24, 0.06).concat([[0, 0, 0, 0.2]]), crush: 160000, sharpness: 1.8, friction: 0.5, restitution: 0.04, sound: 'steel',
-    sheds: [{ part: 'door', mass: 16 }], build: M.safe,
+    id: 'safe', name: 'Safe', price: 480, kind: 'heavy', bulky: 'box', pitch: 'Fireproof, burglar-proof, and now being tested against hatchbacks.', mass: 300, size: 0.3, spheres: corners(0.25, 0.29, 0.24, 0.06).concat([[0, 0, 0, 0.2]]), crush: 500000, sharpness: 1.8, friction: 0.9, restitution: 0.04, sound: 'steel',
+    sheds: [{ part: 'door', mass: 48 }], build: M.safe,
   },
   {
     id: 'ramp', name: 'Skate ramp', price: 350, kind: 'flying', bulky: 'odd', pitch: 'Aluminum funbox for skateboards up to two tons. Clears a sedan by several car lengths.', mass: 120, size: 0.5, held: 1.9, ...slopes(RAMP), level: true, seenFrom: 10, sharpness: 0.35, friction: 1.4, restitution: 0.04, sound: 'steel', build: () => M.skateRamp(RAMP),
@@ -195,7 +195,7 @@ export const CATALOG: ItemDef[] = [
     breakAt: 95, breaks: { how: 'parts', count: 12, inside: M.clay }, pieces: { color: 0xa9824f, count: 40, size: 0.025 }, build: M.pallet,
   },
   {
-    id: 'sofa', name: 'Sofa', price: 290, kind: 'heavy', bulky: 'odd', pitch: 'Seats three, or briefly one windshield. Stain-resistant.', mass: 42, size: 0.5, spheres: corners(0.77, 0.37, 0.38, 0.12).concat([[0, 0, 0, 0.277]]), crush: 3800, sharpness: 0.5, friction: 0.85, restitution: 0.02, sound: 'wood',
+    id: 'sofa', name: 'Sofa', price: 290, kind: 'heavy', bulky: 'odd', pitch: 'Seats three, or briefly one windshield. Stain-resistant.', mass: 60, size: 0.5, spheres: corners(0.77, 0.37, 0.38, 0.12).concat([[0, 0, 0, 0.277]]), crush: 3800, sharpness: 0.5, friction: 0.85, restitution: 0.02, sound: 'wood',
     sheds: [{ part: 'cushionL', mass: 2 }, { part: 'cushionR', mass: 2 }], build: M.sofa,
   },
   {
@@ -213,14 +213,14 @@ export const CATALOG: ItemDef[] = [
   { id: 'cone', name: 'Traffic cone', price: 18, kind: 'scary', pitch: 'Makes any stretch of road look official.', mass: 3.4, size: 0.2, spheres: [...corners(0.19, 0.04, 0.19, 0.035).map(([x, y, z, r]) => [x, y - 0.13, z, r] as Sphere), [0, 0.5, 0, 0.03], [0.02, 0.54, 0, 0.03]], sharpness: 0.4, friction: 0.8, restitution: 0.3, sound: 'rubber', build: M.cone },
   // The ones below do something of their own once they land: see tricks.ts.
   {
-    id: 'oil-drum', name: 'Oil drum', price: 160, kind: 'slippery', bulky: 'box', pitch: 'Fifty-five gallons of Slippo, for axles, hinges and all four lanes. Slightly dented, very slightly leaking.', mass: 72, size: 0.32,
-    spheres: barrel(0.295, 0.43, 0.075, 8, 3), crush: 15000, sharpness: 1.1, friction: 0.5, restitution: 0.06, sound: 'tin', breakAt: 260, oil: 45, spill: { kind: 'oil', color: 0x0d0a06, litres: 9 },
+    id: 'oil-drum', name: 'Oil drum', price: 160, kind: 'slippery', bulky: 'box', pitch: 'Fifty-five gallons of Slippo, for axles, hinges and all four lanes. Slightly dented, very slightly leaking.', mass: 190, size: 0.32,
+    spheres: barrel(0.295, 0.43, 0.075, 8, 3), crush: 40000, sharpness: 1.1, friction: 0.5, restitution: 0.06, sound: 'tin', breakAt: 690, oil: 45, spill: { kind: 'oil', color: 0x0d0a06, litres: 9 },
     sheds: [{ part: 'lid', mass: 2 }], build: P.oilDrum,
   },
   {
-    id: 'porta-potty', name: 'Porta-potty', price: 380, kind: 'messy', bulky: 'odd', pitch: 'The Throne Zone deluxe, ex-festival, never emptied. We are not allowed to ship it by air.', mass: 92, size: 0.55, held: 1.5,
+    id: 'porta-potty', name: 'Porta-potty', price: 380, kind: 'messy', bulky: 'odd', pitch: 'The Throne Zone deluxe, ex-festival, never emptied. We are not allowed to ship it by air.', mass: 230, size: 0.55, held: 1.5,
     spheres: corners(0.56, 1.1, 0.56, 0.13).concat([-0.55, 0, 0.55].flatMap((y) => [[0.43, y, 0, 0.12], [-0.43, y, 0, 0.12], [0, y, 0.43, 0.12], [0, y, -0.43, 0.12]] as Sphere[])), sharpness: 0.7, friction: 0.5, restitution: 0.04, sound: 'tin',
-    breakAt: 330, breaks: { how: 'parts', count: 10, inside: M.clay }, pieces: { color: 0x1f6f9c, count: 70, size: 0.03 }, spill: { kind: 'juice', color: 0x0b4a78, litres: 45, reach: 5.5 }, build: P.portaPotty,
+    breakAt: 2600, breaks: { how: 'parts', count: 10, inside: M.clay }, pieces: { color: 0x1f6f9c, count: 70, size: 0.03 }, spill: { kind: 'juice', color: 0x0b4a78, litres: 45, reach: 5.5 }, build: P.portaPotty,
   },
   {
     id: 'spike-strip', name: 'Spike strip', price: 130, kind: 'slippery', pitch: 'Unrolls in a second, deflates in half of one. Police surplus, which is how we know they are missing it.', mass: 11, size: 0.3, held: 1.35,
@@ -237,9 +237,9 @@ export const CATALOG: ItemDef[] = [
     spheres: ball(0.9).concat([[0.5, 0, 0, 0.4], [-0.5, 0, 0, 0.4], [0, 0.5, 0, 0.4], [0, -0.5, 0, 0.4], [0, 0, 0.5, 0.4], [0, 0, -0.5, 0.4]]), sharpness: 0.05, friction: 0.7, restitution: 0.72, sound: 'balloon', air: 1.2, alarm: 0.2, build: P.beachBall,
   },
   {
-    id: 'piano', name: 'Upright piano', price: 640, kind: 'heavy', bulky: 'box', pitch: 'Plays all 88 notes. From this height, at once. Buyer arranges transport, gravity does the rest.', mass: 230, size: 0.6, held: 1.05,
+    id: 'piano', name: 'Upright piano', price: 640, kind: 'heavy', bulky: 'box', pitch: 'Plays all 88 notes. From this height, at once. Buyer arranges transport, gravity does the rest.', mass: 340, size: 0.6, held: 1.05,
     spheres: corners(0.74, 0.61, 0.29, 0.11).concat([[0.37, 0.5, -0.18, 0.11], [-0.37, 0.5, -0.18, 0.11], [0.37, -0.5, 0.18, 0.11], [-0.37, -0.5, 0.18, 0.11], [0, 0, 0, 0.27]]), sharpness: 1.2, friction: 0.5, restitution: 0.03, sound: 'piano',
-    breakAt: 900, breaks: { how: 'parts', count: 24, inside: M.clay }, pieces: { color: 0x6d4a2a, count: 90, size: 0.03 }, build: P.piano,
+    breakAt: 5300, sheds: [{ part: 'lid', mass: 10 }, { part: 'front', mass: 9 }], breaks: { how: 'parts', count: 24, inside: M.clay }, pieces: { color: 0x6d4a2a, count: 90, size: 0.03 }, build: P.piano,
   },
   {
     id: 'gas-cylinder', name: 'Gas cylinder', price: 210, kind: 'flying', pitch: 'Holds 200 bar until the valve snaps off. After that it holds nothing and goes everywhere.', mass: 38, size: 0.3,

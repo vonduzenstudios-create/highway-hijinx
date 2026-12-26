@@ -6,6 +6,7 @@ import { deform, paneAt } from './bend';
 import { Fires, type FireFrame } from './fire';
 import { Panel, Panels, type PanelFrame } from './panels';
 import { partCentre, placeHinge, strain, swing, tent, type Part } from './parts';
+import { engineSunk, jammed } from './ruin';
 import type { PartName } from './shape';
 import { Glass, Vehicle, type GlassPane } from './vehicle';
 
@@ -14,6 +15,8 @@ const P = new Vector3(), N = new Vector3(), L = new Vector3(), D = new Vector3()
 interface WreckFrame { panels: PanelFrame; fires: FireFrame }
 /** Highest fold in the player's own bonnet that still lets them see the road, metres. */
 const SEE_OVER = 0.05;
+/** What it takes to hole the radiator of a car from outside, and to break its engine, joules. A safe at 25 m/s has 60,000 left for the car, a cinder block 5,000. */
+const HOLES = 7000, KILLS = 20000;
 /** Windscreens cracked by hail, for each car and second at 25 m/s. */
 const HAILED = 0.0012;
 
@@ -27,6 +30,7 @@ export class DamageSystem implements System {
   private glassHealth = new WeakMap<Vehicle, Record<GlassPane, number>>();
   /** Body shape already looked at, so straight cars cost nothing. */
   private seen = new WeakMap<Vehicle, number>();
+  private worked = new WeakMap<Vehicle, number>();
 
   init(ctx: GameContext): void {
     this.fires.init(ctx);
@@ -84,16 +88,21 @@ export class DamageSystem implements System {
       if (v.driven || !v.wheels.length) continue;
       // The player's car takes a good deal more before it gives up, or a getaway would end at the first bump.
       const tough = v.pilot === 'player' ? 1.6 : 1;
+      if (this.worked.get(v) !== v.body.deformVersion) {
+        this.worked.set(v, v.body.deformVersion);
+        // Nor does crumpled metal ever hold the player's wheels fast, or there would be no driving on.
+        for (const w of v.wheels) if (w.attached) w.jam = Math.max(w.jam, v.pilot === 'player' ? 0.25 * jammed(v, w) : jammed(v, w));
+      }
       for (const w of v.wheels) if (w.attached && v.wheelBend(w) > 0.24 * tough) {
         w.attached = false;
         ctx.events.emit('wheelDetached', { vehicle: v, wheel: w });
       }
       if (v.spec.crewless) continue;
       // A push bumper is there to take knocks.
-      const crush = this.engineCrush(v) * (v.police ? 0.5 : 1);
-      if (crush > 0.1 * tough * tough && v.leak === Infinity) v.leak = 5 + ctx.random() * 15;
+      const guard = v.police ? 0.5 : 1, crush = this.engineCrush(v) * guard, down = (engineSunk(v) * guard) / (v.spec.truck ? 1.5 : 1);
+      if ((crush > 0.1 * tough * tough || down > 0.12 * tough) && v.leak === Infinity) v.leak = 5 + ctx.random() * 15;
       v.leak -= dt;
-      if (v.engineAlive && (crush > 0.3 * tough || v.leak < 0)) {
+      if (v.engineAlive && (crush > 0.3 * tough || down > 0.22 * tough || v.leak < 0)) {
         v.engineAlive = false;
         ctx.events.emit('engineDied', { vehicle: v });
         if (crush > 0.3 && ctx.random() < 0.3) this.fires.ignite(v, 1.5 + ctx.random() * 5);
@@ -116,6 +125,7 @@ export class DamageSystem implements System {
     if (item.aboard) return;
     v.toLocal(P, L);
     this.shake(ctx, v, c.impulse * item.def.sharpness);
+    this.strikeEngine(ctx, item, v, c);
     const pane = paneAt(v, L);
     if (pane) {
       if (pane === 'windshield' && c.impulse > 20) { v.glassHit.copy(L); v.glassHole = item.def.size * 0.9; } this.hurtGlass(ctx, v, pane, c.impulse * item.def.sharpness); return; }
@@ -128,6 +138,14 @@ export class DamageSystem implements System {
     if (depth > 0.2 && L.z > v.spec.length / 2 - 0.5 && !v.spec.crewless && !v.spec.rearEngine && v.leak === Infinity) v.leak = 8 + ctx.random() * 20;
     D.copy(N).negate().transformDirection(new4(v));
     v.addDent({ x: L.x, y: L.y, z: L.z, radius: item.def.size * 0.9 + 0.16, depth, dx: D.x, dy: D.y, dz: D.z });
+  }
+
+  /** Something heavy and hard on the bonnet or the grille goes on until it meets the engine. */
+  private strikeEngine(ctx: GameContext, item: Item, v: Vehicle, c: Contact): void {
+    const s = v.spec;
+    if (s.crewless || s.rearEngine || L.z < s.cowl - 0.1) return;
+    const blow = (0.5 * c.impulse * c.speed * Math.min(1, item.def.sharpness / 1.3)) / ((s.mass / 1480) * (v.pilot === 'player' ? 1.6 : 1) * (v.police ? 1.6 : 1));
+    if (blow > KILLS) v.leak = Math.min(v.leak, 0.1 + ctx.random() * 0.6); else if (blow > HOLES && v.leak === Infinity) v.leak = 4 + ctx.random() * 12;
   }
 
   private crash(ctx: GameContext, v: Vehicle, other: Vehicle | null, c: Contact): void {

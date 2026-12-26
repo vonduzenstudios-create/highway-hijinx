@@ -52,7 +52,8 @@ describe('things that go through the glass', () => {
       const p = r.place();
       expect(p.z, id).toBeGreaterThan(0.35); expect(covered(r.v), id).toBeGreaterThan(0.2);
       r.run(1);
-      expect(r.place().distanceTo(p), id).toBeLessThan(0.2);
+      // An anvil bends the frame under it on its way to rest.
+      expect(r.place().distanceTo(p), id).toBeLessThan(0.25);
       // The car carries it by itself.
       expect(r.ctx.physics.bodies.includes(r.item.body)).toBe(false);
     }

@@ -64,6 +64,19 @@ function spread({ v, n }: SoftBody): number {
   return Math.sqrt(most);
 }
 
+/** Share of its speed that a thing keeps when it comes back off a car, on top of its own `restitution`. */
+const REBOUND = 0.03;
+/** How far the middle of a body moves along a direction in this substep. */
+function drift({ x, xp, invMass, mass, n }: SoftBody, nx: number, ny: number, nz: number): number {
+  let sum = 0;
+  for (let i = 0, k = 0; i < n; i++, k += 3) sum += ((x[k] - xp[k]) * nx + (x[k + 1] - xp[k + 1]) * ny + (x[k + 2] - xp[k + 2]) * nz) / invMass[i];
+  return sum / mass;
+}
+/** Moves all of a body, so that it is faster along a direction from now on. */
+function nudge({ x }: SoftBody, by: number, nx: number, ny: number, nz: number): void {
+  for (let k = 0; k < x.length; k += 3) { x[k] += nx * by; x[k + 1] += ny * by; x[k + 2] += nz * by; }
+}
+
 export class PhysicsWorld {
   readonly bodies: SoftBody[] = [];
   readonly statics: StaticBox[] = [];
@@ -82,7 +95,9 @@ export class PhysicsWorld {
   private gs: GroundSample = { height: 0, friction: 0.7, material: 'asphalt' };
   private pairs: { a: SoftBody; b: SoftBody; list: Int32Array; count: number; skin: boolean; ramp: boolean }[] = [];
   private pool: Int32Array[] = [];
+  /** Which substep of the step this is, and seconds simulated before the step. */
   private now = 0;
+  private past = 0;
   private touches: Touch[] = [];
   private boxHits = new Map<SoftBody, StaticBox[]>();
 
@@ -122,6 +137,7 @@ export class PhysicsWorld {
       for (const b of rest) b.settle(H);
       for (const b of hard) b.rigidify();
     }
+    this.past += dt;
     for (const b of swift) b.collect();
     for (const j of held) if (apart(j) > j.slack) { this.joints.splice(this.joints.indexOf(j), 1); j.onBreak?.(); }
     this.settle(live, dt);
@@ -460,6 +476,7 @@ export class PhysicsWorld {
       this.shove(t, fx - t.fx, fy - t.fy, fz - t.fz, false);
       t.fx = fx; t.fy = fy; t.fz = fz;
     }
+    if (T[0].a.rigid && T[0].b && !T[0].arm && !T[0].a.round) this.cling(T);
     for (const t of T) {
       const ease = Math.min(t.pen - t.close - (t.b ? SLOP : 0), (t.b ? 0.4 : RECOVERY) * H) / T.length;
       if (ease > 0 && t.most === Infinity) this.shove(t, (t.nx * ease) / t.W, (t.ny * ease) / t.W, (t.nz * ease) / t.W, true);
@@ -469,6 +486,29 @@ export class PhysicsWorld {
       this.record(t.a, t.b, t.surface, x[k] - t.nx * r, t.floor > -1e8 ? t.floor : x[k + 1] - t.ny * r, x[k + 2] - t.nz * r, t.nx, t.ny, t.nz, t.sum / H, t.close / H, t.slide / H);
     }
     T.length = 0;
+  }
+
+  /**
+   * The bent frame gives back what it still holds as a spring, and that threw a piano two metres up. Real sheet metal folds
+   * round what lands in it and keeps it: a thing leaves a car no faster than a small part of the speed it came with.
+   * What it loses goes to the whole car, so nothing is lost between the two.
+   */
+  private cling(T: Touch[]): void {
+    const a = T[0].a, b = T[0].b!;
+    let nx = 0, ny = 0, nz = 0;
+    for (const t of T) { nx += t.nx * t.sum; ny += t.ny * t.sum; nz += t.nz * t.sum; }
+    const l = Math.sqrt(nx * nx + ny * ny + nz * nz);
+    if (l < 1e-9) return;
+    nx /= l; ny /= l; nz /= l;
+    const apart = (drift(a, nx, ny, nz) - drift(b, nx, ny, nz)) / H;
+    const t = this.past + this.now * H;
+    if (t - a.metAt > 0.4) a.metWith = 0;
+    a.metAt = t;
+    if (-apart > a.metWith) a.metWith = -apart;
+    const over = apart - Math.max(0.6, (REBOUND + a.restitution) * a.metWith);
+    if (over <= 0) return;
+    const j = (over * H) / (1 / a.mass + 1 / b.mass);
+    nudge(a, -j / a.mass, nx, ny, nz); nudge(b, j / b.mass, nx, ny, nz);
   }
 
   private solveStatic(b: SoftBody): void {

@@ -17,6 +17,8 @@ export interface Piece {
   half: Vector3;
   /** Share of the whole object's material, 0..1. */
   share: number;
+  /** Name of the part it was, if it had one. */
+  name?: string;
 }
 
 const lerpV = (a: V, b: V, t: number) => a.map((x, i) => x + (b[i] - x) * t) as V;
@@ -112,7 +114,7 @@ export function splitParts(root: Object3D): Piece[] {
   return shared(parts.map((o) => {
     const cut = meshes(o).map((m) => ({ mesh: m, polys: trianglesOf(m, root) }));
     const share = weighed ? (o.userData.kg as number | undefined) ?? 0.03 : cut.reduce((s, c) => s + measure(c.polys, 0), 0);
-    return pieceFrom(cut.map((c) => ({ polys: c.polys.map((p) => p.v), mat: c.mesh.material as Material })), share)!;
+    return { ...pieceFrom(cut.map((c) => ({ polys: c.polys.map((p) => p.v), mat: c.mesh.material as Material })), share)!, name: o.name };
   }));
 }
 

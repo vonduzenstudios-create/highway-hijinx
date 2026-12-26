@@ -8,6 +8,7 @@ import type { Look } from './people/face';
 import { Ragdoll, type Block } from './people/ragdoll';
 import { doorOf, doorStuck, openDoor, placesIn, type Place } from './places';
 import { Flinch } from './flinch';
+import { OUT } from './brain';
 import type { Mind } from './rider';
 
 /** Everyone who can turn up in a car, in the order the asset files load, and how likely they are to wear glasses. */
@@ -220,7 +221,7 @@ export class Person {
 
   get car(): Vehicle { return this.brain.car; }
   get out(): boolean { return this.state !== 'seat'; }
-  get conscious(): boolean { return this.brain.injury < 0.85; }
+  get conscious(): boolean { return this.brain.injury < OUT; }
 
   private enter(s: Person['state']): void { this.state = s; this.time = 0; }
   private say(ctx: GameContext, kind: 'gasp' | 'scream' | 'shout' | 'groan' | 'panic', seconds: number): void {

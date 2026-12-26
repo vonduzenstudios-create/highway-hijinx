@@ -42,6 +42,8 @@ export interface Wheel {
   hold: number;
   /** 0 full of air .. 1 flat. */
   flat: number;
+  /** How hard crumpled metal holds it, 0 free .. 1 stuck. */
+  jam: number;
   /** World position of the hub. */
   readonly pos: Vector3;
   nodes: number[];
@@ -233,7 +235,7 @@ export class Vehicle {
       nodes.forEach((q, i) => { for (let a = 0; a < 3; a++) c[a] += rest[q * 3 + a] * weights[i]; });
       const x = side * track, y = spec.wheelRadius, load = (spec.mass * GRAVITY * (a.steered ? front : (1 - front) / behind)) / 2;
       return {
-        x, y, z, steered: !!a.steered, attached: true, spin: Math.random() * 6, spinRate: 0, comp: 0, slip: 0, rise: 0, riseV: 0, hold: 1, flat: 0,
+        x, y, z, steered: !!a.steered, attached: true, spin: Math.random() * 6, spinRate: 0, comp: 0, slip: 0, rise: 0, riseV: 0, hold: 1, flat: 0, jam: 0,
         load, heft: spec.axles ? Math.max(1, load / CAR_LOAD) : 1, twin: !!a.twin, road: { ...DRY },
         pos: new Vector3(), nodes, weights, offset: [x - c[0], y - c[1], z - c[2]] as [number, number, number],
       };
@@ -501,8 +503,8 @@ export class Vehicle {
     const vl = vx * fx + vz * fz, vt = vx * fz - vz * fx; // forward, leftward
     const v = Math.sqrt(vl * vl + vt * vt);
     const cap = toStop / h;
-    const locked = c.handbrake && !w.steered;
-    let brake = (locked ? 1 : c.brake) * load * 1.15;
+    const locked = (c.handbrake && !w.steered) || w.jam > 0.9;
+    let brake = Math.max(locked ? 1 : c.brake, w.jam) * load * 1.15;
     if (!this.engineAlive) brake = Math.max(brake, load * 0.04);
     const drive = this.engineAlive ? c.throttle * this.spec.power * this.tune * this.push * share * (this.tune > 1 ? Math.min(1, FULL / Math.max(1, v)) : 1) : 0;
     let along = drive - Math.sign(vl) * Math.min(brake + load * (0.012 + road.drag + DRAG_FLAT * w.flat), Math.abs(vl) * cap * 0.5);

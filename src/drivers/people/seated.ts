@@ -26,6 +26,8 @@ export interface SeatedWish {
   stiff: number;
   /** Shrinking down and away behind the wheel, 0..1. */
   duck: number;
+  /** How much lower than usual the roof over them is, metres. */
+  squash?: number;
   /** One hand leaves the wheel: 'lap' is a phone held low, 'head' a hand to a sore head. */
   spare: 'wheel' | 'lap' | 'head' | 'horn';
   /** The airbag in front of them, once it has fired, and for how long. */
@@ -80,7 +82,7 @@ export class SeatedBody {
   private trunkF = new Swing(); private trunkS = new Swing();
   private headF = new Swing(); private headS = new Swing();
   private yaw = 0; private pitch = 0; private turn = 0;
-  private tone = 1; private guard = [0, 0]; private duck = 0; private side = 1; private lost = [0, 0]; private spare = 0;
+  private tone = 1; private guard = [0, 0]; private duck = 0; private side = 1; private low = 0; private lost = [0, 0]; private spare = 0;
   private hands = [new Vector3(), new Vector3()]; private handV = [new Vector3(), new Vector3()];
   private fresh = true;
   /** How deep the face and the chest are in the bag, metres, and how fast they go in. */
@@ -153,22 +155,26 @@ export class SeatedBody {
     this.yaw += (clamp(wy, -1.25, 1.25) * 0.85 - this.yaw) * k; this.pitch += (clamp(wp, -0.75, 0.6) * 0.8 - this.pitch) * k;
     this.turn += ((Math.abs(wy) > 0.9 ? Math.sign(wy) * 0.35 : 0) - this.turn) * k * 0.5;
 
+    // Under a roof that has come down they are pressed into the seat and folded over toward the middle of the car.
+    this.low += ((wish.squash ?? 0) - this.low) * Math.min(1, dt * 25);
+    const fold = clamp((this.low - 0.08) * 3.4, 0, 1.35), tilt = this.trunkS.a - fold * (Math.sign(seat.x) || 1);
+
     pose.rest(sk);
-    const lean = -0.36 + this.trunkF.a - wish.stiff * 0.05;
+    const lean = -0.36 + this.trunkF.a - wish.stiff * 0.05 + fold * 0.35;
     q.setFromAxisAngle(X, -0.3); pose.rot[bone.hips].copy(q);
-    q.setFromAxisAngle(Z, -this.trunkS.a * 0.9).multiply(q2.setFromAxisAngle(Y, this.turn)).multiply(q2.setFromAxisAngle(X, lean));
+    q.setFromAxisAngle(Z, -tilt * 0.9).multiply(q2.setFromAxisAngle(Y, this.turn)).multiply(q2.setFromAxisAngle(X, lean));
     for (const b of TRUNK) pose.rot[b].copy(q);
     // The upper back rounds as the body folds over the belt.
     q2.setFromAxisAngle(X, Math.max(0, this.trunkF.a) * 0.45 + 0.1);
     for (const b of TRUNK) if (b !== bone.spine) pose.rot[b].multiply(q2);
-    const roll = this.trunkS.a * 0.35 + this.headS.a;
+    const roll = tilt * (0.35 + 0.65 * Math.min(1, fold)) + this.headS.a;
     q.setFromAxisAngle(Z, -roll * 0.6).multiply(q2.setFromAxisAngle(Y, this.yaw * 0.45 + this.turn)).multiply(q2.setFromAxisAngle(X, this.headF.a * 0.55 - this.pitch * 0.4 + Math.max(0, this.trunkF.a) * 0.4 - 0.02));
     pose.rot[bone.neck].copy(q);
     q.setFromAxisAngle(Z, -roll).multiply(q2.setFromAxisAngle(Y, this.yaw + this.turn)).multiply(q2.setFromAxisAngle(X, this.headF.a - this.pitch + Math.max(0, this.trunkF.a) * 0.6));
     for (const b of HEAD) pose.rot[b].copy(q);
     pose.eyeX = clamp(wy - this.yaw - this.turn, -0.5, 0.5) * this.tone; pose.eyeY = clamp(wp - this.pitch, -0.35, 0.35) * this.tone;
     // Hip joint sits a hand's width above the cushion.
-    pose.hips.set(seat.x, seat.y + 0.1, seat.z - 0.02 + Math.max(0, this.trunkF.a) * 0.08);
+    pose.hips.set(seat.x, seat.y + 0.1 - Math.min(0.13, this.low * 0.4), seat.z - 0.02 + Math.max(0, this.trunkF.a) * 0.08);
     pose.solve(sk);
     this.meet(sk, seat, pose, bag, mount, dt);
 

@@ -1,7 +1,8 @@
 import { Vector3 } from 'three';
 import type { GameContext } from '../core/context';
+import { pressed } from '../vehicles/ruin';
 import type { Vehicle } from '../vehicles/vehicle';
-import type { DriverBrain, Mood, Personality } from './brain';
+import { OUT, type DriverBrain, type Mood, type Personality } from './brain';
 import type { Place } from './places';
 
 /** What a body asks of the mind in it, whether that mind drives the car or only comes along. */
@@ -168,7 +169,7 @@ export class Rider implements Mind {
     if (!this.holding) this.held = null;
     if (this.absent) return;
     const near = mate ? (mate.out ? this.mate.copy(mate.position).setY(mate.position.y + 1.3) : headOf(v, mate.place, this.mate)) : null;
-    if (v.alight > 0.05 && this.injury < 1 && !this.dazed(ctx)) { this.scorch(ctx, near); return; }
+    if (v.alight > 0.05 && this.injury < OUT && !this.dazed(ctx)) { this.scorch(ctx, near); return; }
     if (v.crashed) { this.after(ctx, near, dt); return; }
     const f = this.fright;
     if (f) {
@@ -248,7 +249,7 @@ export class Rider implements Mind {
     const t = ctx.time;
     if (this.crashedAt < 0) this.crashedAt = t;
     this.fright = null; this.stamp = Math.max(0, this.stamp - dt * 3); this.pastime = 'road';
-    if (this.injury >= 1) { this.mood = 'stunned'; this.gaze = null; this.hands = 'lap'; return; }
+    if (this.injury >= OUT) { this.mood = 'stunned'; this.gaze = null; this.hands = 'lap'; return; }
     if (this.dazed(ctx)) { this.gaze = null; return; }
     const moving = this.car.speed > 4;
     this.mood = moving ? 'panic' : this.injury > 0.45 ? 'stunned' : 'alert';
@@ -258,10 +259,17 @@ export class Rider implements Mind {
     if (moving) this.gaze = null; else if (near && (t - this.stunUntil < 2.2 || s < 2)) { this.gaze = near; this.talks = this.injury < 0.4 && s % 1.6 < 1; } else this.gaze = s < 4.5 ? null : this.car.toWorld(this.place.side * 9, 1.2, 4 * Math.sin(this.wander), this.seen);
   }
 
+  private bent = 0;
   /** What the crash does to them: like the driver, worse when it comes through their own door. */
   private feel(ctx: GameContext): void {
     const v = this.car, dv = this.rush.length();
-    if (!v.crashed || dv < 3 || this.absent) return;
+    if (!v.crashed || this.absent) return;
+    if (this.bent !== v.body.deformVersion) {
+      this.bent = v.body.deformVersion;
+      const press = pressed(v, this.place.seat);
+      if (press > this.injury) { this.injury = press; this.stunUntil = Math.max(this.stunUntil, ctx.time + 4 * press); }
+    }
+    if (dv < 3) return;
     const beside = Math.max(0, this.rush.dot(A.set(this.place.side, 0, 0).transformDirection(v.matrix))) / dv;
     this.injury = Math.max(this.injury, clamp(((dv - 3.5) / 16) * (0.9 + 0.4 * beside), 0, 1));
     this.stunUntil = Math.max(this.stunUntil, ctx.time + Math.min(5, dv * 0.22 * this.shaken));
