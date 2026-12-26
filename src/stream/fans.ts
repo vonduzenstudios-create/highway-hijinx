@@ -19,6 +19,6 @@ const LAST = ['goblin', 'dad', 'wizard', 'lord', 'enjoyer', 'bandit', 'uncle', '
 /** Makes up a chatter. */
 export function stranger(random: () => number): Fan {
   const pick = <T>(l: readonly T[]) => l[Math.floor(random() * l.length)], r = random();
-  const tail = r < 0.35 ? String(Math.floor(random() * 90 + 10)) : r < 0.45 ? '_xd' : '';
+  const tail = r < 0.35 ? String(Math.floor(random() * 47 + 20)) : r < 0.45 ? '_xd' : '';
   return { name: `${pick(FIRST)}${random() < 0.6 ? '_' : ''}${pick(LAST)}${tail}`, color: pick(COLORS) };
 }

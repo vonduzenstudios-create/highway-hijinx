@@ -51,7 +51,8 @@ export class Bank {
   }
 
   private blank(): Save { return { money: 0, owned: Object.fromEntries(starter(this.defs).map((l) => [l.id, l.count])), rounds: 0, damage: 0, record: 0 }; }
-  private changed(): void { this.fresh = false; this.store.write(JSON.stringify(this.s)); this.onChange?.(); }
+  private save(): void { this.fresh = false; this.store.write(JSON.stringify(this.s)); }
+  private changed(): void { this.save(); this.onChange?.(); }
 
   get money(): number { return this.s.money; }
   /** Rounds played, damage done in all of them, and in the worst one. */
@@ -64,6 +65,9 @@ export class Bank {
   /** How many of each thing to throw, in the order of the catalog. */
   get stock(): number[] { return this.defs.filter((d) => !d.keeps).map((d) => this.count(d.id)); }
   get things(): number { return this.stock.reduce((a, b) => a + b, 0); }
+
+  /** Money that is his from this moment on, whatever becomes of the round. His things stay as they are, so `onChange` stays silent. */
+  earn(dollars: number): void { this.s.money += whole(dollars); this.save(); }
 
   /** One thing leaves his hands. */
   use(id: string): void {

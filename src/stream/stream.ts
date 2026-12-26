@@ -27,8 +27,8 @@ const BIG: Record<string, string> = { semi: 'semi truck', box: 'semi trailer', c
 const called = ({ spec }: Vehicle): string => (spec.look === 'police' ? 'cop car' : BIG[spec.id] ?? (spec.id === 'suv' ? 'SUV' : spec.id));
 const plain = (d: ItemDef): string => (d.name === d.name.toUpperCase() ? d.name : d.name[0].toLowerCase() + d.name.slice(1));
 
-/** How freely people give, by the size of the channel: 1 on the first day, about 3 at ten thousand followers, 5 at a million. */
-export const generosity = (followers: number): number => 1 + 0.75 * Math.log10(1 + followers / 30);
+/** How freely people give, by the size of the channel: 1 on the first day, about 4 at ten thousand followers, 7 at a million. */
+export const generosity = (followers: number): number => 1 + 1.3 * Math.log10(1 + followers / 30);
 /** Who watches when nothing happens, and how many more while it does. */
 export const audience = (followers: number, hype: number): number => (4 + 0.35 * followers ** 0.8) * (0.35 + 1.6 * hype) + 260 * hype * hype;
 /** Whole dollars as people give them: small sums exact, larger ones round. */
@@ -70,6 +70,7 @@ export class Stream implements System {
 
   private readonly dice: () => number;
   private ctx: GameContext | null = null;
+  private stage: GameEvents['heat']['stage'] = 'cold';
   private phase: Phase = 'play';
   private now = 0;
   private queue: { at: number; line: ChatLine }[] = [];
@@ -129,6 +130,14 @@ export class Stream implements System {
       if (state === 'chase') { this.thrill(0.12, 'chase'); this.react('chase', 4); }
       else if (state === 'escaped') { this.thrill(0.35, 'chase'); this.react('escaped', 4); }
     });
+    e.on('heat', ({ level, stage }) => {
+      this.heat = level;
+      if (!this.live || stage === this.stage) return;
+      this.stage = stage;
+      if (stage === 'noticed' || stage === 'wanted') this.react('warm', 2); else if (stage !== 'cold') this.react('hot', stage === 'hot' ? 3 : 5);
+    });
+    on('streamChoice', ({ open, stay }) => { this.quiet = 0; this.rested.delete('choice'); this.react(open ? 'choice' : stay ? 'stays' : 'leaves', open ? 7 : 4); });
+    on('streamOver', ({ how }) => { if (how === 'bike') { this.thrill(0.08, 'idle'); this.react('leaves', 2); } });
     on('tackle', () => { this.thrill(0.4, 'caught'); this.react('caught', 5); });
     on('fart', () => { this.thrill(0.1, 'caught'); this.react('fart', 3); });
   }
@@ -143,10 +152,11 @@ export class Stream implements System {
     this.phase = phase;
     if (phase === 'home') { if (this.live) this.finish(false); return; }
     if (!this.live || phase === was) return;
-    if (phase !== 'play') this.drop();
+    if (phase === 'play') { this.wrecked.clear(); this.flown = null; this.nextAsk = Math.max(this.nextAsk, this.now + 5); } else this.drop();
     if (phase === 'aftermath') this.react('replay', 3);
     else if (phase === 'getaway') this.react('getaway', 3);
     else if (phase === 'drive') this.react('drive', 3);
+    else if (phase === 'ride') this.react('leaves', 3);
     this.quiet = 0;
   }
 
@@ -155,7 +165,7 @@ export class Stream implements System {
     this.live = true; this.queue.length = this.recent.length = this.gifts.length = 0;
     this.takings = { peak: 0, gained: 0, donated: 0 };
     this.hype = 0.12; this.viewers = audience(this.followers, 0) * 0.6; this.gift = null; this.verdict = null;
-    this.wrecked.clear(); this.rested.clear(); this.flown = null; this.request = null; this.quiet = 0;
+    this.wrecked.clear(); this.rested.clear(); this.flown = null; this.request = null; this.quiet = 0; this.stage = 'cold';
     this.nextAsk = this.now + 7; this.changes++;
     this.react('hello', 5);
     const w = this.ctx?.weather;
@@ -188,7 +198,7 @@ export class Stream implements System {
   }
 
   /** What seeing this thing fly is worth to them. */
-  private bonus(d: ItemDef): number { return tidy((8 + (d.price ?? 60) * 0.3) * (0.8 + 0.5 * this.dice()) * Math.sqrt(generosity(this.followers))); }
+  private bonus(d: ItemDef): number { return tidy((8 + (d.price ?? 60) * 0.22) * (0.8 + 0.5 * this.dice()) * Math.sqrt(generosity(this.followers))); }
 
   private wreck(v: Vehicle): void {
     if (v.pilot === 'player' || this.wrecked.has(v)) return;
@@ -218,11 +228,11 @@ export class Stream implements System {
     const before = Math.floor(this.won);
     this.won += much * (60 + 0.18 * this.channel.followers) * (0.7 + 0.6 * this.dice()) * (1 + 0.5 * this.heat) * this.gear.viewers;
     this.takings.gained += Math.floor(this.won) - before;
-    if (this.dice() < Math.min(0.9, much * 3.2 * (1 + this.heat)) && this.gifts.length < 4) this.give(cause);
+    if (this.dice() < Math.min(0.9, much * 3.2 * (1 + this.heat) * Math.sqrt(generosity(this.followers))) && this.gifts.length < 5) this.give(cause);
   }
 
   private give(cause: Cause): void {
-    const mom = this.dice() < 0.05, r = this.dice(), amount = mom ? 5 : tidy((2 + 22 * r * r * r + 6 * r) * generosity(this.followers) * this.gear.donations * (0.8 + 0.2 * this.heat));
+    const mom = this.dice() < 0.05, r = this.dice(), amount = mom ? 5 : tidy((2 + 22 * r * r * r + 6 * r) * generosity(this.followers) * this.gear.donations * (1 + this.heat));
     this.gifts.push({ from: mom ? REGULARS.mom.name : this.fan().name, amount, text: this.pick(GIFTS[mom ? 'mom' : cause]) });
   }
 
@@ -242,7 +252,7 @@ export class Stream implements System {
 
   private put(r: Request): void {
     const want = r.item ? plain(r.item) : 'MORE';
-    r.text = r.text.replace(/\{want\}/g, want).replace('{n}', String(r.more));
+    r.text = r.text.replace(/\{want\}/g, want);
     this.request = r; this.verdict = null; this.tried = -Infinity; this.changes++;
     this.tell('asked', r);
     this.react('asked', 2, { want });
