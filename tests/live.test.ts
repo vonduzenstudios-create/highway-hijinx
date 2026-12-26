@@ -272,6 +272,12 @@ describe('what the things do that he throws', () => {
     ['hooked', 'gnome', (e) => e.emit('itemHooked', { item: thing('gnome'), vehicle: car(), point: at })],
     ['yanked', 'gnome', (e) => e.emit('tetherPulled', { item: thing('gnome'), kind: 'bungee', point: at, force: 5e4 })],
     ['snapped', 'gnome', (e) => e.emit('tetherSnapped', { item: thing('gnome'), kind: 'bungee', point: at })],
+    ['ghost', 'bedsheet', (e) => e.emit('itemBoarded', { item: thing('bedsheet'), vehicle: car(), how: 'clings', pane: 'windshield', point: at })],
+    ['scramble', 'cash-bag', (e) => e.emit('cashGrabbed', { vehicle: car(), position: at, count: 4 })],
+    ['glued', 'glue-drum', (e) => e.emit('carGlued', { vehicle: car(), item: thing('glue-drum'), point: at })],
+    ['shoes', 'glue-drum', (e) => e.emit('personGlued', { vehicle: car(), position: at })],
+    ['daubed', 'paint-can', (e) => e.emit('personDaubed', { vehicle: car(), seat: 0, position: at, color: 0x0f5fc4 })],
+    ['slimed', 'slime', (e) => e.emit('personDaubed', { vehicle: car(), seat: 0, position: at, color: 0x5fd010 })],
     ['rockets', 'gnome', (e) => e.emit('rocketFired', { point: at, velocity: at, seconds: 0.5 })],
     ['smoke', 'gnome', (e) => e.emit('itemVents', { item: thing('gnome'), seconds: 9, what: 'smoke' })],
     ['gas', 'gnome', (e) => e.emit('itemVents', { item: thing('gnome'), seconds: 9, what: 'gas' })],
@@ -283,9 +289,23 @@ describe('what the things do that he throws', () => {
     }
     const s = life(); s.wait(5); s.throw('watermelon'); s.wait(9); expect(says(s, 'miss')).toBe(true);
   });
+  it('does not fall silent after a hit', () => {
+    const s = life(); s.wait(5); s.stream.counts = false; s.throw('gnome'); s.events.emit('itemHooked', { item: thing('gnome'), vehicle: car(), point: at }); s.wait(40);
+    const n = s.said.length; s.wait(60); expect(s.said.length).toBeGreaterThan(n + 5);
+  });
   it('gives what hangs on a chain the time to swing back', () => {
-    const s = life(), ball = CATALOG.find((d) => d.tether?.kind === 'chain')!; s.wait(5); s.throw(ball.id); s.wait(8);
+    const s = life(), ball = CATALOG.find((d) => d.tether?.kind === 'chain')!; s.wait(5); s.throw(ball.id); s.wait(16);
     expect(says(s, 'miss')).toBe(false); s.wait(9); expect(says(s, 'miss')).toBe(true);
+  });
+  it('lets a trap lie in wait, and pays for it when somebody comes along', () => {
+    for (const id of ['oil-drum', 'glue-drum', 'spike-strip', 'ducks', 'ramp', 'cash-bag']) { const s = life(); s.wait(5); s.throw(id); s.wait(18); expect(says(s, 'miss'), id).toBe(false); }
+    const s = life(4, 2600); s.stream.owns = () => [def('glue-drum')]; s.until(() => !!s.stream.request?.item, 4000);
+    const { bonus } = s.stream.request!, had = s.purse.got; s.throw('glue-drum'); s.wait(17); expect(s.stream.request).not.toBeNull();
+    s.events.emit('carGlued', { vehicle: car(), item: thing('glue-drum'), point: at }); s.wait(9); expect(s.purse.got).toBeGreaterThanOrEqual(had + bonus);
+  });
+  it('counts the money they pick up', () => {
+    const s = life(); s.wait(5); s.throw('cash-bag'); for (let i = 0; i < 12; i++) { s.wait(1); s.events.emit('cashGrabbed', { vehicle: car(), position: at, count: 5 }); }
+    s.wait(5); expect(says(s, 'scramble')).toBe(true); expect(says(s, 'wad')).toBe(true); expect(s.stream.followers - FIRST_FANS).toBeLessThan(40);
   });
   it('does not count a golf ball on the road, and a bucket of them is one good thing, not eighty', () => {
     const one = (n: number) => { const s = life(); s.wait(5); s.throw('watermelon'); for (let i = 0; i < n; i++) s.events.emit('pelletHit', { kind: 'golf', vehicle: car(), point: at, speed: 20, burst: false }); return s.stream.followers; };
