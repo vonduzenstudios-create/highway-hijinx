@@ -14,6 +14,7 @@ import type { Burning } from './burning';
 import { Chunks, crumb, Shards } from './debris';
 import { Dozens } from './dozens';
 import { Marks } from './marks';
+import { Ropes } from './ropes';
 import { Smoke, Sparks } from './smoke';
 import { Surfaces } from './surfaces';
 
@@ -36,6 +37,7 @@ export class Effects implements System {
   private rockets: { at: Vector3; v: Vector3; left: number }[] = [];
   private bees!: Bees;
   private dozens!: Dozens;
+  private ropes!: Ropes;
 
   /** Someone breaking wind: where, and for how long it has gone on out of how long. */
   private wind = { at: new Vector3(), t: 1, seconds: 0 };
@@ -49,7 +51,7 @@ export class Effects implements System {
     this.glass.mesh.castShadow = false;
     this.bits = new Chunks(1500, crumb(5, 0.55), new MeshStandardMaterial({ roughness: 0.85, metalness: 0.05, flatShading: true }), 0.25, 0.16);
     this.wet = new Chunks(700, new SphereGeometry(0.5, 7, 5).scale(1, 1.25, 1), new MeshPhysicalMaterial({ roughness: 0.12, clearcoat: 1 }), 0, 1, true);
-    this.shards = new Shards(ctx.scene); this.smoke = new Smoke(900, r); this.sparks = new Sparks(1400); this.marks = new Marks(ctx.scene, r); this.bees = new Bees(ctx.scene); this.dozens = new Dozens(ctx.scene);
+    this.shards = new Shards(ctx.scene); this.smoke = new Smoke(900, r); this.sparks = new Sparks(1400); this.marks = new Marks(ctx.scene, r); this.bees = new Bees(ctx.scene); this.dozens = new Dozens(ctx.scene); this.ropes = new Ropes(ctx.scene);
     ctx.scene.add(this.glass.mesh, this.bits.mesh, this.wet.mesh, this.smoke.mesh, this.sparks.mesh);
     this.wet.onLand = (x, _y, z, size, color, car) => { if (!car && r() < 0.75) this.marks.wet.add(x, z, size * (5 + r() * 9), color); };
     if (this.items) this.items.onShard = (s) => this.shards.add(s, r);
@@ -78,6 +80,7 @@ export class Effects implements System {
       if (spill?.kind === 'foam') this.jets.push({ item, left: 4.5, color: spill.color });
       if (bursts) for (let i = 0; i < 30; i++) this.sparks.add(p.x, p.y, p.z, rnd(6), r() * 6, rnd(6), 0.15 + r() * 0.3);
     });
+    on.on('tetherSnapped', ({ point: p }) => { for (let i = 0; i < 18; i++) this.sparks.add(p.x, p.y, p.z, rnd(5), 1 + r() * 4, rnd(5), 0.2 + r() * 0.4); });
     on.on('pelletHit', ({ kind, vehicle: v, point: p, speed, burst }) => {
       const vx = v?.velocity.x ?? 0, vz = v?.velocity.z ?? 0;
       if (kind === 'egg') {
@@ -231,7 +234,7 @@ export class Effects implements System {
   }
 
   /** Crumbs of glass and drops are too small to make out in a mirror. */
-  mirrored(on: boolean): void { this.dozens?.hide(on); for (const c of [this.glass, this.wet]) if (c) c.mesh.visible = !on; }
+  mirrored(on: boolean): void { this.dozens?.hide(on); this.ropes?.hide(on); for (const c of [this.glass, this.wet]) if (c) c.mesh.visible = !on; }
 
   /** Clean road for a new round. */
   clear(): void {
@@ -255,7 +258,7 @@ export class Effects implements System {
     }
     this.items?.rubble.sync();
     this.bees.draw(this.tricks?.swarms ?? [], ctx.time);
-    if (this.tricks) this.dozens.draw(this.tricks.pellets.frame);
+    if (this.tricks) { this.dozens.draw(this.tricks.pellets.frame); this.ropes.draw(this.tricks.tethers.frame, ctx.time); }
     this.smoke.update(dt, ctx.time, ctx.camera);
   }
 

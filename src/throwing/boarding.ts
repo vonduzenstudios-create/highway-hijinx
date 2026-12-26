@@ -83,7 +83,7 @@ function outward(s: VehicleSpec, pane: GlassPane, out: Vector3, on: Vector3): vo
 
 /** Goes through a window or gets stuck in it, instead of bursting on it, bouncing off or crushing the car. */
 export const boards = (d: ItemDef): boolean => d.mass > 1.2 && d.mass <= 90 && d.sharpness > 0.25 && d.size < 0.4 && d.mass * d.size < 14
-  && !(d.air || d.petrol || d.hull || d.spikes || d.round || d.rollers || d.level || d.trick === 'jet') && (!d.spill || d.spill.kind === 'water' || d.spill.kind === 'foam');
+  && !(d.air || d.petrol || d.hull || d.spikes || d.round || d.rollers || d.level || d.tether || d.trick === 'jet') && (!d.spill || d.spill.kind === 'water' || d.spill.kind === 'foam');
 
 /**
  * What goes through the glass of a car. A thing tears its way in and either stays stuck in the windscreen or flies about

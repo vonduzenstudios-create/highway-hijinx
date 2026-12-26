@@ -195,6 +195,39 @@ export function bell(b: Bank, r: Rnd): Float32Array {
   return finish(x, 1.2);
 }
 
+/** Forty links of heavy chain run out and go tight. */
+export function chain(b: Bank, r: Rnd): Float32Array {
+  const x = secs(1.1);
+  // Link after link takes up the load, faster and faster, and then all of them at once.
+  for (let t = 0, i = 0; i < 13; i++, t += 0.026 * (1 - i / 16)) { lay(x, b[pick(r, ['steel1', 'steel2', 'steel4'])], t, 0.1 + 0.03 * i, between(r, 1.7, 2.6)); ring(x, t, between(r, 1900, 3600), 0.012, 0.12); }
+  thump(x, 0.2, 140, 48, 0.09, 1); lay(x, b.steel3, 0.2, 0.9, 0.7);
+  for (const [f, d, g] of [[312, 0.2, 0.3], [547, 0.14, 0.24], [1130, 0.09, 0.2], [2280, 0.05, 0.14]]) ring(x, 0.2, f * between(r, 0.96, 1.04), d, g, r() * 6);
+  for (let i = 0; i < 9; i++) lay(x, b[pick(r, ['steel1', 'steel4'])], 0.26 + r() * 0.5, between(r, 0.03, 0.12), between(r, 1.8, 2.8));
+  return finish(x, 1.5);
+}
+
+/** Forty strands of rubber under a car's weight: a groan that climbs as they stretch, and lets go again. */
+export function stretch(r: Rnd): Float32Array {
+  const x = secs(2.1); let p = 0, q = 0, n = 0;
+  for (let i = 0; i < x.length; i++) {
+    const u = i / x.length, pull = Math.sin(Math.PI * Math.min(1, u * 1.02)), f = 52 + 170 * pull * pull;
+    n += (r() - 0.5 - n) * 0.004; p += (f * (1 + n * 1.3)) / RATE; q += (f * 2.7 * (1 + n)) / RATE;
+    // It sticks and slips, so it creaks rather than hums.
+    const saw = 1 - 2 * (p % 1), creak = Math.max(0, saw) ** 6;
+    x[i] = (creak * 1.1 + 0.28 * Math.sin(TAU * p) + 0.16 * Math.sin(TAU * q) * creak) * pull ** 0.7 * (0.75 + 0.25 * Math.sin(u * 47 + n * 40));
+  }
+  hush(x, r, 0.2, 300, 1800, 0.5, 0.3, 0.25);
+  return finish(x, 1.6);
+}
+
+/** The cord lets go: a crack like a whip, and the loose end sings through the air. */
+export function twang(b: Bank, r: Rnd): Float32Array {
+  const x = secs(1.2); let p = 0;
+  hush(x, r, 0, 900, 11000, 0.0004, 0.014, 1.5); lay(x, b.snap2, 0, 0.7, 1.4);
+  for (let i = Math.floor(0.01 * RATE); i < x.length; i++) { const t = i / RATE - 0.01; p += (96 + 260 * Math.exp(-t * 9) + 22 * Math.sin(t * 58)) / RATE; const s = 1 - 4 * Math.abs((p % 1) - 0.5); x[i] += (s + 0.4 * s ** 3) * 0.6 * Math.exp(-t * 4.2); }
+  return finish(x, 1.3);
+}
+
 /** A golf ball on something hard: one short, hollow knock. */
 export function golf(r: Rnd): Float32Array {
   const x = secs(0.12), f = between(r, 1750, 2300);

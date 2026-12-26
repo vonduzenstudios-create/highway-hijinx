@@ -32,6 +32,12 @@ export interface GameEvents {
   itemBoarded: { item: Item; vehicle: Vehicle; how: 'stuck' | 'inside' | 'lap' | 'clings' | 'through'; pane: GlassPane; point: Vector3; seat?: number };
   /** One of dozens of small things, a golf ball or an egg, hits a car or, without `vehicle`, the road. It `burst` if it broke or split. */
   pelletHit: { kind: PelletKind; vehicle: Vehicle | null; point: Vector3; speed: number; burst: boolean };
+  /** The hook at the end of a cord from the bridge has caught this car. */
+  itemHooked: { item: Item; vehicle: Vehicle; point: Vector3 };
+  /** A chain or cord goes tight with a jerk, `force` in newtons. For a cord with a car on it only the first time. */
+  tetherPulled: { item: Item; kind: 'chain' | 'bungee'; point: Vector3; force: number };
+  /** It tears. */
+  tetherSnapped: { item: Item; kind: 'chain' | 'bungee'; point: Vector3 };
   /** Two cars, or a car and scenery (other = null). Fires every step while they grind together. */
   vehicleHit: {
     vehicle: Vehicle; other: Vehicle | null; surface: string; point: Vector3; normal: Vector3;

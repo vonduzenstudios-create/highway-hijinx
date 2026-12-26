@@ -76,6 +76,8 @@ const SCENES = {
   golf: 'go(1); const v = pick(); above("golf-balls", v, 37); go(1.05); follow(v, 2.6, 1.7, 4.2, 0, 1, 1)',
   eggs: 'go(1); const v = pick(); above("eggs", v, 34); go(1.3); follow(v, 1.6, 2, 3.6, 0, 1, 0.8)',
   vending: 'go(1); const v = pick(), m = above("vending-machine", v, 33); go(1.5); const p = m.position; still(new V(p.x + 4.5, 2.2, p.z + 5), p.clone().setY(0.7))',
+  swing: 'const v = dangle("wrecking-ball", 30, 0.8); go(0.2); const p = v.position; still(new V(p.x - 2.6, 1.7, p.z + 7), new V(p.x, 1.6, p.z + 0.6))',
+  bungee: 'const v = dangle("bungee-hook", 34.5, 7.6); go(2); const p = v.position; still(new V(p.x - 7.5, 1.8, p.z + 7), new V(p.x, 2.4, p.z - 5))',
   bell: 'go(1); const v = pick(), m = above("church-bell", v, 33); go(1.1); const p = m.position; still(new V(p.x + 4, 2.4, p.z + 4), p.clone().setY(0.8))',
   spikes: 'go(1); const v = pick(); put("spike-strip", v.toWorld(0, 0.05, 12)); go(1.5); follow(v, 3.6, 0.9, 4.6)',
   mannequin: 'lob("mannequin", 0.5); go(1.5); const i = ctx.items.find((q) => q.def.id === "mannequin") ?? ctx.items[0]; still(i.position.clone().add(new V(-2.4, 1.6, 4)), i.position)',
@@ -171,6 +173,12 @@ for (const name of want.length ? want : ['view']) {
       const p = v.position.clone(); p.y = 6; p.z += v.dir * ahead;
       const item = game.items.spawn(ctx, find(id), p, ctx.camera.quaternion.clone().identity(), new V(0, 0.5, -8 * v.dir), new V(2, 1, 0));
       ctx.events.emit('itemThrown', { item }); return item;
+    };
+    /** Something tied to the bridge comes down in front of a car that is `away` metres off. */
+    const dangle = (id, away, y) => {
+      go(1); const v = pick(); v.pilot = 'none'; v.controls.throttle = 0.3; until(() => v.position.z > -away);
+      const item = game.items.spawn(ctx, find(id), new V(v.position.x, y, -5.7), ctx.camera.quaternion.clone().identity(), new V(0, y > 2 ? -1 : 0, 0), new V());
+      ctx.events.emit('itemThrown', { item }); until(() => (y > 2 ? item.aboard : v.crashed) || v.position.z > 30); return v;
     };
     /** Throws a thing at a windscreen, `x` metres to the left of its middle. */
     const glass = (id, v, x) => {
