@@ -1,5 +1,6 @@
 import { Matrix4, Mesh, Vector3, type BufferAttribute, type Object3D, type Quaternion } from 'three';
 import { SoftBody, type BeamDef } from '../physics/softbody';
+import type { Vehicle } from '../vehicles/vehicle';
 import type { ItemDef } from './catalog';
 import { model } from './stock';
 
@@ -9,7 +10,7 @@ interface Crush { p: Vector3; n: Vector3; depth: number; r: number }
 export interface ItemFrame { p: Vector3; v: Vector3; q: Quaternion; crushes: number; airborne: boolean }
 interface Skin { mesh: Mesh; rest: Float32Array; toLocal: Matrix4 }
 
-const X = new Vector3(), Y = new Vector3(), Z = new Vector3(), V = new Vector3(), D = new Vector3();
+const X = new Vector3(), Y = new Vector3(), Z = new Vector3(), V = new Vector3(), D = new Vector3(), M = new Matrix4();
 const MAX_CRUSHES = 9;
 
 /** A loose object in the world: thrown junk, a shard, or a wheel that came off. */
@@ -20,6 +21,8 @@ export class Item {
   readonly velocity = new Vector3();
   /** True until it first touches anything. */
   airborne = true;
+  /** The car it has gone into through the glass. See `Boarding`. */
+  aboard: Vehicle | null = null;
   /** Already burst, so it will not again. */
   spent = false;
   /** How many of `def.sheds` have come off. */
@@ -27,7 +30,8 @@ export class Item {
   age = 0;
   private c = new Float64Array(6);
   private r = new Matrix4();
-  private cov: number[];
+  /** What a metre at each sphere says about the three axes of the object. */
+  private lean: Float64Array;
   /** Sphere places as made. */
   private first: number[];
   private skins: Skin[] | null = null;
@@ -50,7 +54,7 @@ export class Item {
     });
     if (def.air) this.body.applyForces = (h) => this.drag(def.air!, h);
     this.first = rest;
-    this.cov = [0, 1, 2].map((a) => rest.reduce((s, v, i) => (i % 3 === a ? s + v * v : s), 0) || 1);
+    this.lean = leaning(rest);
     this.object = def.id === 'piece' ? def.build() : model(def);
   }
 
@@ -80,7 +84,7 @@ export class Item {
     for (let i = 0; i < n; i++) {
       const k = i * 3, p = off[k], q = off[k + 1], s = off[k + 2];
       const dx = x[k] - c[0] - (e[0] * p + e[4] * q + e[8] * s), dy = x[k + 1] - c[1] - (e[1] * p + e[5] * q + e[9] * s), dz = x[k + 2] - c[2] - (e[2] * p + e[6] * q + e[10] * s);
-      const a = this.first[k] / this.cov[0], b = this.first[k + 1] / this.cov[1], g = this.first[k + 2] / this.cov[2];
+      const a = this.lean[k], b = this.lean[k + 1], g = this.lean[k + 2];
       X.x += dx * a; X.y += dy * a; X.z += dz * a;
       Y.x += dx * b; Y.y += dy * b; Y.z += dz * b;
       Z.x += dx * g; Z.y += dy * g; Z.z += dz * g;
@@ -195,6 +199,15 @@ export class Item {
     part.removeFromParent();
     return { object: part, centre: lo.clone().add(hi).multiplyScalar(0.5), half: hi.sub(lo).multiplyScalar(0.5) };
   }
+}
+
+/** Weights that read the turn of a set of points back from where they are: the points times the inverse of their spread. */
+function leaning(p: readonly number[]): Float64Array {
+  const e = M.identity().elements, out = new Float64Array(p.length);
+  for (let a = 0; a < 3; a++) for (let b = 0; b < 3; b++) { let s = 0; for (let i = 0; i < p.length; i += 3) s += p[i + a] * p[i + b]; e[a * 4 + b] = s; }
+  M.invert();
+  for (let i = 0; i < p.length; i += 3) V.fromArray(p, i).applyMatrix4(M).toArray(out, i);
+  return out;
 }
 
 /** Adds one dent's push at a point to `out`. `wrinkle` turns on the small folds only the eye needs. */

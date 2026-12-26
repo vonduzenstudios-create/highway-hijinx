@@ -112,6 +112,8 @@ export class DamageSystem implements System {
 
   private itemStrike(ctx: GameContext, item: Item, v: Vehicle, c: Contact): void {
     this.markCrashed(ctx, v, c.speed, c.impulse * Math.min(1, 4 * item.def.sharpness) > 60);
+    // It went on through the glass or stays on it: see `Boarding`.
+    if (item.aboard) return;
     v.toLocal(P, L);
     this.shake(ctx, v, c.impulse * item.def.sharpness);
     const pane = paneAt(v, L);

@@ -24,6 +24,11 @@ export interface GameEvents {
   /** An item touched the road or scenery. */
   itemHitWorld: { item: Item; surface: string; point: Vector3; normal: Vector3; impulse: number; speed: number };
   itemBroke: { item: Item; point: Vector3; velocity: Vector3 };
+  /**
+   * A thing went into a car through the glass (`pane`) and is now stuck in it, came to rest inside, or went out again on the
+   * other side ('through'). On the way it may land in the lap of whoever sits in `seat`. Something flat 'clings' to the windscreen.
+   */
+  itemBoarded: { item: Item; vehicle: Vehicle; how: 'stuck' | 'inside' | 'lap' | 'clings' | 'through'; pane: GlassPane; point: Vector3; seat?: number };
   /** Two cars, or a car and scenery (other = null). Fires every step while they grind together. */
   vehicleHit: {
     vehicle: Vehicle; other: Vehicle | null; surface: string; point: Vector3; normal: Vector3;

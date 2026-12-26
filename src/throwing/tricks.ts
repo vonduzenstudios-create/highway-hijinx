@@ -4,6 +4,7 @@ import { heft } from '../drivers/appraise';
 import { MAX_SPLATS, type Vehicle } from '../vehicles/vehicle';
 import type { Spill } from './catalog';
 import type { Item } from './item';
+import { Boarding } from './boarding';
 import { STRIP } from './props';
 import { Unruly, type Cloud, type Swarm } from './unruly';
 
@@ -32,11 +33,14 @@ export class Tricks implements System {
   readonly slicks: Slick[] = [];
   /** What keeps going by itself: gas, rockets, smoke, bees. */
   readonly unruly = new Unruly();
+  /** What goes through the glass of cars. */
+  readonly boarding = new Boarding();
   readonly clouds: readonly Cloud[] = this.unruly.clouds;
   readonly swarms: Swarm[] = this.unruly.swarms;
   private leaks: { item: Item; left: number; owed: number }[] = [];
 
   init(ctx: GameContext): void {
+    this.boarding.init(ctx);
     ctx.events.on('itemBroke', ({ item, point, velocity }) => {
       const { oil, spill, rollers } = item.def;
       if (oil) this.gush(ctx, item, velocity, oil);
@@ -100,6 +104,7 @@ export class Tricks implements System {
     this.leaks = this.leaks.filter((l) => l.left > 0.4 && ctx.items.includes(l.item));
     for (const s of this.slicks) s.age += dt;
     for (const v of ctx.vehicles) this.tyres(ctx, v, dt);
+    this.boarding.postStep(ctx, dt);
     this.unruly.step(ctx, dt);
   }
 
@@ -142,7 +147,7 @@ export class Tricks implements System {
   }
 
   clear(ctx: GameContext): void {
-    this.unruly.clear();
+    this.unruly.clear(); this.boarding.clear();
     this.slicks.length = this.leaks.length = 0;
     for (const v of ctx.vehicles) for (const w of v.wheels) { w.hold = 1; w.flat = 0; }
   }

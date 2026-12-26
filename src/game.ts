@@ -117,7 +117,7 @@ export class Game {
     const seed = opts.seed ?? (Math.random() * 1e9) | 0;
     this.dice = mulberry(seed ^ 0x5eed); this.wanted = opts.forecast ?? null; this.outside = this.wanted ?? nextForecast(this.dice, null);
     this.gfx = new Graphics(canvas, opts);
-    this.drivers.fires = this.burning.hearths; this.drivers.tricks = this.tricks; this.tricks.unruly.hearths = this.burning.hearths; this.tricks.unruly.outside = () => this.drivers.outside(); this.burning.torches = () => this.drivers.torches(); this.burning.lamps = this.damage.fires;
+    this.drivers.fires = this.burning.hearths; this.drivers.tricks = this.tricks; this.tricks.unruly.hearths = this.burning.hearths; this.tricks.unruly.outside = () => this.drivers.outside(); this.tricks.boarding.seated = (v) => this.drivers.seated(v); this.burning.torches = () => this.drivers.torches(); this.burning.lamps = this.damage.fires;
     type Wreck = ReturnType<DamageSystem['snapshot']>;
     const { damage, burning, tricks } = this, wreckage = {
       snapshot: (): [Wreck, BurningFrame, TricksFrame] => [damage.snapshot(), burning.snapshot(), tricks.snapshot()],

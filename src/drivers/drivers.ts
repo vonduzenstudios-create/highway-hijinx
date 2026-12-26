@@ -9,7 +9,7 @@ import { DriverFigures, type PeopleFrame } from './figures';
 import { EjectLuck } from './eject';
 import { MAX_PEOPLE } from './people/crowd';
 import { CarBlock, CAST, OFFICER, Person, Wall, type Mischief, type Scene } from './person';
-import { company } from './places';
+import { company, type Place } from './places';
 import { Rider } from './rider';
 
 const STILL = new Vector3();
@@ -109,6 +109,11 @@ export class DriverSystem implements System {
       for (const p of [this.people.get(v), ...(this.riders.get(v) ?? [])]) if (p?.state === 'seat') p.flinch.hit(ctx.time, dv, { nerve: p.brain.traits.nerve, driving: !p.place.index });
     };
     ctx.events.on('driverReacted', (e) => { if (e.kind === 'brake' || e.kind === 'swerve') this.minds.get(e.vehicle)?.forEach((r) => r.thrownAbout(ctx, this.brains.get(e.vehicle)?.gaze ?? null)); });
+    // It landed on somebody. The heavier, the longer they need to come round.
+    ctx.events.on('itemBoarded', ({ item, vehicle, how, seat }) => {
+      const p = how === 'lap' && [this.people.get(vehicle), ...(this.riders.get(vehicle) ?? [])].find((q) => q?.state === 'seat' && q.place.index === seat);
+      if (p) p.brain.injury = Math.max(p.brain.injury, Math.min(0.6, item.def.mass / 90));
+    });
     ctx.events.on('vehicleHit', (e) => hit(e.vehicle, e.impulse, e.point));
     ctx.events.on('itemHitVehicle', (e) => { if (e.speed > 3) hit(e.vehicle, e.impulse * 3, e.point); });
     if (!this.figures) return;
@@ -128,7 +133,7 @@ export class DriverSystem implements System {
     S.falling.length = 0; S.blocks.length = 0; this.walkers.length = 0;
     for (const it of ctx.items) {
       const c = it.position, vel = it.velocity;
-      if (!it.airborne) { if (it.def.alarm) this.shock(ctx, it, c, vel, it.def.size, heft(it.def), dt); continue; }
+      if (!it.airborne) { if (it.def.alarm && !it.aboard) this.shock(ctx, it, c, vel, it.def.size, heft(it.def), dt); continue; }
       const t = (vel.y + Math.sqrt(vel.y * vel.y + 19.6 * Math.max(0, c.y - 0.8))) / 9.81;
       const p = new Vector3(c.x + vel.x * t, 0.8, c.z + vel.z * t);
       S.falling.push({ at: c, land: p, seconds: t });
@@ -163,6 +168,9 @@ export class DriverSystem implements System {
       driver.aside = null; driver.talking = false;
       for (const r of minds) { r.think(ctx, driver, dt); driver.aside ??= r.glance; driver.talking ||= r.heard; }
     }
+    // Whoever has a toilet beside them keeps looking at it.
+    for (const { how, car, item } of S.tricks.boarding?.guests ?? []) if (how === 'held' || how === 'cling')
+      for (const p of [this.people.get(car), ...(this.riders.get(car) ?? [])]) if (p?.state === 'seat' && p.conscious && (ctx.time * 0.31 + p.quirk * 5) % 1 < 0.45) p.brain.gaze = item.position.clone();
     for (const p of this.everyone()) p.step(ctx, S, dt);
   }
 
@@ -224,6 +232,9 @@ export class DriverSystem implements System {
     if (!r) this.now = ctx.time;
     if (r) this.figures?.playback(r.a, r.b, r.t, ctx.time, ctx.camera); else this.figures?.update(ctx, [...this.everyone()], dt);
   }
+
+  /** The places in a car where somebody sits right now. */
+  seated(v: Vehicle): Place[] { return [this.people.get(v), ...(this.riders.get(v) ?? [])].filter((p) => p?.state === 'seat').map((p) => p!.place); }
 
   /** What everyone looks like right now, to put in `replay` later. Call after render. */
   capture(): PeopleFrame | null { return this.figures?.capture(this.now) ?? null; }
