@@ -23,6 +23,7 @@ Work is split across parallel threads. Stay in your folders. If you need a chang
 | Driving the getaway car | `src/drive`, `src/world/bend.ts` | `Drive`, `Handling`, `DriveHud` |
 | His home, the film between rounds | `src/home`, `src/world/yard.ts` | `Home`, `Room`, `House`, `Bike`, `acting.ts` |
 | Money, online store, saved progress | `src/shop` | `Shop`, `Bank` (money and things, saved), `Ledger` (what the damage costs) |
+| Livestream: viewers, chat, donations, requests | `src/stream` | `Stream` (`game.stream`), `Channel` (followers, wish, saved), `lines.ts` (all that chat says), `Overlay` |
 | Menu, settings, main loop | `src/menu`, `src/main.ts` | `Menu`, `Settings`, `Pace` |
 | Weather: look, sound, who chooses | `src/weather`, `src/core/weather.ts` | `ctx.weather`, `Game.forecast` |
 | Shared | `src/core`, `src/game.ts`, `src/world/road.ts` | `GameContext`, `System`, `GameEvents` |
@@ -228,6 +229,15 @@ Work is split across parallel threads. Stay in your folders. If you need a chang
 - `GOODS` (`goods.ts`) is the catalog plus gear, which has `keeps`: bought once, never thrown. The bike trailer is the only gear so far. `bulky` items cannot be bought without it (`Bank.buy()`, `Shop.locked()`). A save from before the trailer that holds bulky items gets it for free.
 - An item appears in the store by itself once it has a `price`, and on the shelf of its `kind`. The store is a parody with its own name (`BRAND`): use no real shop's name, logo or colours.
 - "Free play" in the menu switches all of this off.
+
+## How the livestream works
+- `Stream` (`src/stream/stream.ts`) is a system without a DOM. He is live from the first moment on the bridge until `finish()`, which `Game.onSettle` calls; waves in between keep adding up. It hears `ctx.events` only, so the instant replay pays nothing twice. Its dice are its own: seeds give the same traffic with or without it. Scripts have it off: set `game.stream.enabled = true` and call `overlay.update(ms)`.
+- What happens goes through `thrill(much, cause)`: it raises `hype`, wins followers and may bring a donation. All of one good round comes to about 1. `react(topic, most, words)` lets some people write about it. A new event needs a line in `init()` and a topic in `lines.ts`.
+- `audience()` and `generosity()` say how many watch and how much they give for so many followers. `heat` (from the `heat` event) and `gear` (factors for his equipment) multiply both. Measured in 45 s of traffic with five well-aimed throws, some of them dear things that chat had asked for: 125 to 290 viewers and 65 to 125 new followers on the first day, 2,000 to 4,000 viewers at 30,000 followers. Donations came to $60 to $640, next to $460 to $810 for the damage. Measure again after changing either.
+- Donations are his at once (`Bank.earn()`) and stay his after a bust, unlike the pay for damage. A request (`ask()`) is for a thing he owns, something big, or more wrecks, and pays once it has done something, not when it is thrown. At the end chat wishes for one thing that he could buy (`Channel.wish`): the store marks it, and it is the first request once he owns it. Now and then a fan mails him something (`promise()`, event `shipped`), at most twice a stream.
+- `Overlay` is plain text on one flat plate that changes at most three times a second. Keep it so: no canvas, blur, opacity or transition, as the browser lays it over every frame. The right side of the screen is its place.
+- `Speaker` reads donations aloud with a voice of the player's own computer (`speechSynthesis`, local voices only). The menu turns it and the chat off. Free play has chat, but no money, requests or followers.
+- He, his channel and his chat are made up. No real people, platforms, emotes or catchphrases, and no jokes about where anybody comes from or what they believe: the joke is on him and on his audience.
 
 ## How the police chase works
 - `POLICE` (`spec.ts`) is the sedan with a bigger engine. `policeCar.ts` adds light bar, push bumper, paint and lettering to the finished sedan body. `vehicle.police` marks a patrol car and holds lights and siren; the sound and `DriverBrain.heed()`, which moves traffic over, read it.

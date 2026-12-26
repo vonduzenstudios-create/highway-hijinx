@@ -360,6 +360,16 @@ export function fart(r: Rnd, seconds: number): Float32Array {
   return finish(y, 1.7);
 }
 
+/** Money from a stranger: three quick notes upwards, like a toy till. */
+export function coins(): Float32Array {
+  const x = secs(0.9);
+  for (const [at, hz] of [[0, 1046.5], [0.075, 1318.5], [0.15, 2093]]) for (let i = Math.floor(at * RATE), n = 0; i < x.length; i++, n++) {
+    const t = n / RATE;
+    x[i] += Math.min(1, t / 0.002) * (Math.sin(TAU * hz * t) * Math.exp(-t * 9) + 0.35 * Math.sin(TAU * hz * 2.76 * t) * Math.exp(-t * 26));
+  }
+  return finish(x);
+}
+
 /** The two notes of a GPS with news. */
 export function chime(): Float32Array {
   const x = secs(1.1);

@@ -89,6 +89,10 @@ export interface GameEvents {
   pursuit: { state: 'chase' | 'escaped' | 'caught'; units: number };
   /** The GPS in the player's car warns of police ahead. `position` is the dashboard. */
   policeReported: { position: Vector3 };
+  /** Somebody who watches his stream gives him money, with a word that is read aloud up there. It is already his. */
+  donation: { from: string; amount: number; text: string };
+  /** Chat wants to see something and offers money for it: a thing thrown (`item`, by id) or, without one, what `text` says. */
+  chatRequest: { state: 'asked' | 'filled' | 'gone'; from: string; text: string; bonus: number; item?: string };
   /** `ctx.weather` is another one now: a new round, or the player picked one in the menu. */
   weatherChanged: Record<string, never>;
   /** A viewer has put something in the mail for him. It is on his doorstep the next morning. */

@@ -53,6 +53,7 @@
 .hh-foot { margin: 22px 0 0; font-size: 13px; color: var(--quiet); }
 .hh-foot .hh-link { padding: 0; }
 .hh-item { display: grid; grid-template-columns: 300px 1fr; gap: 4px 26px; padding-right: 14px; }
+.hh-pic em { position: absolute; right: 6px; top: 6px; padding: 1px 7px; border-radius: 3px; background: #f7c51e; color: #14130c; font-size: 13px; font-style: normal; font-weight: 700; }
 .hh-item .hh-pic { height: 270px; grid-row: span 2; cursor: default; }
 .hh-item .hh-pic canvas { height: 256px; }
 .hh-item h2 { margin: 2px 0; font-size: 27px; line-height: 1.12; }
