@@ -39,6 +39,10 @@ The flames in `src/fx/fire.webp` are our own fluid simulation, `scripts/bake-fir
 - Bodies, faces, skins, clothes and hair: [MakeHuman](http://www.makehumancommunity.org) (Data Collection AB, Joel Palmius, Jonas Hauquier) and its community packs suits01 and hair01 (Margaret Toigo and others), CC0 1.0, taken from the npm package `ara3d-data`.
 - Movement: "The data used in this project was obtained from mocap.cs.cmu.edu. The database was created with funding from NSF EIA-0196217." It is free to use in products that are sold, but the movement data itself may not be resold.
 
+## FidelityFX Super Resolution 1.0
+
+`src/graphics/enlarge.ts` follows the first pass (EASU) of AMD's [FidelityFX Super Resolution 1.0](https://github.com/GPUOpen-Effects/FidelityFX-FSR). Copyright (c) 2021 Advanced Micro Devices, Inc. All rights reserved. MIT License, with the same words as below.
+
 ## EZ-Tree licence
 
 MIT License

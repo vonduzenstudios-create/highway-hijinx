@@ -6,6 +6,7 @@ import {
 import { AIR_UNIFORM, AIR_GLSL, inAir } from '../weather/air';
 import { BEND, ROAD_BEND } from '../world/bend';
 import { BRIDGE, RAIL_X } from '../world/road';
+import { ENLARGE } from './enlarge';
 
 const VERT = 'varying vec2 vUv; void main() { vUv = uv; gl_Position = vec4(position.xy, 0., 1.); }';
 /**
@@ -51,6 +52,8 @@ export class Post {
   private aoMat: ShaderMaterial; private aoBlur: ShaderMaterial; private down: ShaderMaterial; private up: ShaderMaterial; private out: ShaderMaterial;
   private film = new WebGL3DRenderTarget(FILM, FILM, FILM, { type: HalfFloatType, format: RGBAFormat, minFilter: LinearFilter, magFilter: LinearFilter, depthBuffer: false });
   private develop: ShaderMaterial; private developed = false;
+  /** The finished picture before it is enlarged. */
+  private print?: WebGLRenderTarget; private enlarge: ShaderMaterial; private enlarged = false;
   private frame = 0;
 
   constructor(private r: WebGLRenderer) {
@@ -135,7 +138,7 @@ export class Post {
         vec3 c = s(0., 0.) * 4. + (s(-1., 0.) + s(1., 0.) + s(0., -1.) + s(0., 1.)) * 2. + s(-1., -1.) + s(1., -1.) + s(-1., 1.) + s(1., 1.);
         gl_FragColor = vec4(mix(texture2D(tBase, vUv).rgb, c / 16., .55), 1.);
       }`, { tMap: { value: null }, tBase: { value: null }, uPx: { value: new Vector2() } });
-    this.out = mat(/* glsl */ `varying vec2 vUv; uniform sampler2D tMap, tAo, tGlow, tPool; uniform vec2 uPx, uFocus; uniform float uSeed, uAspect, uSunny, uPool; ${CLEAN} ${DEPTH}
+    this.out = mat(/* glsl */ `varying vec2 vUv; uniform sampler2D tMap, tAo, tGlow, tPool; uniform vec2 uPx, uFocus; uniform float uSeed, uAspect, uSunny, uPool, uGrain; ${CLEAN} ${DEPTH}
       uniform highp sampler3D tFilm; uniform float uExposure; ${SHADES}
       vec3 lit(vec2 uv) {
         vec3 c = clean(tMap, uv).rgb;
@@ -163,19 +166,22 @@ export class Post {
           if (raw.w < .5) c = raw.rgb = n.rgb; // patched from the pixels around it
           if (n.w < .5) n = raw;
           vec3 edge = raw.rgb / (1. + raw.rgb) - n.rgb / (1. + n.rgb);
-          c = max(c * (1. + clamp(edge * .9, -.12, .12)), 0.);
+          // More of it before the picture is enlarged, which softens it again.
+          float crisp = mix(1.8, 1., uGrain); c = max(c * (1. + clamp(edge * .9 * crisp, -.12 * crisp, .12 * crisp)), 0.);
         }
         if (uPool > 0.) c = max(c * .12, c + texture2D(tPool, vUv).rgb);
         c = mix(c, texture2D(tGlow, vUv).rgb, .055);
         vec2 q = (vUv - .5) * vec2(uAspect, 1.) / uAspect;
         float fall = 1. + dot(q, q) * .9; c *= uExposure / (fall * fall); // lens falloff
         c = texture(tFilm, ((log2(clamp(c, 0., ${BRIGHT}.) + ${FAINT}) - hhL0) / hhL1 * (hhN - 1.) + .5) / hhN).rgb;
+        // A picture that is enlarged gets its grain afterwards, as fine as the screen. Until then a trace of it hides the steps of 8 bits.
         float g = ign(gl_FragCoord.xy + uSeed * 5.588) - .5;
-        gl_FragColor = vec4(c + g * (.012 + .008 * (1. - c)), 1.);
+        gl_FragColor = vec4(c + g * mix(vec3(.004), .012 + .008 * (1. - c), uGrain), 1.);
       }`, {
       ...shared, tMap: { value: null }, tAo: { value: null }, tGlow: { value: null }, uPx: { value: new Vector2() }, uFocus: { value: new Vector2() },
-      uSeed: { value: 0 }, uSunny: { value: 1 }, uPool: { value: 0 }, tPool: { value: null }, uAspect: { value: 1 }, uExposure: { value: 1 }, tFilm: { value: this.film.texture },
+      uSeed: { value: 0 }, uGrain: { value: 1 }, uSunny: { value: 1 }, uPool: { value: 0 }, tPool: { value: null }, uAspect: { value: 1 }, uExposure: { value: 1 }, tFilm: { value: this.film.texture },
     }, { defines: { TAPS: 28 } });
+    this.enlarge = mat(ENLARGE, { tMap: { value: null }, uSize: { value: new Vector2() }, uSeed: { value: 0 } });
     this.film.texture.wrapS = this.film.texture.wrapT = ClampToEdgeWrapping;
     this.develop = mat(/* glsl */ `varying vec2 vUv; uniform float uBlue; ${SHADES}
       #include <tonemapping_pars_fragment>
@@ -207,9 +213,10 @@ export class Post {
   /** The size drawn at, in real pixels. */
   get drawn(): { w: number; h: number } { return { w: this.size.x, h: this.size.y }; }
 
-  /** Size in real pixels. */
-  resize(w: number, h: number): void {
+  /** Size to draw at, in real pixels, and that of the canvas. A smaller picture is enlarged along its edges, see `enlarge.ts`. */
+  resize(w: number, h: number, canvas = w): void {
     w = Math.max(16, Math.round(w)); h = Math.max(16, Math.round(h));
+    this.enlarged = canvas > w * 1.03;
     if (this.size.x === w && this.size.y === h) return;
     this.size.set(w, h);
     this.allocate();
@@ -218,11 +225,12 @@ export class Post {
   private allocate(): void {
     const { x: w, y: h } = this.size;
     if (!w) return;
-    for (const t of [this.main, ...this.ao, ...this.pool, ...this.glow]) { t?.depthTexture?.dispose(); t?.dispose(); }
+    for (const t of [this.main, ...this.ao, ...this.pool, ...this.glow, this.print]) { t?.depthTexture?.dispose(); t?.dispose(); }
     const light = this.plain ? { type: UnsignedInt101111Type, format: RGBFormat } as const : { type: HalfFloatType, format: RGBAFormat } as const;
     const depthTexture = new DepthTexture(w, h, UnsignedIntType);
     depthTexture.minFilter = depthTexture.magFilter = NearestFilter;
     this.main = new WebGLRenderTarget(w, h, { ...light, samples: this.msaa, depthTexture, minFilter: LinearFilter, magFilter: LinearFilter });
+    this.print = new WebGLRenderTarget(w, h, { type: UnsignedByteType, format: RGBAFormat, depthBuffer: false, minFilter: NearestFilter, magFilter: NearestFilter });
     const half = () => new WebGLRenderTarget(w >> 1, h >> 1, { type: UnsignedByteType, format: RedFormat, depthBuffer: false });
     this.ao = [half(), half()];
     // The card gives these memory only once they are drawn to.
@@ -285,7 +293,13 @@ export class Post {
     o.uSunny.value = this.sunny; o.uPool.value = pools ? 1 : 0; o.tPool.value = pools ? this.pool[0].texture : null;
     o.uFocus.value.set(this.focus ?? 0, this.focus === null ? 0 : this.blur);
     o.uSeed.value = this.frame++ % 64; o.uAspect.value = w / h; o.uExposure.value = this.exposure;
-    this.pass(this.out, null);
+    o.uGrain.value = this.enlarged ? 0 : 1;
+    this.pass(this.out, this.enlarged ? this.print! : null);
+    if (this.enlarged) {
+      const e = this.enlarge.uniforms;
+      e.tMap.value = this.print!.texture; e.uSize.value.set(w, h); e.uSeed.value = o.uSeed.value;
+      this.pass(this.enlarge, null);
+    }
     r.info.autoReset = auto;
   }
 }

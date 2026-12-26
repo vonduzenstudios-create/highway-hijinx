@@ -3,6 +3,7 @@ import { isForecast } from './core/weather';
 import { Game } from './game';
 import type { Level } from './graphics/quality';
 import { Menu } from './menu/menu';
+import { Gauge } from './menu/gauge';
 import { Pace } from './menu/pace';
 import { load, parse, rateFor, save, type Settings } from './menu/settings';
 import { Bank } from './shop/bank';
@@ -101,11 +102,17 @@ function stock(game: Game, shop: Shop, tray: Tray, free: () => boolean): void {
 
 /** Plays while the menu is closed, and draws nothing at all while it is open. */
 function run(game: Game, menu: Menu, shop: Shop, trays: Tray[], slow: () => boolean): void {
-  const { ctx, gfx, player, round, drive, audio } = game, view = gfx.renderer.domElement, pace = new Pace(), meter = $('meter');
-  let last = 0, drawn = 0, since = 0, spent = 0;
+  const { ctx, gfx, player, round, drive, audio } = game, view = gfx.renderer.domElement, pace = new Pace(), meter = $('meter'), gauge = new Gauge();
+  let last = 0, drawn = 0, since = 0, spent = 0, sending = 0, running = false, asked = 0, nap = 0;
 
-  const tick = (now: number) => {
-    if (!pace.ready(now)) return;
+  const next = () => {
+    if (!running) return;
+    const rest = pace.rest(performance.now()), ask = () => { asked = requestAnimationFrame(tick); };
+    if (rest) nap = window.setTimeout(ask, rest); else ask();
+  };
+  const go = (on: boolean) => { running = on; cancelAnimationFrame(asked); clearTimeout(nap); next(); };
+  const tick = (now: number) => { if (pace.ready(now)) turn(now); next(); };
+  const turn = (now: number) => {
     const began = performance.now();
     const dt = last ? Math.min(0.1, (now - last) / 1000) : 0;
     last = now;
@@ -116,17 +123,16 @@ function run(game: Game, menu: Menu, shop: Shop, trays: Tray[], slow: () => bool
     if (!trays.some((t) => t.paint(ctx))) shop.paint(); // one picture a frame
     $('charge').style.transform = `scaleX(${player.charge || game.window.charge})`;
     document.body.classList.toggle('leaning', game.window.leaning > 0.6);
-    drawn++; spent += performance.now() - began;
+    drawn++; spent += performance.now() - began; sending += gfx.sending;
     if (now - since < 500) return;
-    const fps = (drawn * 1000) / (now - since), work = gfx.work;
-    if (menu.settings.meter) meter.textContent = `${Math.round(fps)} fps, ${gfx.post.drawn.w} x ${gfx.post.drawn.h}\ngame ${(spent / drawn).toFixed(0)} ms${work === null ? '' : `, graphics chip ${work.toFixed(0)} ms (${Math.min(100, Math.round((work * fps) / 10))}% busy)`}`;
-    drawn = 0; spent = 0; since = now;
+    if (menu.settings.meter) meter.textContent = gauge.read({ fps: (drawn * 1000) / (now - since), size: gfx.post.drawn, level: gfx.level, card: gfx.card, game: spent / drawn, sending: sending / drawn, work: gfx.work });
+    drawn = 0; spent = 0; sending = 0; since = now;
   };
   /** Takes the mouse. Browsers refuse this for a second after Esc. Then the next click on the game does it. */
   const grab = () => { try { void Promise.resolve(view.requestPointerLock?.()).catch(() => {}); } catch { /* drag to look still works */ } };
   const pause = () => {
     if (menu.open) return;
-    gfx.renderer.setAnimationLoop(null);
+    go(false);
     player.letGo(); drive.letGo(); game.window.letGo(); audio.pause();
     menu.pause();
     if (document.pointerLockElement) document.exitPointerLock();
@@ -142,7 +148,7 @@ function run(game: Game, menu: Menu, shop: Shop, trays: Tray[], slow: () => bool
     begun = true;
     audio.start();
     last = 0; since = performance.now(); drawn = 0;
-    gfx.renderer.setAnimationLoop(tick);
+    go(true);
     if (!shopping()) grab();
   };
   // A new level can need new shaders, and new weather a new sky, which holds the page up for a moment. Say so first, and let that be painted.
@@ -169,6 +175,10 @@ function run(game: Game, menu: Menu, shop: Shop, trays: Tray[], slow: () => bool
   let free = menu.settings.free;
   menu.onChange = (s) => { save(s); apply(s); if (s.free !== free) { free = s.free; game.onSupply?.(); } };
   apply(menu.settings);
+
+  // Photographs of the things to throw and to buy. Each makes the game wait for the graphics card, so as many as possible are taken before Play is pressed.
+  const develop = () => { if (menu.open && (trays.some((t) => t.paint(ctx)) || shop.paint())) setTimeout(develop, 30); };
+  setTimeout(develop, 300);
 
   // Esc frees the mouse, and the browser keeps that key to itself. Looking at something else pauses too.
   document.addEventListener('pointerlockchange', () => { if (!document.pointerLockElement && !shopping()) pause(); });

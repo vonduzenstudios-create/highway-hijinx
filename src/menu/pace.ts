@@ -16,4 +16,13 @@ export class Pace {
     this.due = (now - this.due > step ? now : this.due) + step;
     return true;
   }
+
+  /**
+   * Milliseconds in which no refresh can be of use. Asking to be called at every refresh of a fast screen, only to skip most
+   * of them, keeps the browser and the processor awake for nothing. Wakes up early enough for a timer that is late.
+   */
+  rest(now: number): number {
+    const free = this.due - now - 12;
+    return free > 4 ? Math.min(free, this.period) : 0;
+  }
 }

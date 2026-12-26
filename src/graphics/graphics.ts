@@ -189,14 +189,14 @@ export class Graphics {
 
   resize(w: number, h: number): void {
     this.css = { w, h };
-    const { ratio, pixels } = LEVELS[quality.level];
+    const { ratio, pixels, drawn } = LEVELS[quality.level];
     const base = this.opts.pixelRatio ?? Math.min(devicePixelRatio, ratio, Math.sqrt(pixels / Math.max(1, w * h)));
     this.renderer.setPixelRatio(base);
     this.renderer.setSize(w, h, false);
     this.camera.aspect = w / h;
     this.camera.updateProjectionMatrix();
-    const p = base * this.scale;
-    this.post.resize(w * p, h * p);
+    const p = base * this.scale * Math.min(1, Math.sqrt(drawn / Math.max(1, w * h)) / base);
+    this.post.resize(w * p, h * p, w * base);
   }
 
   /** Pixels along one side of each shadow map. */
@@ -221,6 +221,8 @@ export class Graphics {
     this.savings = this.sacrifices(); this.warm = 12; this.times.length = 0; this.clock.forget();
   }
 
+  /** Milliseconds the processor took to hand the last picture to the graphics card, waiting for it included. */
+  sending = 0;
   /** Milliseconds the graphics card works on a frame. null while unknown. */
   get work(): number | null { return this.clock.ms; }
 
@@ -299,7 +301,7 @@ export class Graphics {
     if (this.stage && this.envDone) {
       const room = this.stage, all = () => this.indoors(room);
       if (alone || !this.opts.adaptive) { all(); return; }
-      this.adapt(); this.clock.around(all);
+      this.sending = 0; this.adapt(); this.clock.around(all);
       return;
     }
     lookFrom(this.camera.position.z);
@@ -310,6 +312,8 @@ export class Graphics {
     const all = () => { this.post.render(this.scene, this.camera); this.mirrors?.render(this.renderer, this.camera, this.post.drawn.h); };
     if (alone || !this.opts.adaptive) { all(); return; }
     this.adapt();
+    const began = performance.now();
     this.clock.around(all);
+    this.sending = performance.now() - began;
   }
 }
