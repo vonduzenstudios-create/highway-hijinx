@@ -3,7 +3,7 @@
 #stream[hidden], .paused #stream { display: none; }
 #meter:not([hidden]) ~ #stream { top: 134px; max-height: min(430px, calc(100vh - 288px)); }
 /* At the wheel it leaves the mirror above and the map below free. */
-.driving #stream, .driving #meter:not([hidden]) ~ #stream { top: 35vh; max-height: 31vh; }
+.driving #stream, .driving #meter:not([hidden]) ~ #stream { top: 35vh; max-height: 29vh; }
 .st-top { flex: none; display: flex; align-items: center; gap: 9px; padding: 9px 12px 8px; font-variant-numeric: tabular-nums; font-weight: 600; }
 .st-top b { padding: 1px 7px; border-radius: 4px; background: #e0202f; font-size: 13px; letter-spacing: .04em; }
 .st-fans { margin-left: auto; font-weight: 400; color: #ffffffb8; }

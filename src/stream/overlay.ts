@@ -50,6 +50,8 @@ export class Overlay {
     if (this.fans.textContent !== fans) this.fans.textContent = fans;
     this.ask();
     this.chat.replaceChildren(...s.recent.slice(-LINES).map((l) => this.line(l)));
+    // A line that does not fit as a whole goes.
+    while (this.chat.childElementCount > 1 && (this.chat.firstElementChild as HTMLElement).offsetTop < this.chat.offsetTop) this.chat.firstElementChild!.remove();
   }
 
   /** What chat pays for, or what became of it. */
