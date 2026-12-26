@@ -223,6 +223,9 @@ export class Post {
   render(scene: Scene, camera: PerspectiveCamera): void {
     const r = this.r, { x: w, y: h } = this.size, auto = r.info.autoReset;
     r.info.autoReset = false; r.info.reset();
+    const pools = this.wet > 0 && !this.plain;
+    // Merging the depths of all samples is slow on Windows, so only when one of the effects below reads them.
+    this.main.resolveDepthBuffer = this.ambientOcclusion || pools || this.focus !== null;
     r.setRenderTarget(this.main);
     r.render(scene, camera);
     this.depth.value = this.main.depthTexture;
@@ -236,7 +239,6 @@ export class Post {
       u.tAo.value = this.ao[0].texture; u.uDir.value.set(2 / w, 0); this.pass(this.aoBlur, this.ao[1]);
       u.tAo.value = this.ao[1].texture; u.uDir.value.set(0, 2 / h); this.pass(this.aoBlur, this.ao[0]);
     } else { r.setRenderTarget(this.ao[0]); r.setClearColor(0xffffff, 1); r.clear(); }
-    const pools = this.wet > 0 && !this.plain;
     if (pools) {
       const m = this.smear.uniforms;
       this.world.value.copy(camera.matrixWorld); this.mirror.uniforms.tMap.value = this.main.texture; this.pass(this.mirror, this.pool[0]);

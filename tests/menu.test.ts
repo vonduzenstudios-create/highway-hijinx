@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { levelFor } from '../src/graphics/quality';
+import { builtIn, cardName, levelFor } from '../src/graphics/quality';
 import { Pace } from '../src/menu/pace';
 import { parse } from '../src/menu/settings';
 
@@ -34,6 +34,16 @@ describe('graphics level for a card', () => {
     for (const n of ['NVIDIA GeForce RTX 3060', 'AMD Radeon RX 6700 XT']) expect(card(n), n).toBe('high');
     for (const n of ['NVIDIA GeForce RTX 3060 Laptop GPU', 'AMD Radeon RX 6600M', 'NVIDIA GeForce GTX 1660', 'Intel(R) Arc(TM) A770 Graphics', 'Apple M2']) expect(card(n), n).toBe('medium');
   });
+});
+
+it('tells a chip in the processor from a card of its own', () => {
+  const full = (n: string) => `ANGLE (Vendor, ${n} (0x00001638) Direct3D11 vs_5_0 ps_5_0, D3D11)`;
+  for (const n of ['AMD Radeon(TM) Graphics', 'AMD Radeon(TM) Vega 8 Graphics', 'AMD Radeon RX Vega 11 Graphics', 'AMD Radeon 780M Graphics', 'AMD Radeon(TM) 610M', 'Intel(R) UHD Graphics 620', 'Intel(R) Arc(TM) 140V GPU'])
+    expect(builtIn(full(n)), n).toBe(true);
+  for (const n of ['NVIDIA GeForce RTX 3060 Laptop GPU', 'NVIDIA GeForce GTX 1650', 'AMD Radeon RX 6600M', 'AMD Radeon RX 580 Series', 'Intel(R) Arc(TM) A770 Graphics']) expect(builtIn(full(n)), n).toBe(false);
+  expect(cardName(full('AMD Radeon(TM) Graphics'))).toBe('AMD Radeon Graphics');
+  expect(cardName('ANGLE (Apple, ANGLE Metal Renderer: Apple M2, Unspecified Version)')).toContain('Apple M2');
+  expect(cardName('')).toBe('');
 });
 
 it('keeps only sensible saved settings', () => {
