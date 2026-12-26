@@ -4,7 +4,7 @@ import { doorOf } from '../places';
 import { bone, BONES, HEAD, Pose, UPPER, type Limb, type Motion, type Skeleton } from './rig';
 
 const X = new Vector3(1, 0, 0), Y = new Vector3(0, 1, 0), Z = new Vector3(0, 0, 1);
-const q = new Quaternion(), q2 = new Quaternion(), t = new Vector3(), h = new Vector3(), f = new Vector3(), th = new Vector3(), g = new Vector3();
+const q = new Quaternion(), q2 = new Quaternion(), q3 = new Quaternion(), t = new Vector3(), h = new Vector3(), f = new Vector3(), th = new Vector3(), g = new Vector3();
 const M = new Matrix4(), ONE = new Vector3(1, 1, 1);
 const clamp = (x: number, a: number, b: number) => (x < a ? a : x > b ? b : x);
 const ease = (a: number, b: number, x: number) => { const u = clamp((x - a) / (b - a), 0, 1); return u * u * (3 - 2 * u); };
@@ -114,8 +114,8 @@ export class FootBody {
     const k = Math.min(1, dt * 7), s = this.clock;
 
     // Crouch with both feet where they were.
-    const down = still && p.act === 'cower' ? 1 : 0;
-    this.squat += (down - this.squat) * Math.min(1, dt * 9);
+    const down = still && p.act === 'cower' ? 1 : 0, bend = p.act === 'grab' ? p.stoop : 0;
+    this.squat += (Math.max(down, bend) - this.squat) * Math.min(1, dt * (bend ? 14 : 9));
     if (this.squat > 0.01) {
       const a = this.squat, L = pose.pos[bone.footL].clone(), R = pose.pos[bone.footR].clone();
       pose.hips.y -= sk.leg * 0.5 * a; pose.hips.z -= 0.16 * a;
@@ -181,12 +181,54 @@ export class FootBody {
       pose.fist[1] += (1 - pose.fist[1]) * a; pose.point[1] = fist ? 0 : a;
     }
     if (p.act === 'blaze') this.flail(p, sk, pose);
+    if (p.act === 'mired' && still) this.tug(p, sk, pose);
+    if (p.act === 'grab' || p.act === 'cheer') this.windfall(p, sk, pose, bend);
     // A hurt person holds their side.
-    if (p.act !== 'blaze' && p.brain.injury > 0.35 && this.arms < 0.3 && p.act !== 'rant' && p.gait !== 'run' && p.gait !== 'sprint') {
+    if (p.act !== 'blaze' && p.brain.injury > 0.35 && this.arms < 0.3 && p.act !== 'rant' && p.act !== 'grab' && p.act !== 'cheer' && p.gait !== 'run' && p.gait !== 'sprint') {
       t.copy(pose.pos[bone.spine]).add(h.set(-0.1, 0.12, 0.17).applyQuaternion(pose.rot[bone.spine]));
       pose.reach(sk, 'armL', t, h.set(0.9, -0.5, 0.1), 0.95); pose.aim(sk, 'L', f.set(-0.95, 0.05, 0.1), th.set(0, 1, 0.2), 0.95);
     }
     pose.finish(sk);
+  }
+
+  /** Shoes stuck in glue: a knee comes up, the heel follows a little way and snaps back, and the arms keep the balance. */
+  private tug(p: Person, sk: Skeleton, pose: Pose): void {
+    const s = this.clock * (0.9 + 0.25 * this.quirk), turn = Math.sin(s * 1.7), left = turn > 0, heave = Math.abs(turn), strain = heave ** 3, sway = 0.2 * Math.sin(s * 1.7 + 0.5);
+    const L = pose.pos[bone.footL].clone(), R = pose.pos[bone.footR].clone();
+    pose.hips.y -= sk.leg * (0.05 + 0.07 * strain); pose.hips.x += (left ? -0.09 : 0.09) * heave;
+    pose.turn(UPPER, q.setFromAxisAngle(Z, sway).multiply(q2.setFromAxisAngle(X, 0.28 * strain - 0.05)).multiply(q3.setFromAxisAngle(Y, 0.3 * turn)));
+    pose.solve(sk);
+    const up = 0.13 * strain * (0.8 + 0.2 * Math.sin(s * 23));
+    pose.reach(sk, 'legL', left ? L.add(h.set(0, up, 0.03 * strain)) : L, h.set(0.3, 0.1, 1)); pose.reach(sk, 'legR', left ? R : R.add(h.set(0, up, 0.03 * strain)), h.set(-0.3, 0.1, 1));
+    for (const [i, k] of [[0, 1], [1, -1]] as const) {
+      const side = i ? 'R' : 'L', A = pose.pos[bone[`arm${side}`]], w = Math.sin(s * 5.2 + i * 2.4), grab = (i === 0) === left ? strain : 0;
+      // The hands on the side that pulls go to the knee, the other arm is out for balance.
+      t.copy(A).add(h.set(k * (0.42 + 0.05 * w), -0.12 + 0.2 * w + k * sway, 0.1)); f.set(k * 0.85, 0.25 * w, 0.3); th.set(0, 0.5, 0.8);
+      if (grab > 0.02) { t.lerp(h.copy(A).add(g.set(-k * 0.02, -0.5, 0.26)), grab); f.lerp(g.set(0, -0.7, 0.6), grab); }
+      pose.reach(sk, i ? 'armR' : 'armL', t, h.set(k * 0.6, -0.6, -0.5), 0.92); pose.aim(sk, side, f.normalize(), th, 0.8); pose.fist[i] = 0.15 + 0.5 * grab;
+    }
+  }
+
+  /** Money: one hand snatches it off the road, the other presses to the chest what they have. Then both arms go up. */
+  private windfall(p: Person, sk: Skeleton, pose: Pose, bend: number): void {
+    const s = this.clock;
+    pose.solve(sk);
+    if (p.act === 'cheer') {
+      for (const [i, k] of [[0, 1], [1, -1]] as const) {
+        const side = i ? 'R' : 'L', A = pose.pos[bone[`arm${side}`]], pump = Math.sin(s * 8.5 + this.quirk * 6 + i * 0.4);
+        t.copy(A).add(h.set(k * (0.17 + 0.03 * pump), 0.47 + 0.06 * pump, 0.1)); f.set(k * 0.15, 0.97, 0.12); th.set(-k * 0.7, 0, -0.6);
+        pose.reach(sk, i ? 'armR' : 'armL', t, h.set(k, -0.2, -0.3), 0.96); pose.aim(sk, side, f, th, 0.96); pose.fist[i] = i ? 1 : 0.85;
+      }
+      return;
+    }
+    if (p.purse > 0) {
+      t.copy(pose.pos[bone.spine]).add(h.set(-0.05, 0.2, 0.18).applyQuaternion(pose.rot[bone.spine]));
+      pose.reach(sk, 'armL', t, h.set(0.9, -0.5, 0.1), 0.95); pose.aim(sk, 'L', f.set(-0.95, 0.1, 0.1), th.set(0, 1, 0.2), 0.95); pose.fist[0] = 0.6;
+    }
+    if (bend < 0.05) return;
+    // Sweeps it together in front of the feet.
+    t.set(-0.06 + 0.13 * Math.sin(s * 7), 0.07, 0.5 + 0.05 * Math.cos(s * 7)).lerp(h.copy(pose.pos[bone.handR]), 1 - bend);
+    pose.reach(sk, 'armR', t, h.set(-0.8, 0.1, -0.4), bend); pose.aim(sk, 'R', f.set(0.1, -0.75, 0.6), th.set(0.8, 0.3, 0.3), bend); pose.fist[1] += ((Math.sin(s * 7) > 0 ? 0.8 : 0.15) - pose.fist[1]) * bend;
   }
 
   /** Running with clothes on fire: arms beat the air and the flames, the trunk twists after them. */

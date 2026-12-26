@@ -11,7 +11,7 @@ const urls = import.meta.glob('./assets/*', { query: '?url', import: 'default', 
 
 /** Most people drawn at once. */
 export const MAX_PEOPLE = 96;
-const FACE_AT = BONES * 3, TINT_AT = FACE_AT + 3, FLESH_AT = TINT_AT + 1, ROW = FLESH_AT + 2;
+const FACE_AT = BONES * 3, TINT_AT = FACE_AT + 3, FLESH_AT = TINT_AT + 1, ROW = FLESH_AT + 3;
 
 /** One of the people the game can put in a car. */
 export interface PersonModel { id: string; sex: 'male' | 'female'; age: number; skeleton: Skeleton; /** Where glasses sit in the rest pose: the bridge of the nose, half the width at the ears, and how far back those are. */ glasses: { bridge: Vector3; half: number; ears: number } }
@@ -53,6 +53,7 @@ varying vec4 vTint;
 varying float vFaceY;
 varying float vFlush;
 varying vec4 vChar;
+varying vec4 vDaub;
 mat4 hhBone(float b) {
   int x = int(b) * 3, y = int(aWho);
   vec4 r0 = texelFetch(uBones, ivec2(x, y), 0), r1 = texelFetch(uBones, ivec2(x + 1, y), 0), r2 = texelFetch(uBones, ivec2(x + 2, y), 0);
@@ -119,6 +120,7 @@ if (int(aInfo.x + .5) == 2) {
 vec3 objectNormal = normalize(mat3(hhM) * (hhN + hhLean));
 vFlush = texelFetch(uBones, ivec2(${FLESH_AT}, int(aWho)), 0).w * exp(-pow(length((position * 2.2 - uEyes - vec3(0., -.035, .03)) * vec3(1., .8, 1.)) / .062, 4.));
 vChar = vec4(position * 2.2, texelFetch(uBones, ivec2(${FLESH_AT + 1}, int(aWho)), 0).w);
+vDaub = texelFetch(uBones, ivec2(${FLESH_AT + 2}, int(aWho)), 0);
 vStuff = aInfo.x; vTint = texelFetch(uBones, ivec2(${TINT_AT}, int(aWho)), 0); vFaceY = position.y * 2.2;
 `;
 const fragmentHead = /* glsl */ `
@@ -127,6 +129,7 @@ varying vec4 vTint;
 varying float vFaceY;
 varying float vFlush;
 varying vec4 vChar; // place in the rest pose, soot
+varying vec4 vDaub; // paint, flour or juice all over them, and how much: below zero it is dry
 float hhSpeck(vec3 p) { p = fract(p * .3183 + .1); p *= 17.; return fract(p.x * p.y * p.z * (p.x + p.y + p.z)); }
 float hhSmudge(vec3 x) { vec3 i = floor(x), f = fract(x); f = f * f * (3. - 2. * f);
   return mix(mix(mix(hhSpeck(i), hhSpeck(i + vec3(1, 0, 0)), f.x), mix(hhSpeck(i + vec3(0, 1, 0)), hhSpeck(i + vec3(1, 1, 0)), f.x), f.y),
@@ -152,6 +155,14 @@ if (vChar.w > .01 && hhStuff != 3 && hhStuff != 5) {
   float s = hhSmudge(vChar.xyz * 9.) * .6 + hhSmudge(vChar.xyz * 31.) * .4, on = smoothstep(.95 - vChar.w * .75, 1.2 - vChar.w * .75, s + (hhStuff == 0 ? -.02 : .1));
   diffuseColor.rgb = mix(diffuseColor.rgb, vec3(.013, .011, .01) + diffuseColor.rgb * .03, on * (hhStuff == 0 ? .78 : hhStuff == 2 ? .7 : .97));
   hhRough = mix(hhRough, .95, on);
+}
+if (abs(vDaub.a) > .01 && hhStuff != 5) {
+  // It comes from above and in front: thick on head, chest and arms, in runs and splashes further down. Powder has soft edges, and eyes stay open.
+  float k = abs(vDaub.a), dry = step(vDaub.a, 0.), fine = hhSmudge(vChar.xyz * vec3(34., 15., 34.));
+  float s = hhSmudge(vChar.xyz * vec3(11., 5., 11.)) * .62 + fine * .38 + smoothstep(.1, 1.5, vChar.y) * .32 - (hhStuff == 3 ? .5 : 0.), edge = mix(.05, .34, dry), at = 1.34 - .8 * k;
+  float on = smoothstep(at - edge, at + edge, s) * mix(1., .93, dry);
+  diffuseColor.rgb = mix(diffuseColor.rgb, vDaub.rgb * (.86 + .22 * fine), on);
+  hhRough = mix(hhRough, mix(.2, .97, dry), on);
 }
 diffuseColor.a = 1.;
 `;
@@ -287,7 +298,9 @@ export class Crowd {
       }
       d.set(pose.face, o); o += 12;
       d[o] = f.tint.r; d[o + 1] = f.tint.g; d[o + 2] = f.tint.b; d[o + 3] = f.indoors;
-      d.set(pose.flesh, o + 4);
+      for (let i = 0; i < 8; i++) d[o + 4 + i] = pose.flesh[i];
+      if (pose.flesh[8]) DAUB.setHex(pose.flesh[9]);
+      d[o + 12] = DAUB.r; d[o + 13] = DAUB.g; d[o + 14] = DAUB.b; d[o + 15] = pose.flesh[8];
       const lod = dist * quality.cars < 5.5 ? 0 : dist * quality.cars < 20 ? 1 : 2, c = counts[f.model];
       this.batches[f.model].who[lod].array[c[lod]++] = row;
       if (f.indoors < 0.5) outside[f.model][lod] = true;
@@ -303,5 +316,6 @@ export class Crowd {
   }
 }
 
+const DAUB = new Color();
 const VIEW = new Frustum(), BALL = new Sphere(), M = new Matrix4();
 const Q = new Quaternion(), QA = new Quaternion(), P = new Vector3(), R = new Vector3();

@@ -23,6 +23,10 @@ export interface Mind {
   readonly airbagAt: number;
   /** The car has a flat tyre. */
   readonly lame?: boolean;
+  /** Has stopped for the money on the road and wants out. */
+  readonly tempted?: boolean;
+  /** The car is glued to the road. */
+  readonly mired?: boolean;
   /** Seconds stuck in a jam, long enough of which makes people get out. */
   readonly waiting: number;
   readonly distracted: boolean;

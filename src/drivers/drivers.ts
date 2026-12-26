@@ -3,6 +3,7 @@ import { mulberry, type GameContext, type System } from '../core/context';
 import type { Torch } from '../fx/burning';
 import type { Vehicle } from '../vehicles/vehicle';
 import { appraise, heft, Threat } from './appraise';
+import { daub } from './daub';
 import { DriverBrain } from './brain';
 import { glimpse } from './conditions';
 import { DriverFigures, type PeopleFrame } from './figures';
@@ -115,6 +116,7 @@ export class DriverSystem implements System {
       if (p) p.brain.injury = Math.max(p.brain.injury, Math.min(0.6, item.def.mass / 90));
     });
     ctx.events.on('vehicleHit', (e) => hit(e.vehicle, e.impulse, e.point));
+    ctx.events.on('itemBroke', ({ item, point }) => daub(ctx, this.everyone(), item, point));
     ctx.events.on('itemHitVehicle', (e) => { if (e.speed > 3) hit(e.vehicle, e.impulse * 3, e.point); });
     ctx.events.on('pelletHit', ({ kind, vehicle, point, speed }) => {
       const loud = (kind === 'golf' ? 0.25 : kind === 'can' ? 0.5 : 0.2) * Math.min(1.4, speed / 12);

@@ -13,12 +13,15 @@ import { Bees } from './bees';
 import type { Burning } from './burning';
 import { Chunks, crumb, Shards } from './debris';
 import { Dozens } from './dozens';
+import { Linen } from './linen';
 import { Marks } from './marks';
 import { Ropes } from './ropes';
 import { Smoke, Sparks } from './smoke';
 import { Surfaces } from './surfaces';
 
 const v3 = new Vector3(), lo = new Vector3(), hi = new Vector3(), GREY = new Color(0xa8a298), tint = new Color();
+/** Industrial glue: thick, pale, a little yellow. */
+const GLUE = 0xe3d8b0;
 /** Broken stuff ground fine loses most of its colour. */
 const dustOf = (color: number) => tint.set(color).lerp(GREY, 0.72).getHex();
 
@@ -38,6 +41,7 @@ export class Effects implements System {
   private bees!: Bees;
   private dozens!: Dozens;
   private ropes!: Ropes;
+  private linen!: Linen;
 
   /** Someone breaking wind: where, and for how long it has gone on out of how long. */
   private wind = { at: new Vector3(), t: 1, seconds: 0 };
@@ -51,7 +55,7 @@ export class Effects implements System {
     this.glass.mesh.castShadow = false;
     this.bits = new Chunks(1500, crumb(5, 0.55), new MeshStandardMaterial({ roughness: 0.85, metalness: 0.05, flatShading: true }), 0.25, 0.16);
     this.wet = new Chunks(700, new SphereGeometry(0.5, 7, 5).scale(1, 1.25, 1), new MeshPhysicalMaterial({ roughness: 0.12, clearcoat: 1 }), 0, 1, true);
-    this.shards = new Shards(ctx.scene); this.smoke = new Smoke(900, r); this.sparks = new Sparks(1400); this.marks = new Marks(ctx.scene, r); this.bees = new Bees(ctx.scene); this.dozens = new Dozens(ctx.scene); this.ropes = new Ropes(ctx.scene);
+    this.shards = new Shards(ctx.scene); this.smoke = new Smoke(900, r); this.sparks = new Sparks(1400); this.marks = new Marks(ctx.scene, r); this.bees = new Bees(ctx.scene); this.dozens = new Dozens(ctx.scene); this.ropes = new Ropes(ctx.scene); this.linen = new Linen(ctx.scene);
     ctx.scene.add(this.glass.mesh, this.bits.mesh, this.wet.mesh, this.smoke.mesh, this.sparks.mesh);
     this.wet.onLand = (x, _y, z, size, color, car) => { if (!car && r() < 0.75) this.marks.wet.add(x, z, size * (5 + r() * 9), color); };
     if (this.items) this.items.onShard = (s) => this.shards.add(s, r);
@@ -152,10 +156,13 @@ export class Effects implements System {
       for (let i = 0; i < 34; i++) this.sparks.add(p.x + rnd(0.2), p.y + 0.1, p.z + rnd(0.2), vx * 0.6 + rnd(4.5), 1 + r() * 4, vz * 0.6 + rnd(4.5), 0.3 + r() * 0.6);
       if (!v) this.marks.dry.add(p.x, p.z, radius * 2.3, 0x0b0908);
     });
-    on.on('oilSpilt', ({ point: p, radius }) => {
+    on.on('oilSpilt', ({ point: p, radius, glue }) => {
+      const color = glue ? GLUE : 0x0a0805;
       // A pool has a dark middle and a thin edge, so it takes a few splashes on top of one another.
-      this.marks.wet.add(p.x, p.z, radius * 0.9, 0x0a0805, radius * 2.7, 1.2);
-      for (let i = 0; i < 3; i++) { const a = r() * 6.28; this.marks.wet.add(p.x + Math.cos(a) * radius * 0.55, p.z + Math.sin(a) * radius * 0.55, radius * 0.4, 0x0a0805, radius * (1.2 + r() * 0.6), 1.6); }
+      this.marks.wet.add(p.x, p.z, radius * 0.9, color, radius * 2.7, glue ? 2 : 1.2);
+      // Glue is too thick to run thin anywhere.
+      if (glue) for (let i = 0; i < 9; i++) { const a = i * 2.4, k = radius * (0.2 + 0.07 * i); this.marks.wet.add(p.x + Math.cos(a) * k, p.z + Math.sin(a) * k, radius * 0.5, color, radius * (1.5 - 0.06 * i), 1.6); }
+      else for (let i = 0; i < 3; i++) { const a = r() * 6.28; this.marks.wet.add(p.x + Math.cos(a) * radius * 0.55, p.z + Math.sin(a) * radius * 0.55, radius * 0.4, color, radius * (1.2 + r() * 0.6), 1.6); }
     });
     on.on('itemVents', ({ item, seconds, what }) => { this.vents.push({ item, left: seconds, what }); });
     on.on('rocketFired', ({ point, velocity, seconds }) => {
@@ -258,7 +265,7 @@ export class Effects implements System {
     }
     this.items?.rubble.sync();
     this.bees.draw(this.tricks?.swarms ?? [], ctx.time);
-    if (this.tricks) { this.dozens.draw(this.tricks.pellets.frame); this.ropes.draw(this.tricks.tethers.frame, ctx.time); }
+    if (this.tricks) { this.dozens.draw(this.tricks.pellets.frame); this.ropes.draw(this.tricks.tethers.frame, ctx.time); this.linen.draw(this.tricks.sheets.frame); }
     this.smoke.update(dt, ctx.time, ctx.camera);
   }
 
@@ -319,6 +326,8 @@ export class Effects implements System {
     }
     for (const v of ctx.vehicles) {
       const vx = v.velocity.x, vz = v.velocity.z;
+      // Tyres that came through glue leave some of it on the road, less and less.
+      for (const w of v.wheels) if (w.tack > 0.25 && w.attached && v.speed > 1.5 && w.pos.y < v.spec.wheelRadius + 0.15 && r() < v.speed / 38) this.marks.wet.add(w.pos.x, w.pos.z, (0.12 + 0.16 * r()) * (0.6 + w.tack), GLUE);
       for (const w of v.wheels) if (w.attached && w.slip > 3.5 && w.pos.y < v.spec.wheelRadius + 0.15 && r() < Math.min(1, w.slip / 14))
         // Rubber smokes on a dry road. Else it is water or snow that a sliding wheel throws up.
         if (!this.dry(ctx, w.pos.x, w.pos.z)) this.smoke.add({ x: w.pos.x + rnd(0.15), y: 0.1, z: w.pos.z + rnd(0.15), vx: vx * 0.55 + rnd(1.4), vy: 0.5 + r() * 1.1, vz: vz * 0.55 + rnd(1.4), size: 0.1 + r() * 0.1, grow: 1.5, life: 0.35 + r() * 0.5, color: ctx.weather.snow ? 0xe6eaf0 : 0xc3c8cd, alpha: Math.min(0.3, 0.06 + w.slip * 0.012), rise: -1.2 }, r);

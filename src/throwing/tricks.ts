@@ -6,19 +6,22 @@ import type { Spill } from './catalog';
 import type { Item } from './item';
 import { Boarding } from './boarding';
 import { Pellets, type PelletFrame } from './pellets';
+import { Sheets } from './sheets';
 import { Tethers, type LineFrame } from './tethers';
 import { STRIP } from './props';
 import { Unruly, type Cloud, type Swarm } from './unruly';
 
 /** Oil or things that roll on the road: where, how wide, and the grip left there. */
-export interface Slick { at: Vector3; radius: number; age: number; hold: number; /** How bad it looks to a driver, 0 to 1. Oil is seen too late to matter. */ scare?: number }
+export interface Slick { at: Vector3; radius: number; age: number; hold: number; /** How bad it looks to a driver, 0 to 1. Oil is seen too late to matter. */ scare?: number; /** It holds fast instead of letting go. */ glue?: boolean; /** The drum it came out of. */ from?: Item; /** As wide as it was last shown. */ told?: number }
 
-export interface TricksFrame { swarms: Swarm[]; pellets: PelletFrame; lines: LineFrame[] }
+export interface TricksFrame { swarms: Swarm[]; pellets: PelletFrame; lines: LineFrame[]; sheets: Float32Array[] }
 
 /** Puddles at most. The oldest goes first. */
 const MOST = 40;
 /** Grip left on oil, as a share of that on dry road: about what tyres have been measured to hold. */
 const OILY = 0.17;
+/** How fast glue wears off a rolling tyre, share a second. A car at 28 m/s stands long before that. */
+const WEARS = 0.13;
 /** And on a road full of small things that roll away under the tread. */
 const ROLLING = 0.22;
 /** How fast an oily tyre wipes itself clean on dry road, share of its grip each second. */
@@ -41,21 +44,25 @@ export class Tricks implements System {
   readonly pellets = new Pellets();
   /** Chains and cords between the bridge and what was thrown. */
   readonly tethers = new Tethers();
+  /** Bedsheets in the air and over cars. */
+  readonly sheets = new Sheets();
   readonly clouds: readonly Cloud[] = this.unruly.clouds;
   readonly swarms: Swarm[] = this.unruly.swarms;
+  /** Cars that have been told about because glue holds them. */
+  private glued = new Set<Vehicle>();
   private leaks: { item: Item; left: number; owed: number }[] = [];
 
   init(ctx: GameContext): void {
     this.boarding.init(ctx); this.pellets.init(ctx); this.tethers.init(ctx);
     this.pellets.onSpread = (kind, at) => {
       // They take the grip off tyres one by one, but people see all of them at once.
-      if (kind === 'egg') return;
+      if (kind === 'egg' || kind === 'bill') return;
       if (this.slicks.length >= MOST) this.slicks.shift();
       this.slicks.push({ at: new Vector3(at.x, 0, at.z), radius: 2.4, age: 0, hold: 1, scare: 0.5 });
     };
     ctx.events.on('itemBroke', ({ item, point, velocity }) => {
-      const { oil, spill, rollers } = item.def;
-      if (oil) this.gush(ctx, item, velocity, oil);
+      const { oil, glue, spill, rollers } = item.def;
+      if (oil || glue) this.gush(ctx, item, velocity, oil ?? glue!, !!glue);
       if (rollers) this.scatter(point, velocity, rollers, heft(item.def));
       if (item.def.trick) this.unruly.start(ctx, item);
       if (spill?.reach) this.shower(ctx, point, spill, spill.reach);
@@ -63,9 +70,9 @@ export class Tricks implements System {
   }
 
   /** The drum gives way: most comes out at once, thrown forward, and the rest while it rolls on. */
-  private gush(ctx: GameContext, item: Item, velocity: Vector3, litres: number): void {
+  private gush(ctx: GameContext, item: Item, velocity: Vector3, litres: number, glue: boolean): void {
     const p = item.position, s = Math.hypot(velocity.x, velocity.z) || 1, x = velocity.x / s, z = velocity.z / s, far = Math.min(4, 0.6 + s * 0.16);
-    for (const [along, share] of [[0, 0.28], [far * 0.5, 0.18], [far, 0.12]]) this.pool(ctx, P.set(p.x + x * along + (ctx.random() - 0.5) * 0.8, 0, p.z + z * along), litres * share);
+    for (const [along, share] of [[0, 0.28], [far * 0.5, 0.18], [far, 0.12]]) this.pool(ctx, P.set(p.x + x * along + (ctx.random() - 0.5) * 0.8, 0, p.z + z * along), litres * share, glue ? item : undefined);
     this.leaks.push({ item, left: litres * 0.42, owed: 0 });
   }
 
@@ -79,15 +86,20 @@ export class Tricks implements System {
     }
   }
 
-  /** Oil on the road at a point. Running into a pool that is there makes that one bigger. */
-  pool(ctx: GameContext, at: Vector3, litres: number): void {
+  /** Oil or glue on the road at a point. Running into a pool that is there makes that one bigger. */
+  pool(ctx: GameContext, at: Vector3, litres: number, from?: Item): void {
+    const glue = !!from;
     // The median barrier stops it.
-    const x = (Math.sign(at.x) || 1) * Math.max(0.5, Math.abs(at.x)), near = this.slicks.find((q) => q.hold === OILY && Math.hypot(q.at.x - x, q.at.z - at.z) < q.radius * 0.35);
-    if (near) { near.radius = Math.min(3.2, Math.hypot(near.radius, SPREAD * Math.sqrt(litres))); return; }
+    const x = (Math.sign(at.x) || 1) * Math.max(0.5, Math.abs(at.x)), near = this.slicks.find((q) => (glue ? q.glue : q.hold === OILY) && Math.hypot(q.at.x - x, q.at.z - at.z) < q.radius * 0.35);
+    if (near) {
+      near.radius = Math.min(3.4, Math.hypot(near.radius, SPREAD * Math.sqrt(litres)));
+      if (near.radius > near.told! * 1.2) { near.told = near.radius; ctx.events.emit('oilSpilt', { point: near.at, radius: near.radius, glue }); }
+      return;
+    }
     if (this.slicks.length >= MOST) this.slicks.shift();
-    const q = { at: new Vector3(x, 0, at.z), radius: SPREAD * Math.sqrt(litres), age: 0, hold: OILY };
-    this.slicks.push(q);
-    ctx.events.emit('oilSpilt', { point: q.at, radius: q.radius });
+    const q: Slick = glue ? { at: new Vector3(x, 0, at.z), radius: 1.15 * SPREAD * Math.sqrt(litres), age: 0, hold: 1, glue, from } : { at: new Vector3(x, 0, at.z), radius: SPREAD * Math.sqrt(litres), age: 0, hold: OILY };
+    q.told = q.radius; this.slicks.push(q);
+    ctx.events.emit('oilSpilt', { point: q.at, radius: q.radius, glue });
   }
 
   /** What was in it comes down over everything near by, most of all over the windscreens in front of it. */
@@ -111,12 +123,16 @@ export class Tricks implements System {
       l.owed += dt;
       if (l.owed < 0.09 || l.item.position.y > 1.3) continue;
       const out = Math.min(l.left, 14 * l.owed + 0.02 * l.left); l.owed = 0; l.left -= out;
-      this.pool(ctx, l.item.position, out);
+      this.pool(ctx, l.item.position, out, l.item.def.glue ? l.item : undefined);
     }
     this.leaks = this.leaks.filter((l) => l.left > 0.4 && ctx.items.includes(l.item));
     for (const s of this.slicks) s.age += dt;
+    // Whatever lies in glue stays there.
+    for (const s of this.slicks) if (s.glue) for (const { position: p, body, aboard } of ctx.items) if (!aboard && body.mode === 'soft' && p.y < 0.7 && Math.hypot(p.x - s.at.x, p.z - s.at.z) < s.radius) { const k = Math.exp(-dt * 9); for (let i = 0; i < body.v.length; i++) body.v[i] *= k; }
     for (const v of ctx.vehicles) this.tyres(ctx, v, dt);
+    this.sheets.lift();
     this.boarding.postStep(ctx, dt);
+    this.sheets.step(ctx, dt);
     this.pellets.step(ctx, dt);
     this.tethers.postStep(ctx, dt);
     this.unruly.step(ctx, dt);
@@ -131,8 +147,9 @@ export class Tricks implements System {
         // Between two steps a fast wheel travels half a metre, so look back along its way.
         const x = w.pos.x - s.at.x, z = w.pos.z - s.at.z, u = v.velocity.x * dt, q = v.velocity.z * dt, l = u * u + q * q, t = l ? Math.max(0, Math.min(1, (x * u + z * q) / l)) : 0;
         // It takes a moment to spread.
-        if (Math.hypot(x - u * t, z - q * t) < s.radius * Math.min(1, 0.45 + s.age * 0.6)) { w.hold = Math.min(w.hold, s.hold); break; }
+        if (Math.hypot(x - u * t, z - q * t) < s.radius * Math.min(1, 0.45 + s.age * 0.6)) { w.hold = Math.min(w.hold, s.hold); if (s.glue) { w.tack = 1; if (v.speed > 5 && !this.glued.has(v)) { this.glued.add(v); ctx.events.emit('carGlued', { vehicle: v, item: s.from ?? null, point: w.pos }); } } break; }
       }
+      if (w.tack && v.speed > 0.8) w.tack = Math.max(0, w.tack - dt * WEARS);
       if (w.hold < 1) w.hold = Math.min(1, w.hold + dt * DRIES * Math.min(1, v.speed / 8));
       if (w.flat && w.flat < 1) w.flat = Math.min(1, w.flat + dt * 1.6);
     }
@@ -155,15 +172,15 @@ export class Tricks implements System {
   }
 
   /** The swarms and the small things, for the instant replay. Everything else shows through items and events. */
-  snapshot(): TricksFrame { return { swarms: this.swarms.map((s) => ({ ...s, at: s.at.clone() })), pellets: this.pellets.snapshot(), lines: this.tethers.snapshot() }; }
-  restore({ swarms: a, pellets, lines }: TricksFrame, { swarms: b, pellets: next, lines: after }: TricksFrame, k: number): void {
-    this.pellets.restore(pellets, next, k); this.tethers.restore(lines, after, k);
+  snapshot(): TricksFrame { return { swarms: this.swarms.map((s) => ({ ...s, at: s.at.clone() })), pellets: this.pellets.snapshot(), lines: this.tethers.snapshot(), sheets: this.sheets.snapshot() }; }
+  restore({ swarms: a, pellets, lines, sheets }: TricksFrame, { swarms: b, pellets: next, lines: after, sheets: then }: TricksFrame, k: number): void {
+    this.pellets.restore(pellets, next, k); this.tethers.restore(lines, after, k); this.sheets.restore(sheets, then, k);
     this.swarms.splice(0, Infinity, ...a.map((s, i) => ({ ...s, at: s.at.clone().lerp((b[i] ?? s).at, b[i] && b[i].at.distanceTo(s.at) < 5 ? k : 0) })));
   }
 
   clear(ctx: GameContext): void {
-    this.unruly.clear(); this.boarding.clear(); this.pellets.clear(); this.tethers.clear();
+    this.unruly.clear(); this.boarding.clear(); this.pellets.clear(); this.tethers.clear(); this.sheets.clear(); this.glued.clear();
     this.slicks.length = this.leaks.length = 0;
-    for (const v of ctx.vehicles) for (const w of v.wheels) { w.hold = 1; w.flat = 0; }
+    for (const v of ctx.vehicles) for (const w of v.wheels) { w.hold = 1; w.flat = 0; w.tack = 0; }
   }
 }

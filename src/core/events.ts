@@ -38,6 +38,14 @@ export interface GameEvents {
   tetherPulled: { item: Item; kind: 'chain' | 'bungee'; point: Vector3; force: number };
   /** It tears. */
   tetherSnapped: { item: Item; kind: 'chain' | 'bungee'; point: Vector3 };
+  /** Somebody on foot picks up `count` banknotes. They belong to `vehicle`. */
+  cashGrabbed: { vehicle: Vehicle; position: Vector3; count: number };
+  /** A car rolls into the glue that `item` left on the road, and it holds. Once for each car. */
+  carGlued: { vehicle: Vehicle; item: Item | null; point: Vector3 };
+  /** Somebody on foot has both shoes stuck in it. */
+  personGlued: { vehicle: Vehicle; position: Vector3 };
+  /** What was in a thing that burst is now all over somebody. `seat` as in `driverEjected`. */
+  personDaubed: { vehicle: Vehicle; seat: number; position: Vector3; color: number };
   /** Two cars, or a car and scenery (other = null). Fires every step while they grind together. */
   vehicleHit: {
     vehicle: Vehicle; other: Vehicle | null; surface: string; point: Vector3; normal: Vector3;
@@ -60,7 +68,7 @@ export interface GameEvents {
   /** Petrol goes up in flames, on the road or, with `vehicle`, on a car. */
   petrolLit: { point: Vector3; radius: number; vehicle: Vehicle | null };
   /** Oil spreads over the road here, as wide as it will get. */
-  oilSpilt: { point: Vector3; radius: number };
+  oilSpilt: { point: Vector3; radius: number; /** It is glue. */ glue?: boolean };
   /** Something streams out of this item for so many seconds: gas under pressure, or thick smoke. */
   itemVents: { item: Item; seconds: number; what: 'gas' | 'smoke' };
   /** A tank blows up. `power` is the speed it gives a car right beside it, m/s. */
@@ -138,7 +146,7 @@ export interface GameEvents {
 }
 
 /** What one of his cameras has filmed, by where it was: on the thing he threw, in the car, beside the road, at a crash, at the barrier, next to an airbag, after somebody in the air or on fire. */
-export type Footage = 'fall' | 'seat' | 'verge' | 'smash' | 'wall' | 'bag' | 'flight' | 'fire';
+export type Footage = 'fall' | 'seat' | 'verge' | 'smash' | 'wall' | 'bag' | 'flight' | 'fire' | 'money' | 'shoes';
 
 type Handler<T> = (e: T) => void;
 
