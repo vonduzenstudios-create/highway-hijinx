@@ -1,4 +1,4 @@
-import { SoftBody, type BeamDef } from '../physics/softbody';
+import { SoftBody, untangle, type BeamDef } from '../physics/softbody';
 import { shapeFor } from './shape';
 import type { VehicleSpec } from './spec';
 
@@ -132,7 +132,7 @@ function build(s: VehicleSpec): Lattice {
     const q = skin[t * 3 + c], i = q % NX;
     return rest[q * 3 + 2] > s.frontAxle - 0.75 && (Math.floor(q / NX) % NY < 2 || rest[q * 3 + 1] < 0.62) && (i < 2 ? skin[t * 3] % NX < 2 : skin[t * 3] % NX > 1);
   })));
-  return { nz, stations, rest, mass, radius, beams, skin, flimsy, frameNodes };
+  return { nz, stations, rest, mass, radius, beams: untangle(beams), skin, flimsy, frameNodes };
 }
 
 /** Grid coordinates (i, j, k as fractions) of a point in the car's rest frame. May run past the edges. */

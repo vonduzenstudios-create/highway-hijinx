@@ -69,6 +69,7 @@ async function boot(): Promise<void> {
 
   game.frame(0, false); fit();
   await game.furnish();
+  game.sparing = true;
   if (params.has('drive')) round.takeWheel(ctx); // straight into the getaway car, to try it out
   run(game, menu, shop!, [tray, loot], () => slow);
   // One still picture of the road stands behind the menu.

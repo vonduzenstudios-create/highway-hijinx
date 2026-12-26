@@ -35,6 +35,8 @@ import { Environment } from './world/environment';
 const ON_FILM = 12;
 /** Most substeps in one frame. Past this the game slows down instead of stuttering. */
 const MAX_SUBSTEPS = 40;
+/** Milliseconds a frame may spend on simulation before the game slows down as well, and the fewest substeps it then takes. */
+const ALLOWANCE = 16, MIN_SUBSTEPS = 16;
 
 export interface GameOptions extends GraphicsOptions {
   seed?: number;
@@ -91,6 +93,13 @@ export class Game {
   private owed = 0;
   /** Milliseconds the last frame spent on simulation. */
   simMs = 0;
+  /**
+   * Lets the biggest pile-ups run a little slower on a slow computer, so that they do not take the frame rate down.
+   * Off for scripts, which would no longer get the same game twice.
+   */
+  sparing = false;
+  /** Milliseconds a substep takes lately. */
+  private cost = 0;
 
   /** The player's choice of weather, `null` for a surprise each round. */
   private wanted: Forecast | null;
@@ -156,7 +165,8 @@ export class Game {
   /** Advances game time without drawing. */
   simulate(dt: number): number {
     const c = this.ctx, t0 = performance.now();
-    this.owed = Math.min(MAX_SUBSTEPS, this.owed + dt / H);
+    const most = this.sparing && this.cost ? Math.max(MIN_SUBSTEPS, Math.min(MAX_SUBSTEPS, ALLOWANCE / this.cost)) : MAX_SUBSTEPS;
+    this.owed = Math.min(most, this.owed + dt / H);
     const n = Math.floor(this.owed), step = n * H;
     this.owed -= n;
     if (n > 0) {
@@ -166,6 +176,8 @@ export class Game {
       c.time += step;
     }
     this.simMs = performance.now() - t0;
+    // One slow frame, such as the one that breaks something, says little.
+    if (n > 0) this.cost += (Math.min(this.simMs / n, this.cost * 2 || 1) - this.cost) * 0.1;
     return step;
   }
 

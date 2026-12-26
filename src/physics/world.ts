@@ -1,4 +1,5 @@
 import { apart, holdJoint, type Joint } from './joint';
+import { loops, MOST, queue, QUEUE } from './kernel';
 import type { SoftBody } from './softbody';
 
 /** Axis-aligned immovable box (barriers, piers). */
@@ -72,6 +73,8 @@ export class PhysicsWorld {
   ground: (x: number, z: number, out: GroundSample) => void = (_x, _z, o) => {
     o.height = 0; o.friction = 0.7; o.material = 'asphalt';
   };
+  /** This far to either side of x = 0 the ground is level at height 0, and nodes above it need not ask. */
+  flat = 0;
   /** Contacts from the latest step, one per touching pair, strongest first. */
   readonly contacts: Contact[] = [];
 
@@ -102,29 +105,24 @@ export class PhysicsWorld {
     for (const { a: { body: a }, b: { body: b } } of this.joints) if ((a.mode === 'asleep') !== (b.mode === 'asleep')) { a.wake(); b.wake(); }
     const held = this.joints.filter((j) => j.a.body.mode === 'soft' && j.b.body.mode === 'soft');
     const live = this.bodies.filter((b) => b.mode === 'soft');
+    // The kernel takes them all at once. Whatever it has no numbers of is done here.
+    const swift = live.filter((b) => b.address).slice(0, MOST), rest = live.filter((b) => !swift.includes(b)), hard = live.filter((b) => b.rigid);
+    swift.forEach((b, i) => { queue[i] = b.address; });
     for (let s = 0; s < n; s++) {
       this.now = s;
-      for (const b of live) {
-        b.applyForces?.(H);
-        const { x, xp, v } = b;
-        for (let k = 0; k < x.length; k += 3) {
-          v[k + 1] += G * H;
-          xp[k] = x[k]; xp[k + 1] = x[k + 1]; xp[k + 2] = x[k + 2];
-          x[k] += v[k] * H; x[k + 1] += v[k + 1] * H; x[k + 2] += v[k + 2] * H;
-        }
-        b.solveBeams(H);
-        if (b.rigid) b.readPose();
-      }
+      for (const b of live) b.applyForces?.(H);
+      if (swift.length) loops!.first(QUEUE, swift.length, H, G * H);
+      for (const b of rest) { b.advance(H, G * H); b.solveBeams(H); }
+      for (const b of hard) b.readPose();
       // Several straps over one load share it only after a few rounds.
       for (let i = 0; i < 4; i++) for (const j of held) if (!i || j.fixed) holdJoint(j, H, !i);
       for (const p of this.pairs) if (p.ramp) this.solveRamp(p.b, p.a); else if (p.skin) this.solveSkinPair(p); else this.solveNodePair(p);
-      for (const b of live) {
-        this.solveStatic(b);
-        const { x, xp, v } = b;
-        for (let k = 0; k < x.length; k++) v[k] = (x[k] - xp[k]) / H;
-        if (b.rigid) b.rigidify();
-      }
+      for (const b of live) this.solveStatic(b);
+      if (swift.length) loops!.last(QUEUE, swift.length, H);
+      for (const b of rest) b.settle(H);
+      for (const b of hard) b.rigidify();
     }
+    for (const b of swift) b.collect();
     for (const j of held) if (apart(j) > j.slack) { this.joints.splice(this.joints.indexOf(j), 1); j.onBreak?.(); }
     this.settle(live, dt);
     this.contacts.length = 0;
@@ -145,9 +143,7 @@ export class PhysicsWorld {
   private settle(live: SoftBody[], dt: number): void {
     const ready = new Set<SoftBody>();
     for (const b of live) {
-      let m = 0;
-      for (let k = 0; k < b.v.length; k++) { const s = Math.abs(b.v[k]); if (s > m) m = s; }
-      if (m < 0.12) b.stillTime += dt; else b.stillTime = 0;
+      if (b.lies()) b.stillTime += dt; else b.stillTime = 0;
       if (b.stillTime > 1) ready.add(b);
     }
     for (let again = ready.size > 0; again;) {
@@ -360,11 +356,13 @@ export class PhysicsWorld {
       const ux = y[B] - y[A], uy = y[B + 1] - y[A + 1], uz = y[B + 2] - y[A + 2];
       const wx = y[C] - y[A], wy = y[C + 1] - y[A + 1], wz = y[C + 2] - y[A + 2];
       let nx = uy * wz - uz * wy, ny = uz * wx - ux * wz, nz = ux * wy - uy * wx;
-      const nl = Math.sqrt(nx * nx + ny * ny + nz * nz);
-      if (nl < 1e-9) continue;
+      const px = xa[k] - y[A], py = xa[k + 1] - y[A + 1], pz = xa[k + 2] - y[A + 2], r = a.radius[i] + b.skinThickness;
+      // Most candidates are too far off the plane. That shows without a root or a division.
+      const n2 = nx * nx + ny * ny + nz * nz, off = px * nx + py * ny + pz * nz;
+      if (off * off > (off > 0 ? r * r : 0.0626) * n2 || n2 < 1e-18) continue;
+      const nl = Math.sqrt(n2);
       nx /= nl; ny /= nl; nz /= nl;
-      const px = xa[k] - y[A], py = xa[k + 1] - y[A + 1], pz = xa[k + 2] - y[A + 2];
-      const dist = px * nx + py * ny + pz * nz, r = a.radius[i] + b.skinThickness;
+      const dist = px * nx + py * ny + pz * nz;
       if (dist >= r || dist < -0.25) continue;
       // Barycentric coordinates of the foot of the perpendicular, with a little slack at edges.
       const d00 = ux * ux + uy * uy + uz * uz, d01 = ux * wx + uy * wy + uz * wz, d11 = wx * wx + wy * wy + wz * wz;
@@ -420,10 +418,13 @@ export class PhysicsWorld {
       for (let c = 0; c < 3; c++) V[c] = a.x[k + c] - a.xp[k + c] - U[c];
       return;
     }
-    for (let c = 0; c < 3; c++) {
-      V[c] = a.x[k + c] - a.xp[k + c];
-      if (b) V[c] -= t.ba * (b.x[t.ia * 3 + c] - b.xp[t.ia * 3 + c]) + t.bb * (b.x[t.ib * 3 + c] - b.xp[t.ib * 3 + c]) + t.bc * (b.x[t.ic * 3 + c] - b.xp[t.ic * 3 + c]);
-    }
+    const { x, xp } = a;
+    V[0] = x[k] - xp[k]; V[1] = x[k + 1] - xp[k + 1]; V[2] = x[k + 2] - xp[k + 2];
+    if (!b) return;
+    const y = b.x, yp = b.xp, { ba, bb, bc } = t, A = t.ia * 3, B = t.ib * 3, C = t.ic * 3;
+    V[0] -= ba * (y[A] - yp[A]) + bb * (y[B] - yp[B]) + bc * (y[C] - yp[C]);
+    V[1] -= ba * (y[A + 1] - yp[A + 1]) + bb * (y[B + 1] - yp[B + 1]) + bc * (y[C + 1] - yp[C + 1]);
+    V[2] -= ba * (y[A + 2] - yp[A + 2]) + bb * (y[B + 2] - yp[B + 2]) + bc * (y[C + 2] - yp[C + 2]);
   }
 
   private shove(t: Touch, x: number, y: number, z: number, shift: boolean): void {
@@ -472,10 +473,10 @@ export class PhysicsWorld {
 
   private solveStatic(b: SoftBody): void {
     const { x, xp, radius } = b, gs = this.gs;
-    const boxes = this.boxHits.get(b);
+    const boxes = this.boxHits.get(b), { flat } = this;
     for (let i = 0; i < b.n; i++) {
-      const k = i * 3, r = radius[i];
-      if (x[k + 1] - r < 9) { // terrain never rises above 9 m
+      const k = i * 3, r = radius[i], low = x[k + 1] - r;
+      if (low < 9 && (low < 0 || x[k] > flat || x[k] < -flat)) { // terrain never rises above 9 m
         this.ground(x[k], x[k + 2], gs);
         const pen = gs.height + r - x[k + 1];
         if (pen > 0) this.pushStatic(b, i, 0, 1, 0, pen, gs.friction, gs.material, gs.height);
