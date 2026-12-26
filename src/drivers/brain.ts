@@ -693,7 +693,7 @@ export class DriverBrain {
     for (const f of this.fires) if (!f.car && f.heat > 0.3 && f.radius > 0.7) { eyes = lit; see(f.at.x, f.at.z, 0, 0, f.radius * 0.85, f.radius * 0.8); }
     eyes = dark;
     // Junk on the road is worth steering around if it is big enough to see.
-    for (const i of ctx.items) if (!i.airborne && !i.aboard && i.def.size > 0.16 && i.position.y < 1.2 && !(Math.abs(i.position.z - pz) > (i.def.seenFrom ?? Infinity)))
+    for (const i of ctx.items) if ((i.def.tether?.kind === 'chain' ? i.position.y < 2.2 : !i.airborne && !i.aboard && i.def.size > 0.16 && i.position.y < 1.2) && !(Math.abs(i.position.z - pz) > (i.def.seenFrom ?? Infinity)))
       see(i.position.x, i.position.z, i.velocity.x, i.velocity.z, i.def.size, i.def.size, heft(i.def));
     return out;
   }

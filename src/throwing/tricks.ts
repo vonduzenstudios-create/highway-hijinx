@@ -6,13 +6,14 @@ import type { Spill } from './catalog';
 import type { Item } from './item';
 import { Boarding } from './boarding';
 import { Pellets, type PelletFrame } from './pellets';
+import { Tethers, type LineFrame } from './tethers';
 import { STRIP } from './props';
 import { Unruly, type Cloud, type Swarm } from './unruly';
 
 /** Oil or things that roll on the road: where, how wide, and the grip left there. */
 export interface Slick { at: Vector3; radius: number; age: number; hold: number; /** How bad it looks to a driver, 0 to 1. Oil is seen too late to matter. */ scare?: number }
 
-export interface TricksFrame { swarms: Swarm[]; pellets: PelletFrame }
+export interface TricksFrame { swarms: Swarm[]; pellets: PelletFrame; lines: LineFrame[] }
 
 /** Puddles at most. The oldest goes first. */
 const MOST = 40;
@@ -38,12 +39,14 @@ export class Tricks implements System {
   readonly boarding = new Boarding();
   /** Golf balls, eggs and cans, by the dozen. */
   readonly pellets = new Pellets();
+  /** Chains and cords between the bridge and what was thrown. */
+  readonly tethers = new Tethers();
   readonly clouds: readonly Cloud[] = this.unruly.clouds;
   readonly swarms: Swarm[] = this.unruly.swarms;
   private leaks: { item: Item; left: number; owed: number }[] = [];
 
   init(ctx: GameContext): void {
-    this.boarding.init(ctx); this.pellets.init(ctx);
+    this.boarding.init(ctx); this.pellets.init(ctx); this.tethers.init(ctx);
     this.pellets.onSpread = (kind, at) => {
       // They take the grip off tyres one by one, but people see all of them at once.
       if (kind === 'egg') return;
@@ -115,6 +118,7 @@ export class Tricks implements System {
     for (const v of ctx.vehicles) this.tyres(ctx, v, dt);
     this.boarding.postStep(ctx, dt);
     this.pellets.step(ctx, dt);
+    this.tethers.postStep(ctx, dt);
     this.unruly.step(ctx, dt);
   }
 
@@ -151,14 +155,14 @@ export class Tricks implements System {
   }
 
   /** The swarms and the small things, for the instant replay. Everything else shows through items and events. */
-  snapshot(): TricksFrame { return { swarms: this.swarms.map((s) => ({ ...s, at: s.at.clone() })), pellets: this.pellets.snapshot() }; }
-  restore({ swarms: a, pellets }: TricksFrame, { swarms: b, pellets: next }: TricksFrame, k: number): void {
-    this.pellets.restore(pellets, next, k);
+  snapshot(): TricksFrame { return { swarms: this.swarms.map((s) => ({ ...s, at: s.at.clone() })), pellets: this.pellets.snapshot(), lines: this.tethers.snapshot() }; }
+  restore({ swarms: a, pellets, lines }: TricksFrame, { swarms: b, pellets: next, lines: after }: TricksFrame, k: number): void {
+    this.pellets.restore(pellets, next, k); this.tethers.restore(lines, after, k);
     this.swarms.splice(0, Infinity, ...a.map((s, i) => ({ ...s, at: s.at.clone().lerp((b[i] ?? s).at, b[i] && b[i].at.distanceTo(s.at) < 5 ? k : 0) })));
   }
 
   clear(ctx: GameContext): void {
-    this.unruly.clear(); this.boarding.clear(); this.pellets.clear();
+    this.unruly.clear(); this.boarding.clear(); this.pellets.clear(); this.tethers.clear();
     this.slicks.length = this.leaks.length = 0;
     for (const v of ctx.vehicles) for (const w of v.wheels) { w.hold = 1; w.flat = 0; }
   }

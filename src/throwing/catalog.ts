@@ -6,6 +6,8 @@ import * as G from './gifts';
 import * as P from './props';
 import * as D from './dozens';
 import type { Scatter } from './pellets';
+import type { Tether } from './tethers';
+import * as T from './tied';
 
 type Sphere = [number, number, number, number];
 
@@ -77,6 +79,8 @@ export interface ItemDef {
   rollers?: number;
   /** Opens and lets go of dozens of small things. The part of the model called 'load' vanishes once it is empty. */
   scatter?: Scatter;
+  /** Tied to the bridge: see tethers.ts. */
+  tether?: Tether;
   /** Bursts the tyres that roll over it. */
   spikes?: boolean;
   /** Light and flat: the wind presses it across a windscreen for a few seconds. Its long side is y, its thin one z. */
@@ -301,5 +305,16 @@ export const CATALOG: ItemDef[] = [
   {
     id: 'church-bell', name: 'Church bell', price: 740, kind: 'heavy', bulky: 'odd', pitch: 'Solid bronze, cast in 1789, D sharp. Everyone within a mile will know exactly when it lands.', mass: 240, size: 0.32, held: 0.8,
     spheres: balanced([...ringOf(P.BELL.lip, -P.BELL.half + 0.07, 0.07, 8), ...ringOf(0.27, -0.02, 0.07, 6), ...ringOf(0.215, P.BELL.half - 0.08, 0.075, 6)]), sharpness: 1.7, friction: 0.45, restitution: 0.08, sound: 'bell', build: P.churchBell,
+  },
+  // Tied to the bridge: see tethers.ts.
+  {
+    id: 'wrecking-ball', name: 'Wrecking ball', price: 980, kind: 'heavy', bulky: 'odd', pitch: 'Two tons of steel, with chain and padlock. Swings back for anyone it missed. One careful previous owner, several less careful hotels.', mass: 2100, size: 0.4, held: 1, seenFrom: 34,
+    spheres: ball(T.BALL.r).concat([[0.33, 0, 0, 0.06], [-0.33, 0, 0, 0.06], [0, 0.33, 0, 0.06], [0, -0.33, 0, 0.06], [0, 0, 0.33, 0.06], [0, 0, -0.33, 0.06]]), sharpness: 1.3, friction: 0.35, restitution: 0.14, sound: 'steel', alarm: 0.6,
+    tether: { kind: 'chain', length: 4.6, eye: [0, T.BALL.eye, 0], most: 1.2e6 }, build: T.wreckingBall,
+  },
+  {
+    id: 'bungee-hook', name: 'Bungee hook', price: 220, kind: 'flying', pitch: 'Jumping cord with a ship\'s grapnel on the end. Hook one car, and get it back at no extra charge.', mass: 6, size: 0.16,
+    spheres: balanced([[0.15, -0.1, 0, 0.035], [-0.15, -0.1, 0, 0.035], [0, -0.1, 0.15, 0.035], [0, -0.1, -0.15, 0.035], [0.02, 0.1, 0, 0.03], [-0.02, 0.1, 0, 0.03]]), sharpness: 1.2, friction: 0.7, restitution: 0.05, sound: 'steel',
+    tether: { kind: 'bungee', length: 11, eye: [0, T.HOOK + 0.033, 0], stiff: 4600, most: 95000 }, build: T.bungeeHook,
   },
 ];
