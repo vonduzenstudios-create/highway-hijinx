@@ -5,12 +5,14 @@ import {
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import type { GameContext, System } from '../core/context';
 import type { StaticBox } from '../physics/world';
+import { quality } from '../graphics/quality';
 import { HAZE } from '../graphics/sky';
 import { AIR_UNIFORM, inAir } from '../weather/air';
 import { BRIDGE_POST, POST } from '../weather/lampGlsl';
 import { loadMaterials, type Materials } from './materials';
 import { heading } from './bend';
 import { addStatics, BRIDGE, INNER_EDGE, moveBridge, PERIOD, RAIL_X } from './road';
+import { Slices } from './slices';
 import { terrainHeight, Woods } from './woods';
 
 const FAR = -1500, NEAR = 1000;
@@ -54,8 +56,10 @@ export class Environment implements System {
     return { 'road, ground, bridge': this.group.children.filter((o) => o !== this.woods.group), ...this.woods.parts };
   }
 
+  private thin(): void { this.posts.reach = quality.level === 'low' ? 260 : Infinity; }
+
   render(ctx: GameContext): void {
-    this.eye = ctx.camera.position.z;
+    this.thin();
     if (this.endless) this.roll(ctx.camera.position.z);
     this.woods.update(ctx.camera.position, ctx.time);
   }
@@ -68,9 +72,8 @@ export class Environment implements System {
       // The view is narrow, so what lies ahead of the car can be skipped whole.
       if (this.landmarks.includes(o)) for (const c of copies) c.frustumCulled = on;
     }
-    // Posts further off than this are thinner than a pixel there.
-    const { o, step, from, count } = this.posts, n = Math.ceil(120 / step), mid = Math.round((this.eye - o.position.z - from) / step), all = o.geometry.attributes.position.count / count;
-    if (on) o.geometry.setDrawRange(Math.max(0, mid - n) * all, 2 * n * all); else o.geometry.setDrawRange(0, Infinity);
+    // Posts further off than this are thinner than a pixel.
+    if (on) this.posts.reach = 120; else this.thin();
   }
 
   /** Scenery without end, for a drive: it moves along with the camera, in steps that do not show. Off, everything is back where the bridge is. */
@@ -86,11 +89,10 @@ export class Environment implements System {
     this.carry(0);
   }
 
-  /** The guard rail's posts in order along the road, `step` metres apart, and where the first one stands. */
-  private posts!: { o: Mesh; step: number; from: number; count: number };
+  /** Those of the guard rail. */
+  private posts!: Slices;
   /** Pipes along the bridge. */
   private handrail!: Mesh;
-  private eye = 0;
   private solid: StaticBox[] = [];
   private bridgeAt = 0;
   private landmarks: Mesh[] = [];
@@ -102,9 +104,13 @@ export class Environment implements System {
   /** Ground beyond one PERIOD, for looking down the road from the bridge. */
   private ends: Mesh[] = [];
 
+  private sliced = new Map<Mesh, Slices>();
+  /** For long pieces of many triangles: only the stretch in view is drawn. */
+  private slice(o: Mesh, every: number): Slices { const s = new Slices(o.geometry, every); s.watch(o); this.sliced.set(o, s); return s; }
+
   private rolls(o: Mesh, step: number, from: number, to: number): void { o.frustumCulled = false; this.rolling.push({ o, step, middle: (from + to) / 2 }); }
   private repeats(o: Mesh): void {
-    const again = o.clone(); again.visible = false; this.group.add(again);
+    const again = o.clone(); again.visible = false; this.group.add(again); this.sliced.get(o)?.watch(again);
     this.repeating.push({ o, z: o.position.z, copies: [o, again] });
   }
 
@@ -126,7 +132,8 @@ export class Environment implements System {
 
   private barriers(m: Materials): void {
     const right = [[0.3, 0], [0.3, 0.075], [0.175, 0.255], [0.105, 0.82], [0.085, 0.93], [0.06, 0.95]];
-    this.rolls(this.put(along([...right, ...right.map(([x, y]) => [-x, y]).reverse()], FAR, NEAR, 250), m.barrier), 10, FAR, NEAR);
+    const wall = this.put(along([...right, ...right.map(([x, y]) => [-x, y]).reverse()], FAR, NEAR, 250), m.barrier);
+    this.rolls(wall, 10, FAR, NEAR); this.slice(wall, 50);
     // Rolled steel rail: two ridges facing the road, on posts with spacer blocks.
     const z0 = -800, z1 = 500, rail: BufferGeometry[] = [], parts: BufferGeometry[] = [];
     const wave = [[0, 0.44], [0.012, 0.455], [0.075, 0.49], [0.082, 0.53], [0.02, 0.57], [0.004, 0.6], [0.02, 0.63], [0.082, 0.67], [0.075, 0.71], [0.012, 0.745], [0, 0.76]];
@@ -134,8 +141,7 @@ export class Environment implements System {
       const face = wave.map(([d, y]) => [s * (RAIL_X + 0.02 - d), y]), back = wave.map(([d, y]) => [s * (RAIL_X + 0.028 - d), y]).reverse();
       rail.push(along(s > 0 ? [...back, ...face] : [...face, ...back], z0, z1, 130));
     }
-    let count = 0;
-    for (let z = z0; z < z1; z += POSTS, count++) {
+    for (let z = z0; z < z1; z += POSTS) {
       for (const s of [-1, 1]) {
         parts.push(bare(new BoxGeometry(0.16, 0.34, 0.12).translate(s * (RAIL_X + 0.115), 0.6, z)));
         // I-section post
@@ -143,10 +149,11 @@ export class Environment implements System {
         if (z > -160 && z < 120) for (const y of [0.55, 0.65]) rail.push(bare(new CylinderGeometry(0.016, 0.016, 0.02, 6).rotateZ(Math.PI / 2).translate(s * (RAIL_X + 0.008), y, z)));
       }
     }
-    this.rolls(this.put(mergeGeometries(rail)!, m.steel), POSTS, z0, z1);
+    const rails = this.put(mergeGeometries(rail)!, m.steel);
+    this.rolls(rails, POSTS, z0, z1); this.slice(rails, 40);
     const posts = this.put(mergeGeometries(parts)!, m.steel);
     this.rolls(posts, POSTS, z0, z1);
-    this.posts = { o: posts, step: POSTS, from: z0, count };
+    this.posts = this.slice(posts, 40);
   }
 
   private bridge(m: Materials): void {
@@ -190,6 +197,7 @@ export class Environment implements System {
       rail.push(bare(new BoxGeometry(0.26, 0.09, 0.72).translate(px, y + 0.06, z - 1.6)));
     }
     this.handrail = this.put(mergeGeometries(rail)!, m.steel);
+    this.slice(this.handrail, 3); // one side at a time
   }
 
   private terrain(m: Materials): void {
@@ -207,7 +215,7 @@ export class Environment implements System {
         const g = new BufferGeometry();
         g.setAttribute('position', new BufferAttribute(new Float32Array(pos), 3)); g.setIndex(idx); g.computeVertexNormals();
         const o = this.put(g, m.turf, false);
-        o.frustumCulled = false;
+        this.slice(o, 60);
         return o;
       };
       this.repeats(piece(-half, half));
@@ -226,7 +234,8 @@ export class Environment implements System {
         parts.push(bare(new BoxGeometry(0.72, 0.09, 0.26).rotateZ(s * 0.1).translate(s * 2.5, 11.46, z)));
       }
     }
-    this.rolls(this.put(mergeGeometries(parts)!, m.steel), LAMPS, from, to);
+    const lamps = this.put(mergeGeometries(parts)!, m.steel);
+    this.rolls(lamps, LAMPS, from, to); this.slice(lamps, LAMPS);
   }
 
   private sign(m: Materials): void {

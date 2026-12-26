@@ -3,6 +3,7 @@ import {
   Matrix4, Mesh, MeshDepthMaterial, MeshStandardMaterial, NearestFilter, Quaternion, RGBADepthPacking, RGBAFormat, Sphere, SRGBColorSpace, Texture, Vector2, Vector3,
   type IUniform, type PerspectiveCamera, type WebGLProgramParametersWithUniforms,
 } from 'three';
+import { canSimplify } from '../../graphics/simple';
 import { bone, BONES, FACE, HEAD, Motion, Skeleton, type Clip, type Pose } from './rig';
 
 const urls = import.meta.glob('./assets/*', { query: '?url', import: 'default', eager: true }) as Record<string, string>;
@@ -221,7 +222,7 @@ export class Crowd {
     ft.minFilter = ft.magFilter = NearestFilter; ft.needsUpdate = true;
     const sk = new Skeleton(h.joints), eyes = sk.rest[bone.eyeL].clone().add(sk.rest[bone.eyeR]).multiplyScalar(0.5);
     const u: Record<string, IUniform> = { uBones: { value: this.bones }, uFace: { value: ft }, uEyes: { value: eyes } };
-    const mat = new MeshStandardMaterial({ map, normalMap, normalScale: new Vector2(1.2, -1.2) });
+    const mat = canSimplify(new MeshStandardMaterial({ map, normalMap, normalScale: new Vector2(1.2, -1.2) }));
     mat.onBeforeCompile = (sh) => patch(sh, u);
     mat.customProgramCacheKey = () => 'hh-person';
     const depth = new MeshDepthMaterial({ depthPacking: RGBADepthPacking, map, alphaTest: 0.45 });

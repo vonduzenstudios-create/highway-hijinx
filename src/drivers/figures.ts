@@ -4,6 +4,7 @@ import {
 } from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import type { GameContext } from '../core/context';
+import { canSimplify } from '../graphics/simple';
 import { quality } from '../graphics/quality';
 import { shapeFor } from '../vehicles/shape';
 import type { Torch } from '../fx/burning';
@@ -121,7 +122,7 @@ export class DriverFigures {
     const mesh = (g: BufferGeometry, m: MeshStandardMaterial) => {
       const o = new InstancedMesh(g, m, MAX_PEOPLE); o.count = 0; o.frustumCulled = false; o.instanceMatrix.setUsage(DynamicDrawUsage); this.group.add(o); return o;
     };
-    this.wheels = mesh(wheelGeometry(), new MeshStandardMaterial({ vertexColors: true, roughness: 0.52 }));
+    this.wheels = mesh(wheelGeometry(), canSimplify(new MeshStandardMaterial({ vertexColors: true, roughness: 0.52 })));
     this.phones = mesh(new BoxGeometry(0.072, 0.15, 0.009), plastic(0x08080a, 0.25));
     this.bags = new Bags(this.group, 64); this.glasses = new Opticians(this.group, MAX_PEOPLE);
     this.group.add(this.crowd.group);

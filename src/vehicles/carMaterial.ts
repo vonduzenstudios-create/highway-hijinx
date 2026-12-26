@@ -275,9 +275,19 @@ float hhCrack(vec2 p) {
   }
   return b - a;
 }
-float hhLine(float d, float w) { float e = min(fwidth(d), .03) * .75; return 1. - smoothstep(w - e, w + e + .0005, abs(d)); }
+/**
+ * How this pixel's neighbours differ, taken once before any choice of material. Asking for it inside a branch makes
+ * Direct3D run every branch for every pixel, and so does a plain texture2D(): use textureGrad() with these there.
+ */
+vec3 hhPx, hhPy, hhFw; vec2 hhEx, hhEy, hhEw; float hhWide;
+void hhMeasure() {
+  hhPx = dFdx(vRest); hhPy = dFdy(vRest); hhFw = abs(hhPx) + abs(hhPy); hhWide = length(hhFw);
+  hhEx = dFdx(vEdge); hhEy = dFdy(vEdge); hhEw = abs(hhEx) + abs(hhEy);
+}
+/** A line of half width w where d is 0, on a surface where d changes by px from pixel to pixel. */
+float hhLine(float d, float w, float px) { float e = min(px, .03) * .75; return 1. - smoothstep(w - e, w + e + .0005, abs(d)); }
 /** 1 while a pattern of this many cells per metre is wider than a pixel, falling to 0 as it gets too fine to draw. */
-float hhSeen(float perMetre) { return 1. - smoothstep(.25, .8, length(fwidth(vRest)) * perMetre); }
+float hhSeen(float perMetre) { return 1. - smoothstep(.25, .8, hhWide * perMetre); }
 float hhHex(vec2 p) { p.x *= 1.1547; p.y += mod(floor(p.x), 2.) * .5; p = abs(mod(p, 1.) - .5); return abs(max(p.x * 1.5 + p.y, p.y * 2.) - 1.); }
 float hhRough, hhMetal, hhCoat, hhFlake = 0., hhRoom = 1.; // hhRoom: share of the sky that reaches a place inside
 vec3 hhGlow = vec3(0.), hhBump = vec3(0.);
@@ -326,8 +336,10 @@ float hhLampBit() { return (vRest.x > 0. ? 1. : 2.) * (vRest.z > 0. ? 1. : 4.); 
 const m = (k: keyof typeof Mat) => `${Mat[k]}`;
 /** Where a picture that fills `uv` lies in the sheet. */
 const at = ([x0, y0, x1, y1]: Rect) => `vec2(${x0.toFixed(5)}, ${y0.toFixed(5)}) + uv * vec2(${(x1 - x0).toFixed(5)}, ${(y1 - y0).toFixed(5)})`;
+const span = ([x0, y0, x1, y1]: Rect) => `vec2(${(x1 - x0).toFixed(5)}, ${(y1 - y0).toFixed(5)})`;
 /** Decides, per pixel, what the shell is made of. */
 const fragmentShell = /* glsl */ `
+hhMeasure();
 {
   vec3 p = vRest; int kind = int(vKind.y + .5);
   float ax = abs(p.x), flash = p.x > 0. ? vLamps.y : vLamps.z, blink = max(flash, 0.);
@@ -366,7 +378,7 @@ const fragmentShell = /* glsl */ `
     case ${m('gloss')}: col = vec3(.005); hhRough = .12; hhCoat = 1.; break;
     case ${m('carpet')}: col = (hhScheme() == 3 ? vec3(.1, .078, .055) : vec3(.04, .04, .043)) * (.6 + .8 * mix(.5, hhNoise(p * 420.), hhSeen(420.))); hhRough = .95; break;
     case ${m('lining')}: col = vec3(.3, .29, .275) * (.93 + .14 * mix(.5, hhNoise(p * 600.), hhSeen(600.))); hhRough = .92; break;
-    case ${m('print')}: { vec3 c = texture2D(uSheet, vec2(vEdge.y, vEdge.x)).rgb; col = c * .35 + .004; hhGlow = c * c * hhRun.y * .5; hhRough = .32; break; }
+    case ${m('print')}: { vec3 c = textureGrad(uSheet, vEdge.yx, hhEx.yx, hhEy.yx).rgb; col = c * .35 + .004; hhGlow = c * c * hhRun.y * .5; hhRough = .32; break; }
     case ${m('slats')}: { vec2 q = hhFlat(p, vRestN); float h = mix(.4, smoothstep(.2, .34, length(fract(q * 260.) - .5)), hhSeen(260.)); col = vec3(.03) * (.25 + .9 * h); hhRough = .75; break; }
     case ${m('board')}: {
       bool card = vEdge.y > 3.5; float w = hhNoise(p * (card ? vec3(6., 160., 6.) : vec3(26., 9., 1.6)));
@@ -401,7 +413,7 @@ const fragmentShell = /* glsl */ `
     case ${m('plate')}: {
       float row = floor(vState.w / 4.), cl = mod(vState.w, 4.);
       vec2 uv = vec2((cl + clamp(vEdge.y, .01, .99)) / 4., 1. - (row + 1. - clamp(vEdge.x, .01, .99)) / ${SHEET_ROWS}.);
-      col = texture2D(uPlates, uv).rgb; hhRough = .45; skin = true; break;
+      vec2 part = vec2(.25, ${(1 / SHEET_ROWS).toFixed(6)}); col = textureGrad(uPlates, uv, hhEx.yx * part, hhEy.yx * part).rgb; hhRough = .45; skin = true; break;
     }
     case ${m('inner')}: { col = vPaint * .42 + .012; hhMetal = .2; hhRough = .6; float g = max(abs(fract(p.x * 3.1) - .5), abs(fract((p.z + p.y) * 2.7) - .5)); hhBump += vec3(0., smoothstep(.36, .4, g) - smoothstep(.4, .44, g), 0.) * .3; break; }
     case ${m('cover')}: col = vec3(.018) * (.8 + .4 * hhNoise(p * vec3(2., 1., 9.))); hhRough = .78; skin = true; break;
@@ -411,17 +423,17 @@ const fragmentShell = /* glsl */ `
       col = vec3(.006); hhRough = .25; hhCoat = 1.;
       vec2 run = hhRun;
       vec2 uv = vec2(1. - vEdge.y, vEdge.x), q; bool rev = uv.x > .5; q = vec2((uv.x - (rev ? .75 : .25)) * ${(1024 / 384).toFixed(4)}, uv.y - .5);
-      float rr = length(q), px = max(fwidth(uv.x) * 2.7, fwidth(uv.y));
+      float rr = length(q), px = max(hhEw.y * 2.7, hhEw.x);
       float at = rev ? run.y * (.12 + .5 * fract(run.x / 13.)) : clamp(run.x / ${(DIAL.mph / 2.23694).toFixed(3)}, 0., 1.); at = at * 2. - 1.;
       vec2 nd = vec2(sin(at * ${DIAL.swing}), cos(at * ${DIAL.swing})); float along = dot(q, nd), off = abs(q.x * nd.y - q.y * nd.x);
       float needle = (1. - smoothstep(.007, .007 + px, off + max(along, 0.) * .012)) * step(-.05, along) * step(along, .37), hub = 1. - smoothstep(.045, .045 + px, rr);
-      vec3 pic = texture2D(uSheet, ${at(SHEET.dials)}).rgb;
+      vec2 part = ${span(SHEET.dials)} * vec2(-1., 1.); vec3 pic = textureGrad(uSheet, ${at(SHEET.dials)}, hhEx.yx * part, hhEy.yx * part).rgb;
       col = mix(pic * .3, vec3(.02), hub); hhGlow = mix(pic * pic * .9, vec3(1.3, .16, .04), needle) * run.y * (1. - hub); if (run.y < .5 && needle > .5) col = vec3(.3, .03, .01); break;
     }
     case ${m('screen')}: {
       col = vec3(.004); hhRough = .12; hhCoat = 1.;
       #ifndef HH_LOOSE
-        vec2 uv = vec2(1. - vEdge.y, vEdge.x); vec3 pic = texture2D(uGps, uv).rgb;
+        vec2 uv = vec2(1. - vEdge.y, vEdge.x); vec3 pic = textureGrad(uGps, uv, hhEx.yx * vec2(-1., 1.), hhEy.yx * vec2(-1., 1.)).rgb;
         hhGlow = pic * hhRun.y * .85 * step(.0, 1. - vHurt.y * 8.);
       #endif
       break;
@@ -445,7 +457,7 @@ const fragmentShell = /* glsl */ `
         col = mix(col * (.75 + .5 * hhNoise(p * 60.)), vec3(.11, .055, .028), rust * .6);
         float seen = hhSeen(11.), s = abs(fract(p.z * 5.5) - .5) * 2., across = smoothstep(.09, .13, ax) * smoothstep(.2, .3, vEdge.y);
         hhBump += vec3(0., 0., (smoothstep(.3, .5, s) - smoothstep(.5, .7, s)) * sign(fract(p.z * 5.5) - .5)) * .5 * across * seen;
-        vec2 q = vec2(ax - .3, (fract(p.z * 1.1) - .5) / 1.1); float d = length(q), px = fwidth(d);
+        vec2 q = vec2(ax - .3, (fract(p.z * 1.1) - .5) / 1.1); float d = length(q), px = hhWide;
         col *= 1. - .8 * (1. - smoothstep(.024, .024 + px + .002, d)) * across;
       #endif
       col *= vEdge.y; break;
@@ -482,9 +494,9 @@ const fragmentShell = /* glsl */ `
   else if (back) { col = kind == ${m('paint')} || kind == ${m('inner')} ? vPaint * .25 + .01 : col * .5; hhRough = .88; hhMetal = 0.; hhCoat = 0.; hhGlow = vec3(0.); hhFlake = 0.; }
   else if (skin || kind == ${m('plastic')} || kind == ${m('rubber')}) {
     // Panel gaps. The real gap is a few millimetres; from afar it fades instead of crawling.
-    float gap = hhLine(vEdge.x, .0022);
+    float gap = hhLine(vEdge.x, .0022, hhEw.x);
     // The folded lip beside it is too thin to catch the light cleanly from afar.
-    float px = max(fwidth(vEdge.x), 1e-6), lip = smoothstep(1.6 * px, 0., vEdge.x) * smoothstep(.003, .009, px);
+    float px = max(hhEw.x, 1e-6), lip = smoothstep(1.6 * px, 0., vEdge.x) * smoothstep(.003, .009, px);
     hhCoat *= 1. - lip; hhRough = mix(hhRough, .8, lip); hhMetal *= 1. - lip;
     col *= 1. - .95 * gap; hhCoat *= 1. - gap; hhRough = mix(hhRough, .9, gap); hhMetal *= 1. - gap;
   }
@@ -526,6 +538,7 @@ ${WET_SHELL.replace('KIND_LAMP', m('lampHouse'))}
 
 const fragmentGlass = /* glsl */ `
 hhRough = .02; hhMetal = 0.; hhCoat = 1.;
+hhMeasure();
 {
   vec3 p = vRest;
   if (vKind.y > ${Mat.glass}.5) { // lamp lens
@@ -547,14 +560,14 @@ hhRough = .02; hhMetal = 0.; hhCoat = 1.;
       // Measured in pixels, so a ring is as thin where it runs along the wobble as where it crosses it.
       float wide = max(.7, .0016 / max(fwidth(r), 1e-5)), rings = 1. - smoothstep(wide * .3, wide * .6 + .7, abs(fract(ph) - .5) / max(fwidth(ph), 1e-5));
       rings *= step(.45, hhH(floor(vec2(a * 5., r * 8.))));
-      float reach = broken ? 2. : .45, crush = smoothstep(broken ? .5 : .1, .0, r + wob * .15), mesh = broken ? mix(.3, 1. - smoothstep(0., .06 + .5 * fwidth(q.y) * 34., hhCrack(q * 34.)), hhSeen(34.)) : 0.;
+      float reach = broken ? 2. : .45, crush = smoothstep(broken ? .5 : .1, .0, r + wob * .15), mesh = broken ? mix(.3, 1. - smoothstep(0., .06 + .5 * (pane < 3. ? hhFw.y * 1.6 : hhFw.y) * 34., hhCrack(q * 34.)), hhSeen(34.)) : 0.;
       float w = clamp(max(max(spokes, rings) * smoothstep(reach, reach * .3, r), max(crush * .85 * (.6 + .4 * mix(.4, hhCrack(q * 60.), hhSeen(60.))), mesh * .8 * smoothstep(1.1, .1, r))), 0., 1.);
       if (broken && r < vImpact.w * (1. + wob * 1.3)) discard;
       diffuseColor = mix(diffuseColor, vec4(.72, .78, .77, .93), w); hhRough = mix(hhRough, .55, w); hhCoat = 1. - w * .7;
       hhBump += vec3(hhH(floor(q * 34.)) - .5, hhH(floor(q * 34.) + 7.) - .5, 0.) * (broken ? .12 : 0.) * smoothstep(1., .2, r) * hhSeen(34.);
     } else if (broken) {
       // Tempered glass bursts into dice; a few teeth stay in the rubber.
-      float tooth = .008 + .1 * max(0., hhNoise(vec3(q * 13., 2.)) - .55), left = 1. - smoothstep(tooth, tooth + max(.001, fwidth(vEdge.x)), vEdge.x);
+      float tooth = .008 + .1 * max(0., hhNoise(vec3(q * 13., 2.)) - .55), left = 1. - smoothstep(tooth, tooth + max(.001, hhEw.x), vEdge.x);
       if (left < .02) discard;
       // Seen edge on they are pale green, seen from afar mostly what is behind them.
       diffuseColor = vec4(.34, .42, .4, .75 * left); hhRough = .25;
@@ -588,7 +601,7 @@ function patchFragment(sh: WebGLProgramParametersWithUniforms, body: string): vo
         vec3 b = hhBump; vec3 rn = normalize(vRestN) * (gl_FrontFacing ? 1. : -1.); b -= rn * dot(b, rn);
         vec3 v = cross(rn, normal); float c = dot(rn, normal);
         if (dot(b, b) > 1e-7 && c > -.99) { vec3 w = b + cross(v, b) + cross(v, cross(v, b)) / (1. + c); normal = normalize(normal - w); }
-        if (hhFlake > 0.) { vec3 k = floor(vRest * 900.); float near = smoothstep(.0016, .0004, length(fwidth(vRest))); normal = normalize(normal + (vec3(hhHash(k), hhHash(k + 7.), hhHash(k + 13.)) - .5) * .05 * near * hhFlake); }
+        if (hhFlake > 0.) { vec3 k = floor(vRest * 900.); float near = smoothstep(.0016, .0004, hhWide); normal = normalize(normal + (vec3(hhHash(k), hhHash(k + 7.), hhHash(k + 13.)) - .5) * .05 * near * hhFlake); }
       }`)
     .replace('#include <aomap_fragment>', `#include <aomap_fragment>
       if (hhRoom < 1.) {

@@ -1,6 +1,6 @@
 import {
-  DepthTexture, HalfFloatType, Matrix4, LinearFilter, Mesh, NearestFilter, OrthographicCamera, PlaneGeometry, RedFormat, RGBAFormat, RGBFormat, Scene, ShaderMaterial,
-  UnsignedByteType, UnsignedInt101111Type, UnsignedIntType, Vector2, WebGLRenderTarget, type Camera, type IUniform, type PerspectiveCamera, type WebGLRenderer,
+  ClampToEdgeWrapping, DepthTexture, HalfFloatType, Matrix4, LinearFilter, Mesh, NearestFilter, OrthographicCamera, PlaneGeometry, RedFormat, RGBAFormat, RGBFormat, Scene, ShaderMaterial,
+  UnsignedByteType, UnsignedInt101111Type, UnsignedIntType, Vector2, WebGL3DRenderTarget, WebGLRenderTarget, type Camera, type IUniform, type PerspectiveCamera, type WebGLRenderer,
 } from 'three';
 
 import { AIR_UNIFORM, AIR_GLSL, inAir } from '../weather/air';
@@ -19,6 +19,14 @@ const DEPTH = /* glsl */ `
   float eye(vec2 uv) { float z = texture2D(tDepth, uv).r * 2. - 1.; return 2. * uNearFar.x * uNearFar.y / (uNearFar.y + uNearFar.x - z * (uNearFar.y - uNearFar.x)); }
   vec3 viewPos(vec2 uv) { vec2 s = vec2(textureSize(tDepth, 0)); uv = (floor(uv * s) + .5) / s; float d = eye(uv); return vec3((uv * 2. - 1.) * uTan * d, -d); }
   float ign(vec2 p) { return fract(52.9829189 * fract(dot(p, vec2(.06711056, .00583715)))); }`;
+
+/**
+ * The film: what a brightness and colour of the scene becomes on the screen. It takes so many steps that a small chip
+ * spends more time on them than on the road, so they are worked out once, for `FILM` shades each of red, green and blue,
+ * and looked up. Shades lie as the eye sees them: close together in the dark. Off by a tenth of a screen step on average.
+ */
+const FILM = 48, FAINT = .002, BRIGHT = 400;
+const SHADES = `const float hhL0 = ${Math.log2(FAINT).toFixed(5)}, hhL1 = ${(Math.log2(BRIGHT + FAINT) - Math.log2(FAINT)).toFixed(5)}, hhN = ${FILM}.;`;
 
 /** Draws the scene to a high-range picture, then finishes it: contact shading, glow, focus, film response. */
 export class Post {
@@ -41,6 +49,8 @@ export class Post {
   private near = { value: new Vector2() }; private tan = { value: new Vector2() }; private depth: IUniform = { value: null };
   private mirror: ShaderMaterial; private smear: ShaderMaterial; private world = { value: new Matrix4() };
   private aoMat: ShaderMaterial; private aoBlur: ShaderMaterial; private down: ShaderMaterial; private up: ShaderMaterial; private out: ShaderMaterial;
+  private film = new WebGL3DRenderTarget(FILM, FILM, FILM, { type: HalfFloatType, format: RGBAFormat, minFilter: LinearFilter, magFilter: LinearFilter, depthBuffer: false });
+  private develop: ShaderMaterial; private developed = false;
   private frame = 0;
 
   constructor(private r: WebGLRenderer) {
@@ -126,18 +136,12 @@ export class Post {
         gl_FragColor = vec4(mix(texture2D(tBase, vUv).rgb, c / 16., .55), 1.);
       }`, { tMap: { value: null }, tBase: { value: null }, uPx: { value: new Vector2() } });
     this.out = mat(/* glsl */ `varying vec2 vUv; uniform sampler2D tMap, tAo, tGlow, tPool; uniform vec2 uPx, uFocus; uniform float uSeed, uAspect, uSunny, uPool; ${CLEAN} ${DEPTH}
-      #include <tonemapping_pars_fragment>
+      uniform highp sampler3D tFilm; uniform float uExposure; ${SHADES}
       vec3 lit(vec2 uv) {
         vec3 c = clean(tMap, uv).rgb;
         float l = dot(c, vec3(.2, .7, .1));
         // Shade in corners belongs to skylight; surfaces in full sun keep most of their light.
         return c * mix(1., texture2D(tAo, uv).r, 1. - .55 * uSunny * smoothstep(.25, 1.1, l));
-      }
-      vec3 look(vec3 c) {
-        c = AgXToneMapping(c);
-        float l = dot(c, vec3(.2126, .7152, .0722));
-        c = pow(max(c, 0.), vec3(1.34));                     // contrast
-        return max(mix(vec3(l * .98), c * 1.10, 1.24), 0.);  // colour
       }
       void main() {
         vec3 c = lit(vUv);
@@ -164,15 +168,27 @@ export class Post {
         if (uPool > 0.) c = max(c * .12, c + texture2D(tPool, vUv).rgb);
         c = mix(c, texture2D(tGlow, vUv).rgb, .055);
         vec2 q = (vUv - .5) * vec2(uAspect, 1.) / uAspect;
-        c *= 1. / pow(1. + dot(q, q) * .9, 2.);               // lens falloff
-        c = look(c);
-        c = mix(c * 12.92, 1.055 * pow(max(c, vec3(1e-5)), vec3(1. / 2.4)) - .055, step(.0031308, c));
+        float fall = 1. + dot(q, q) * .9; c *= uExposure / (fall * fall); // lens falloff
+        c = texture(tFilm, ((log2(clamp(c, 0., ${BRIGHT}.) + ${FAINT}) - hhL0) / hhL1 * (hhN - 1.) + .5) / hhN).rgb;
         float g = ign(gl_FragCoord.xy + uSeed * 5.588) - .5;
         gl_FragColor = vec4(c + g * (.012 + .008 * (1. - c)), 1.);
       }`, {
       ...shared, tMap: { value: null }, tAo: { value: null }, tGlow: { value: null }, uPx: { value: new Vector2() }, uFocus: { value: new Vector2() },
-      uSeed: { value: 0 }, uSunny: { value: 1 }, uPool: { value: 0 }, tPool: { value: null }, uAspect: { value: 1 }, toneMappingExposure: { value: 1 },
+      uSeed: { value: 0 }, uSunny: { value: 1 }, uPool: { value: 0 }, tPool: { value: null }, uAspect: { value: 1 }, uExposure: { value: 1 }, tFilm: { value: this.film.texture },
     }, { defines: { TAPS: 28 } });
+    this.film.texture.wrapS = this.film.texture.wrapT = ClampToEdgeWrapping;
+    this.develop = mat(/* glsl */ `varying vec2 vUv; uniform float uBlue; ${SHADES}
+      #include <tonemapping_pars_fragment>
+      vec3 look(vec3 c) {
+        c = AgXToneMapping(c);
+        float l = dot(c, vec3(.2126, .7152, .0722));
+        c = pow(max(c, 0.), vec3(1.34));                     // contrast
+        return max(mix(vec3(l * .98), c * 1.10, 1.24), 0.);  // colour
+      }
+      void main() {
+        vec3 c = look(exp2(vec3(floor(gl_FragCoord.xy), uBlue) / (hhN - 1.) * hhL1 + hhL0) - ${FAINT});
+        gl_FragColor = vec4(mix(c * 12.92, 1.055 * pow(max(c, vec3(1e-5)), vec3(1. / 2.4)) - .055, step(.0031308, c)), 1.);
+      }`, { uBlue: { value: 0 }, toneMappingExposure: { value: 1 } });
   }
 
   /** Edge smoothing: samples per pixel. */
@@ -214,9 +230,9 @@ export class Post {
     for (let i = this.plain ? 2 : 1; i <= (this.plain ? 5 : 6); i++) for (let k = 0; k < 2; k++) this.glow.push(new WebGLRenderTarget(Math.max(1, w >> i), Math.max(1, h >> i), { ...light, depthBuffer: false }));
   }
 
-  private pass(m: ShaderMaterial, to: WebGLRenderTarget | null): void {
+  private pass(m: ShaderMaterial, to: WebGLRenderTarget | null, layer = 0): void {
     this.quad.material = m;
-    this.r.setRenderTarget(to);
+    this.r.setRenderTarget(to, layer);
     this.r.render(this.scene, this.cam);
   }
 
@@ -258,11 +274,15 @@ export class Post {
       u.tMap.value = from.texture; u.tBase.value = down(i).texture; u.uPx.value.set(1 / from.width, 1 / from.height);
       this.pass(this.up, up(i));
     }
+    if (!this.developed) {
+      this.developed = true;
+      for (let i = 0; i < FILM; i++) { this.develop.uniforms.uBlue.value = i; this.pass(this.develop, this.film, i); }
+    }
     const o = this.out.uniforms;
     o.tMap.value = this.main.texture; o.tAo.value = this.ao[0].texture; o.tGlow.value = up(0).texture; o.uPx.value.set(1 / w, 1 / h);
     o.uSunny.value = this.sunny; o.uPool.value = pools ? 1 : 0; o.tPool.value = pools ? this.pool[0].texture : null;
     o.uFocus.value.set(this.focus ?? 0, this.focus === null ? 0 : this.blur);
-    o.uSeed.value = this.frame++ % 64; o.uAspect.value = w / h; o.toneMappingExposure.value = this.exposure;
+    o.uSeed.value = this.frame++ % 64; o.uAspect.value = w / h; o.uExposure.value = this.exposure;
     this.pass(this.out, null);
     r.info.autoReset = auto;
   }
