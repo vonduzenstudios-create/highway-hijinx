@@ -142,7 +142,7 @@ export class Stream implements System {
       this.stage = stage;
       if (stage === 'noticed' || stage === 'wanted') this.react('warm', 2); else if (stage !== 'cold') this.react('hot', stage === 'hot' ? 3 : 5);
     });
-    on('streamChoice', ({ open, stay }) => { this.quiet = 0; this.rested.delete('choice'); this.react(open ? 'choice' : stay ? 'stays' : 'leaves', open ? 7 : 4); });
+    on('streamChoice', ({ open, stay }) => { this.quiet = 0; this.hush('choice'); this.react(open ? 'choice' : stay ? 'stays' : 'leaves', open ? 7 : 4); });
     on('streamOver', ({ how }) => { if (how === 'bike') { this.thrill(0.08, 'idle'); this.react('leaves', 2); } });
     on('tackle', () => { this.thrill(0.4, 'caught'); this.react('caught', 5); });
     on('fart', () => { this.thrill(0.1, 'caught'); this.react('fart', 3); });
@@ -307,6 +307,9 @@ export class Stream implements System {
     this.queue.sort((a, b) => a.at - b.at);
     if (this.queue.length > WAITING) this.queue.splice(0, this.queue.length - WAITING);
   }
+
+  /** Everybody drops what they were about to say, for something that cannot wait. */
+  private hush(topic: Topic): void { this.queue.length = 0; this.spoke = -Infinity; this.rested.delete(topic); }
 
   private lines(topic: Topic, n: number, words: Words = {}): ChatLine[] {
     return Array.from({ length: n }, () => {
