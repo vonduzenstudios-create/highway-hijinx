@@ -1,12 +1,14 @@
 import './style.css';
 import { isForecast } from './core/weather';
 import { Game } from './game';
+import { QUIET } from './home/chat';
 import type { Level } from './graphics/quality';
 import { Menu } from './menu/menu';
 import { Gauge } from './menu/gauge';
 import { Pace } from './menu/pace';
 import { load, parse, rateFor, save, type Settings } from './menu/settings';
 import { Bank } from './shop/bank';
+import { fanMail } from './shop/mail';
 import { Shop } from './shop/shop';
 import { Tray } from './throwing/tray';
 
@@ -90,7 +92,12 @@ function stock(game: Game, shop: Shop, tray: Tray, free: () => boolean): void {
     player.restock();
   };
   bank.onChange = () => { tray.stock(free() ? catalog.map(() => 1) : bank.stock); game.round.home?.unload(); };
-  game.onSettle = (round, busted) => { if (!free()) shop.settle(ledger.bill(), busted, round, ledger.thing); };
+  game.onSettle = (round, busted) => {
+    if (free()) return;
+    shop.settle(ledger.bill(), busted, round, ledger.thing);
+    // Whoever watched may have put something in the mail.
+    for (const p of fanMail({ followers: game.channel?.followers ?? QUIET.followers, evening: bank.past.rounds, trailer: bank.trailer })) bank.post(p);
+  };
   game.onSupply = () => {
     const found = free() ? 0 : bank.scrounge();
     deal();

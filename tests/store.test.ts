@@ -2,8 +2,9 @@ import { describe, expect, it } from 'vitest';
 import { CATALOG } from '../src/throwing/catalog';
 
 describe('what the store needs to know', () => {
-  it('has a price, a shelf and a product text for everything there is to throw', () => {
+  it('has a price, a shelf and a product text for everything there is to throw, but for what viewers send', () => {
     for (const d of CATALOG) {
+      if (d.fan !== undefined) { expect(d.price, d.id).toBeUndefined(); expect(d.starter, d.id).toBeUndefined(); continue; }
       expect(Number.isInteger(d.price) && d.price! > 0, d.id).toBe(true);
       expect(d.kind, d.id).toBeTruthy();
       expect(d.pitch!.length, d.id).toBeGreaterThan(20);

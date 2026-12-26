@@ -9,6 +9,7 @@ import { Burning, type BurningFrame } from './fx/burning';
 import { Effects } from './fx/effects';
 import { Graphics, type GraphicsOptions } from './graphics/graphics';
 import { quality } from './graphics/quality';
+import type { Channel } from './home/chat';
 import { Home } from './home/home';
 import { Pursuit } from './police/pursuit';
 import { H, PhysicsWorld } from './physics/world';
@@ -149,12 +150,15 @@ export class Game {
     for (const s of this.systems) await s.init?.(s === this.effects ? hears(this.stage.effects) : s === this.audio ? hears(this.stage.audio) : this.ctx);
   }
 
+  /** His channel, once there is one. */
+  get channel(): Channel | undefined { return (this as { stream?: Channel }).stream; }
+
   /** Builds his place and gets its shaders ready. Needs the picture's size, and leaves the road on screen. */
   async furnish(): Promise<void> {
     const { round, ctx, gfx, player, shop } = this;
     if (!round.enabled || !shop) return;
     const home = new Home(round.figure!, {
-      shop, brand: { ...BRAND, dark: BRAND.teal, accent: BRAND.pink }, clicked: CLICKED, player, stage: (s) => { gfx.stage = s; },
+      shop, brand: { ...BRAND, dark: BRAND.teal, accent: BRAND.pink }, clicked: CLICKED, player, channel: () => this.channel, stage: (s) => { gfx.stage = s; },
     }, ctx);
     await home.load();
     for (let i = 0; i < ON_FILM && shop.paint(); i++); // what is seen on his monitor in the opening

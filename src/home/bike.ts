@@ -3,6 +3,7 @@ import {
   type Material,
 } from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
+import { phone, poleCamera } from './gear';
 
 /** His old cruiser, in metres: x left, y up, z ahead, the ground under the pedals at 0. */
 export const BIKE = {
@@ -73,6 +74,11 @@ export class Bike {
     put(fork, [tube([...bar, ...bar.slice(0, 4).reverse().map(([x, y, z]) => [-x, y, z] as P)], 0.011, 48), rod(0.014, 0.17, [0, 0.93, 0.383], 'y'), rod(0.028, 0.03, [0.13, 1.055, 0.36], 'y')], chrome);
     put(fork, both((s) => tube([[s * 0.316, 1.043, 0.1], [s * 0.291, 1.06, 0.235]], 0.017)), leather);
     const lampGlass = new MeshStandardMaterial({ color: 0xdfe6ea, roughness: 0.1, metalness: 0.4 }); put(fork, [new LatheGeometry([new Vector2(0, 0), new Vector2(0.03, 0.012), new Vector2(0.043, 0.06)], 18).rotateX(Math.PI / 2).translate(0, 0.9, 0.44)], chrome); put(fork, [rod(0.041, 0.006, [0, 0.9, 0.499], 'z', 20)], lampGlass);
+    // His phone on the handlebar, its screen to him, and room for a better camera on a pole at the back.
+    const p = phone(), clamp = new Group(); clamp.position.set(0, 1.055, 0.375); clamp.rotation.set(0.75, Math.PI, 0, 'YXZ'); p.position.set(0, 0.075, 0.012); clamp.add(p); fork.add(clamp);
+    put(fork, [rod(0.017, 0.045, [0, 1.005, 0.362]), tube([[0, 1.0, 0.362], [0, 1.09, 0.4]], 0.007)], rubber);
+    // Beside the rack, clear of what is stacked on it.
+    this.pole.position.set(-0.25, r.y - 0.02, r.z0 + 0.03); this.pole.rotation.set(-0.12, Math.PI, 0.05, 'YXZ'); this.pole.visible = false; this.pole.add(new Mesh(rod(0.007, 0.17, [-0.085, 0, 0]), chrome)); g.add(this.pole);
     // Wheels: tyre, rim and spokes.
     for (const [to, at] of [[g, axle], [fork, hub]] as const) {
       const w = new Group(); w.position.set(...at); to.add(w); this.wheels.push(w);
@@ -90,6 +96,8 @@ export class Bike {
     this.pose();
   }
   private readonly stand: Mesh;
+  /** The camera that sees all round, once he has one. */
+  readonly pole = poleCamera();
 
   /** Stands on its kickstand, leaning a little to the left. */
   set parked(on: boolean) { this.stand.visible = on; if (on) { this.lean = 0.11; this.steer = 0.35; } }

@@ -1,6 +1,6 @@
 import { Box3, CatmullRomCurve3, Group, Matrix4, Object3D, Quaternion, Scene, Vector3, type Mesh, type PerspectiveCamera, type WebGLRenderer } from 'three';
 import type { GameContext } from '../core/context';
-import type { Household } from '../core/events';
+import type { Household, Parcel } from '../core/events';
 import { loadSurface } from '../graphics/surfaces';
 import type { Act } from '../round/acts';
 import type { Figure } from '../round/figure';
@@ -13,8 +13,11 @@ import type { Bulb } from '../weather/lamps';
 import { YARD } from '../world/yard';
 import { atDesk, CHEER, collect, dismount, DIVE, LANDS, ride, ROOM_FRAME, sleep, TAKE, under, WAKE } from './acting';
 import { Bike } from './bike';
+import { QUIET, type Channel } from './chat';
+import { Kit } from './gear';
 import { DOOR, House, PORCH } from './house';
-import { boxesFor, Packing, unboxed, type Bought, type Box, type Brand } from './parcels';
+import { Letter } from './letter';
+import { boxesFor, Packing, unboxed, WRAPS, type Bought, type Box, type Brand } from './parcels';
 import { BED, FLOOR, Room, SCREEN } from './room';
 import type { Pointer } from '../shop/film';
 import { surface, Things } from './things';
@@ -32,6 +35,10 @@ export interface Store {
   readonly fresh: boolean;
   /** Whether he has the trailer, and the big things of his that go on it, one id for each. */
   readonly trailer: boolean; readonly bulky: readonly string[];
+  /** Whether he has this piece of gear. */
+  owns(id: string): boolean;
+  /** Hands over what viewers have sent him since the last time. */
+  collect(): Parcel[];
   /** What he orders in the opening. */
   readonly starter: Bought[];
   /** Draws the screen while he shops by himself, `t` seconds in. Below 0 it is the plain front page. Tells where the pointer is. */
@@ -39,6 +46,8 @@ export interface Store {
 }
 export interface HomeHost {
   shop: Store; brand: Brand;
+  /** His channel. Without one his chat says what it always says. */
+  channel?: () => Channel | undefined;
   /** Seconds into the film at which he orders. */
   clicked: number;
   /** Where the player will stand on the bridge, and how he will look out. */
@@ -68,6 +77,14 @@ export class Home implements Act {
   told = false; done = false; dark = 0; shake = 0.6;
   /** What he bought last. */
   bought: Bought[] = [];
+  /** What viewers sent him since the last time. */
+  mail: Parcel[] = [];
+  /** All that lies on the doorstep. */
+  private get came(): Bought[] { return [...this.bought, ...this.mail]; }
+  private received = false;
+  /** His cameras on the bridge. */
+  readonly kit = new Kit();
+  private readonly letter = new Letter();
   /** Whether he goes home between rounds at all. */
   wanted: () => boolean = () => true;
   /** The page is open and the mouse belongs to the player. */
@@ -94,7 +111,11 @@ export class Home implements Act {
   private rect = { left: 0, top: 0, width: 0, height: 0 };
   private camera!: PerspectiveCamera;
 
-  constructor(private figure: Figure, private host: HomeHost, ctx: GameContext) { this.world = ctx.scene; this.camera = ctx.camera; }
+  constructor(private figure: Figure, private host: HomeHost, ctx: GameContext) {
+    this.world = ctx.scene; this.camera = ctx.camera;
+    // He packs up his cameras before he rides home. When he has to run they stay.
+    ctx.events.on('roundPhase', ({ phase }) => { if (phase === 'ride') this.kit.group.visible = false; });
+  }
 
   /** Loads the furniture and builds the rooms, then draws each once so that nothing waits for a shader later. */
   async load(): Promise<void> {
@@ -104,7 +125,7 @@ export class Home implements Act {
     this.packing = new Packing(this.host.brand);
     this.bike = new Bike();
     this.trailer = new Trailer();
-    this.outside.add(this.house.group, this.bike.group, this.trailer.group);
+    this.outside.add(this.house.group, this.bike.group, this.trailer.group, this.kit.group);
     this.outside.visible = false; this.world.add(this.outside);
     const y = YARD.y;
     this.path = new CatmullRomCurve3([[-86.7, -9.6], [-86.9, -7], [-86.4, -3.4], [-83.4, 0.2], [-77.5, 1.45], [-68, 1.5], [-50, 1.5]].map(([x, z]) => new Vector3(x, y, z)), false, 'centripetal');
@@ -115,9 +136,14 @@ export class Home implements Act {
     const c = ctx.camera, at = c.position.clone(), q = c.quaternion.clone(), v = this.figure.group.visible;
     this.room.photograph(r);
     this.figure.group.visible = true;
-    this.indoors(); c.position.set(0.5, FLOOR + 1.4, 2.4); c.lookAt(0.8, FLOOR + 0.9, -1); c.updateMatrixWorld(); draw();
-    this.outdoors(ctx, true); this.trailer.group.visible = true; c.position.set(-80, YARD.y + 1.6, -4); c.lookAt(-88, YARD.y + 1.4, -14); c.updateMatrixWorld(); draw();
-    this.restore(); this.outside.visible = false;
+    this.indoors(); this.room.crowd(); c.position.set(0.5, FLOOR + 1.4, 2.4); c.lookAt(0.8, FLOOR + 0.9, -1); c.updateMatrixWorld();
+    // Also what stands beside the picture: later the camera looks that way, too.
+    const cut: Object3D[] = []; this.room.scene.traverse((o) => { if (o.frustumCulled) { o.frustumCulled = false; cut.push(o); } });
+    draw(); for (const o of cut) o.frustumCulled = true;
+    this.outdoors(ctx, true); this.trailer.group.visible = this.bike.pole.visible = this.kit.better = this.kit.group.visible = true;
+    const wraps = this.packing.stack(this.house.step, Array.from({ length: WRAPS }, (_, fan) => ({ w: 0.4, h: 0.3, d: 0.3, fan })), [{ x: 0, z: 0.9 }]); this.kit.group.position.set(-84, YARD.y, -9); c.position.set(-80, YARD.y + 1.6, -4); c.lookAt(-88, YARD.y + 1.4, -14); c.updateMatrixWorld(); draw();
+    for (const w of wraps) w.removeFromParent();
+    this.gear(); this.restore(); this.outside.visible = this.kit.group.visible = false;
     this.figure.group.visible = v; c.position.copy(at); c.quaternion.copy(q); c.updateMatrixWorld();
   }
 
@@ -139,7 +165,7 @@ export class Home implements Act {
   start(ctx: GameContext, opening: boolean): void {
     this.clear();
     this.figure.headless = false; this.figure.bareheaded = false; this.figure.stow(null); this.figure.packed = false;
-    this.bought = opening ? this.host.shop.starter : [];
+    this.bought = opening ? this.host.shop.starter : []; this.mail = []; this.received = false; this.gear();
     this.queue = opening ? ['film', 'bed', 'night', 'step', 'leave', 'bridge'] : ['sit', 'shop', 'back', 'bed', 'night', 'step', 'bridge'];
     this.brief = !opening;
     this.follow(ctx);
@@ -157,7 +183,7 @@ export class Home implements Act {
     if (this.shopping) this.closeShop();
     this.restore();
     this.house.group.visible = false; this.bike.group.visible = this.trailer.group.visible = false; this.bike.load.clear(); this.onBridge = false;
-    this.outside.visible = false;
+    this.outside.visible = this.kit.group.visible = false; this.letter.hide();
     this.figure.packed = true; this.figure.bareheaded = false; this.figure.headless = false;
   }
 
@@ -165,9 +191,23 @@ export class Home implements Act {
   settle(): void {
     const b = this.bike, p = this.host.player.pos;
     b.parked = true; b.place(A.set(p.x - STOP.back, deckHigh(), p.z + STOP.side), Math.PI / 2); this.trailer.follow(b, deckHigh, true);
+    this.gear(); this.kit.group.position.set(p.x, BRIDGE.deck + KERB, p.z); this.kit.group.visible = true; this.letter.hide();
     this.onBridge = true; this.restore(); this.house.group.visible = false; this.outside.visible = true; this.bike.group.visible = true; this.figure.headless = false; this.done = this.told = false; this.dark = 0;
   }
   private onBridge = false;
+  /** Everything he has bought for his streams is where it belongs. */
+  private gear(): void {
+    const { shop } = this.host, owns = (id: string) => shop.owns(id);
+    this.room.equip(owns, this.channel.followers); this.bike.pole.visible = owns('bike-camera'); this.kit.better = owns('bridge-camera');
+  }
+  private get channel(): Channel { return this.host.channel?.() ?? QUIET; }
+  /** The morning has come: what viewers sent is his now, whether he sees it on the doorstep or skips past it. */
+  private receive(): void {
+    if (this.received) return;
+    this.received = true; this.mail = this.brief ? this.host.shop.collect() : []; this.gear();
+    if (this.now === 'step' && this.queue[0] !== 'leave' && this.mail.some((p) => unboxed(p.id))) this.queue.unshift('leave');
+    this.letter.show(this.mail);
+  }
   /** He has thrown something: if it was on the trailer, it is gone from there. */
   unload(): void { if (this.onBridge && this.trailer.group.visible) this.trailer.fill(this.host.shop.bulky); }
   /** How far along the bridge bike and trailer stand in the way, if there is a trailer. */
@@ -213,8 +253,10 @@ export class Home implements Act {
 
   private begin(ctx: GameContext): void {
     const r = this.room, f = this.figure, b = this.bike, w = ctx.weather;
+    if (this.part.place !== 'room') this.receive();
     r.grey = w.kind === 'clear' ? 0 : 1; r.white = w.snow ? w.cover : 0;
     f.headless = false; f.bareheaded = this.now === 'night'; f.packed = this.now === 'leave' || this.now === 'bridge';
+    r.talk(this.channel, this.now === 'film' ? 3 : 8);
     switch (this.now) {
       case 'film': case 'sit': r.day = 0; r.lamp = r.screen = 1; r.hour = 23.2; r.cover([], BED.x + 0.42, 0.05); this.show(-1); break;
       case 'shop': this.openShop(ctx); break;
@@ -240,10 +282,10 @@ export class Home implements Act {
 
   /** The parcels on the porch, with a small one on top that he will pick up, and big things to the left and right as they are. */
   private deliver(): void {
-    const boxes = boxesFor(this.bought, 8).map((b) => ({ w: Math.min(b.w, 0.62), h: Math.min(b.h, 0.42), d: Math.min(b.d, 0.5) })), step = this.house.step;
-    const gift = this.bought.length ? { w: 0.36, h: 0.24, d: 0.27 } : null, columns = [{ x: 0, z: TAKE.z }, { x: 0.76, z: 0.98 }, { x: -0.76, z: 0.92 }, { x: 1.32, z: 0.86 }, { x: -1.3, z: 0.98 }];
+    const boxes = boxesFor(this.came, 8).map((b) => ({ ...b, w: Math.min(b.w, 0.62), h: Math.min(b.h, 0.42), d: Math.min(b.d, 0.5) })), step = this.house.step;
+    const gift = this.came.length ? { w: 0.36, h: 0.24, d: 0.27, ...(this.mail.length && { fan: 0 }) } : null, columns = [{ x: 0, z: TAKE.z }, { x: 0.76, z: 0.98 }, { x: -0.76, z: 0.92 }, { x: 1.32, z: 0.86 }, { x: -1.3, z: 0.98 }];
     // The one under the gift stays low, so that he can be seen behind it.
-    const base = boxes.pop() ?? { w: 0.5, h: 0.2, d: 0.4 }, big = delivered(this.bought.filter((b) => unboxed(b.id)).map((b) => b.id)), free = columns.slice(1).filter((c) => !big.some((_, i) => (i ? 1 : -1) * c.x > 0));
+    const base = boxes.pop() ?? { w: 0.5, h: 0.2, d: 0.4 }, big = delivered(this.came.filter((b) => unboxed(b.id)).map((b) => b.id)), free = columns.slice(1).filter((c) => !big.some((_, i) => (i ? 1 : -1) * c.x > 0));
     step.remove(...this.big); this.big = big;
     this.packing.stack(step, free.length ? boxes : [], free, 9);
     big.forEach((o, i) => { o.position.set((i ? 1 : -1) * 1.72, 0, 0.86); o.rotation.y = (i ? -1 : 1) * 0.16; step.add(o); });
@@ -257,15 +299,15 @@ export class Home implements Act {
 
   /** What fits on the rack, and on the trailer if he has one: big things first, parcels when there are none. */
   private pack(): void {
-    const { shop } = this.host, t = this.trailer, porch = this.now === 'step', fresh = this.bought.filter((b) => unboxed(b.id)).flatMap((b) => Array<string>(b.count).fill(b.id)), big = [...shop.bulky];
+    const { shop } = this.host, t = this.trailer, porch = this.now === 'step', fresh = this.came.filter((b) => unboxed(b.id)).flatMap((b) => Array<string>(b.count).fill(b.id)), big = [...shop.bulky];
     // What has just come still stands at the door.
     for (const id of fresh) { const i = big.indexOf(id); if (i >= 0) big.splice(i, 1); }
     t.group.visible = shop.trailer && !(porch && fresh.includes('trailer'));
     t.fill(porch ? big : [...fresh, ...big], porch ? 0 : fresh.length);
-    const boxes = t.group.visible && !t.load.children.length && !porch ? boxesFor(this.bought, 6).map((b) => ({ w: Math.min(b.w, 0.6), h: Math.min(b.h, 0.36), d: Math.min(b.d, 0.55) })) : [];
+    const boxes = t.group.visible && !t.load.children.length && !porch ? boxesFor(this.came, 6).map((b) => ({ ...b, w: Math.min(b.w, 0.6), h: Math.min(b.h, 0.36), d: Math.min(b.d, 0.55) })) : [];
     this.packing.stack(t.parcels, boxes, [{ x: 0, z: 0.3 }, { x: 0, z: -0.32 }], 33);
     if (boxes.length) { this.packing.stack(this.bike.load, [], [{ x: 0, z: 0 }]); return; }
-    const all: Box[] = boxesFor(this.bought, 3).map((b) => ({ w: Math.min(b.w, 0.42), h: Math.min(b.h, 0.26), d: Math.min(b.d, 0.4) }));
+    const all: Box[] = boxesFor(this.came, 3).map((b) => ({ ...b, w: Math.min(b.w, 0.42), h: Math.min(b.h, 0.26), d: Math.min(b.d, 0.4) }));
     this.packing.stack(this.bike.load, all, [{ x: 0, z: 0 }], 21);
   }
 
@@ -348,6 +390,7 @@ export class Home implements Act {
     void ctx;
     const c = this.host.clicked, m = A.set(SCREEN.x + 0.3, FLOOR + 0.84, -1.05);
     if (this.screening(t, dt)) say('click', m);
+    this.room.talk(this.channel, 3 + Math.floor(t / 1.6));
     if (t > c + 0.3) CHEER.at(t - c - 0.3, ROOM_FRAME, this.stance);
     if (at(c + 0.55)) ctx.events.emit('voice', { kind: 'laugh', position: B.set(SCREEN.x, FLOOR + 1.3, -0.6).clone(), pitch: 125, seconds: 1.4, seed: 3 });
     // Over his right shoulder, creeping in until he orders, then back out to give him room.
@@ -491,7 +534,7 @@ const PARTS: Record<Name, (h: Home) => Part> = {
   back: (h) => ({ place: 'room', seconds: h.bought.length ? 1.9 : 0.8 }),
   bed: () => ({ place: 'room', seconds: 3.3 }),
   night: (h) => ({ place: 'room', seconds: h['brief'] ? UP + 1.5 : UP + 2.5 }),
-  step: (h) => ({ place: 'yard', seconds: h.bought.length ? 3.9 : 1.0 }),
+  step: (h) => ({ place: 'yard', seconds: h.mail.length ? 4.6 : h.bought.length ? 3.9 : 1.0 }),
   leave: () => ({ place: 'yard', seconds: 4.4 }),
   bridge: () => ({ place: 'road', seconds: HALT + 0.25 + 2.3 }),
 };

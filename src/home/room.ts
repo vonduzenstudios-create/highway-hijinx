@@ -7,6 +7,8 @@ import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import type { Surface } from '../graphics/surfaces';
 import { worldMaterial } from '../world/materials';
 import { drape, type Lump } from './blanket';
+import { ChatScreen, type Channel } from './chat';
+import { award, AWARDS, boomMic, neonSign, ringLight, tower, webcam } from './gear';
 import type { Things } from './things';
 
 /** The room hangs high over the bridge in numbers of its own, so nothing of the road's light and shade reaches it. */
@@ -19,6 +21,8 @@ export const SCREEN = { x: -0.9, y: 1.115, z: -1.47, w: 0.64, h: 0.36 };
 export const SEAT = { x: -0.9, z: -0.56 }, MOUSE = { x: -0.5, z: -1.06 };
 /** Top of the mattress, and its middle. The head of the bed is at the +x wall. */
 export const BED = { x: 1.94, y: 0.47, z: -1.1 };
+/** Where his second screen stands, and how far it is turned to him. */
+const CHAT = { x: -0.36, z: -1.45, turn: -0.42 };
 const WINDOW = { x0: 1.05, x1: 2.25, y0: 1.1, y1: 2.15 };
 
 const plain = (color: number, roughness = 0.7, metalness = 0) => new MeshStandardMaterial({ color, roughness, metalness });
@@ -60,6 +64,12 @@ export class Room {
   private readonly shine = new PointLight(0x9fc4ff, 0, 7, 1.4);
   /** What walls and ceiling throw back. */
   private readonly fill = new HemisphereLight(0xffffff, 0x3a2a20, 0);
+  /** The ring light, when he has one. Without it the lamp stays in place, dark: a lamp less would need new shaders. */
+  private readonly soft = new PointLight(0xffe6c8, 0, 5, 1.6);
+  private readonly ring = ringLight(1.52); private readonly neon = neonSign();
+  private readonly awards = AWARDS.map((_, i) => award(i));
+  private readonly chat = new ChatScreen();
+  private readonly second: MeshStandardMaterial;
   private readonly glass: MeshStandardMaterial;
   private readonly hot = new MeshStandardMaterial({ color: 0x000000, emissive: 0xffb470, emissiveIntensity: 0 });
   private readonly hands: Object3D[] = [];
@@ -145,10 +155,22 @@ export class Room {
     things.put('lamp', g, -1.72, top + 0.09, -1.5, 0.95); things.put('cactus', g, -0.02, top, -1.66);
     // Two cans, a mug, and notes for tomorrow.
     const can = (x: number, z: number, c: number) => { put(new CylinderGeometry(0.033, 0.033, 0.12, 20).translate(x, top + 0.06, z), plain(c, 0.3, 0.6)); put(new CylinderGeometry(0.026, 0.033, 0.006, 20).translate(x, top + 0.123, z), plain(0xb9bcc0, 0.3, 0.9)); };
-    can(-0.22, -1.42, 0x1f7a3d); can(-0.15, -1.3, 0x1f7a3d);
+    can(0.0, -1.3, 0x1f7a3d); can(-0.075, -1.19, 0x1f7a3d);
     for (const [x, z, t, w] of [[-1.42, -1.13, 0.2, 1], [-1.36, -1.17, -0.12, 0]] as const) {
       const p = put(new PlaneGeometry(0.21, 0.297).rotateX(-Math.PI / 2), new MeshStandardMaterial({ map: w ? plot() : notes(), roughness: 0.9 }), false); p.position.set(x, top + 0.003 + w * 0.002, z); p.rotation.y = t;
     }
+
+    // What he streams with: a camera on the screen, a microphone, his chat on a second screen, and what he has bought since.
+    const stand = (o: Object3D, x: number, y: number, z: number, turn = 0) => { o.position.set(x, y, z); o.rotation.y = turn; o.traverse((m) => { if (m instanceof Mesh) m.receiveShadow = true; }); g.add(o); return o; };
+    stand(webcam(), SCREEN.x, SCREEN.y + SCREEN.h / 2 + 0.022, SCREEN.z - 0.012);
+    stand(boomMic([-1.66, top + 0.05, -1.02], [-1.56, 1.36, -1.2], [-1.24, 1.21, -1.02], [-0.98, 1.2, -0.78]), 0, 0, 0);
+    this.second = new MeshPhysicalMaterial({ color: 0x050506, roughness: 0.6, specularIntensity: 0.15, emissive: 0xffffff, emissiveMap: this.chat.map });
+    const side = stand(new Group(), CHAT.x, top, CHAT.z, CHAT.turn), sw = 0.29, sh = (sw * 640) / 360, sy = 0.07 + sh / 2;
+    for (const [geo, m] of [[merged([box(sw + 0.022, sh + 0.022, 0.02, 0, sy, -0.012), box(0.05, 0.3, 0.02, 0, 0.17, -0.045), box(0.2, 0.012, 0.16, 0, 0.006, -0.03)]), black], [new PlaneGeometry(sw, sh).translate(0, sy, 0), this.second]] as const) { const o = new Mesh(geo, m); o.castShadow = m === black; side.add(o); }
+    stand(tower(), 0.47, 0, -1.58, -0.25); stand(this.ring, 0.2, 0, -1.5, -0.62); stand(this.neon, 0.2, 2.24, z0 + 0.012);
+    this.awards.forEach((a, i) => stand(a, 0.555, 2.02 - i * 0.275, z0 + 0.012));
+    this.soft.position.set(0.12, 1.52, -1.38); g.add(this.soft);
+    this.equip(() => false, 0);
 
     // Around it.
     things.put('bed', g, BED.x, 0, BED.z, -Math.PI / 2);
@@ -185,6 +207,16 @@ export class Room {
   /** Moves the mouse on its pad. `x` and `y` are where the pointer is on the screen, -1 to 1. */
   point(x: number, y: number): void { this.mouse.position.set(MOUSE.x + x * 0.045, 0.79 + 0.018, MOUSE.z + y * 0.03); }
 
+  /** Puts up what he has bought for his streams, and an award for each big number of followers. */
+  equip(owns: (id: string) => boolean, followers: number): void {
+    this.ring.visible = owns('ring-light'); this.neon.visible = owns('neon-sign');
+    this.awards.forEach((a, i) => { a.visible = followers >= AWARDS[i].at; });
+  }
+  /** Everything at once, for the first picture. */
+  crowd(): void { this.equip(() => true, Infinity); }
+  /** His chat on the second screen, so many lines of it. */
+  talk(c: Channel, lines: number): void { this.chat.draw(c, lines); }
+
   /** The page on the monitor has changed. */
   repaint(): void { this.page.needsUpdate = true; }
 
@@ -214,7 +246,9 @@ export class Room {
     const u = this.sky.uniforms as Record<string, IUniform<number>>;
     u.uDay.value = day; u.uGrey.value = this.grey; u.uWhite.value = this.white;
     this.bulb.intensity = 9 * lamp; this.hot.emissiveIntensity = 14 * lamp;
-    this.shine.intensity = 1.15 * screen; this.glass.emissiveIntensity = 1.05 * screen;
+    this.shine.intensity = 1.15 * screen; this.glass.emissiveIntensity = 1.05 * screen; this.second.emissiveIntensity = 0.95 * screen;
+    // He turns the ring off with the lamp. The neon stays on all night.
+    const ring = this.ring.visible ? lamp : 0; this.soft.intensity = 1.5 * ring; (this.ring.userData.lit as MeshStandardMaterial).emissiveIntensity = 2.4 * ring;
     // The moon sets, and the sun comes round low and climbs.
     const moon = dawn <= 0, a = moon ? -0.9 + day * 1.2 : -0.62 + 0.5 * dawn, h = moon ? 0.78 - 0.8 * day : 0.42 + 0.3 * dawn;
     this.sun.position.copy(this.sun.target.position).add(P.set(Math.sin(a) * 4, h * 4, -Math.cos(a) * 4));
