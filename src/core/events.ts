@@ -129,11 +129,16 @@ export interface GameEvents {
   bolts: { seconds: number | null };
   /** On the way home he rides without hands: he may from now on, lets go, has them back on the bar, or nearly came off. */
   stunt: { state: 'may' | 'go' | 'safe' | 'fell' };
+  /** The replay shows what another of his cameras has filmed: the thing `item` on its way to `vehicle`, or what became of that car. Null when the replay is over. */
+  footage: { shows: Footage | null; vehicle?: Vehicle; item?: Item | null };
   /** He keeps a moment of the replay as a clip. `worth` runs from 0, nothing happens in it, to 1. */
   clipped: { worth: number; what: 'flight' | 'fire' | 'smash' | 'strike' | null; vehicle: Vehicle | null; item: Item | null };
   /** An evening on the bridge is over: he rode home on his bike, got away in somebody's car, or was caught. Before the damage is added up. */
   streamOver: { how: 'bike' | 'car' | 'busted' };
 }
+
+/** What one of his cameras has filmed, by where it was: on the thing he threw, in the car, beside the road, at a crash, at the barrier, next to an airbag, after somebody in the air or on fire. */
+export type Footage = 'fall' | 'seat' | 'verge' | 'smash' | 'wall' | 'bag' | 'flight' | 'fire';
 
 type Handler<T> = (e: T) => void;
 

@@ -1,9 +1,11 @@
+import { Vector3 } from 'three';
 import { describe, expect, it } from 'vitest';
 import { EventBus, type GameEvents } from '../src/core/events';
 import { mulberry, type GameContext } from '../src/core/context';
 import { FORECASTS, weatherOf } from '../src/core/weather';
 import { Channel, FIRST_FANS } from '../src/stream/channel';
 import { publish } from '../src/stream/clip';
+import { CHAT, type Topic } from '../src/stream/lines';
 import { Dares, FAST, LATE, OPEN } from '../src/stream/dares';
 import { Poll, VOTING } from '../src/stream/poll';
 import { sceneOf } from '../src/stream/scenes';
@@ -196,5 +198,67 @@ describe('a clip of the replay', () => {
     const s = life(); s.stream.counts = false; s.go('play'); s.wait(200); s.events.emit('clipped', { worth: 1, what: 'flight', vehicle: car(), item: null }); s.go('home'); s.at('step'); s.wait(9);
     expect(s.stream.request ?? s.stream.poll ?? s.stream.dares.now ?? s.stream.fame).toBeNull(); expect(s.purse.got).toBe(0); expect(s.stream.followers).toBe(FIRST_FANS);
 
+  });
+});
+
+describe('watching instead of skipping', () => {
+  const kinds = ['fall', 'seat', 'verge', 'bag', 'smash', 'wall', 'flight', 'fire'] as const;
+  /** A good wave, then `shots` cameras of the replay for `each` seconds. */
+  const evening = (shots: number, each: number, followers?: number) => {
+    const s = life(4, followers), views: number[] = [];
+    s.wait(8); s.throw('watermelon'); for (let i = 0; i < 5; i++) s.events.emit('vehicleCrashed', { vehicle: car(), point: new Vector3(), speed: 20 });
+    s.wait(4); s.go('aftermath');
+    const before = { views: s.stream.watching, fans: s.stream.followers, money: s.purse.got };
+    for (let i = 0; i < shots; i++) {
+      s.events.emit('footage', { shows: kinds[i % kinds.length], vehicle: car(), item: { def: def('watermelon') } as Item });
+      for (let t = 0; t < each; t += 0.25) { s.wait(0.25); views.push(s.stream.watching); }
+    }
+    s.events.emit('footage', { shows: null });
+    return { ...s, views, before };
+  };
+  it('brings viewers during the replay, whose number moves but never falls below what it was', () => {
+    for (const fans of [FIRST_FANS, 2600, 30000]) {
+      const s = evening(8, 6, fans), { views, before } = s, steps = views.slice(1).map((v, i) => v - views[i]);
+      expect(Math.min(...views), `${fans}`).toBeGreaterThanOrEqual(before.views * 0.999);
+      expect(views.at(-1)!).toBeGreaterThan(before.views * 1.1);
+      expect(steps.some((d) => d < 0)).toBe(true); // it wobbles
+      for (let i = 0; i < views.length; i++) expect(views[i]).toBeGreaterThan(Math.max(...views.slice(0, i + 1)) * 0.88);
+    }
+  });
+  it('leaves nobody worse off who sees all of it than who skips it', () => {
+    const all = evening(8, 6), none = evening(0, 0);
+    expect(all.stream.followers).toBeGreaterThanOrEqual(none.stream.followers); expect(all.purse.got).toBeGreaterThanOrEqual(none.purse.got);
+    for (const s of [all, none]) { s.go('play'); s.wait(1); }
+    expect(all.stream.watching).toBeGreaterThan(none.stream.watching);
+    for (const phase of ['getaway', 'ride', 'arrest', 'vanish'] as Phase[]) {
+      const s = evening(0, 0); s.go(phase); const was = s.stream.watching; s.wait(30);
+      expect(s.stream.watching, phase).toBeGreaterThanOrEqual(was);
+    }
+  });
+  it('finds the same people on the bridge however long he took at home', () => {
+    const [quick, slow] = [1, 200].map((t) => { const s = evening(2, 3); s.stream.settle(false); s.go('home'); s.at('shop'); s.wait(t); s.go('play'); return s.stream; });
+    expect(slow.viewers).toBeCloseTo(quick.viewers, 5);
+  });
+  it('talks about each angle as a camera of his', () => {
+    for (const shows of kinds) {
+      const s = life(); s.go('aftermath'); s.wait(5); s.said.length = 0;
+      s.events.emit('footage', { shows, vehicle: car(), item: { def: def('watermelon') } as Item }); s.wait(5);
+      const own = CHAT[`cam${shows[0].toUpperCase()}${shows.slice(1)}` as Topic].map((l) => l.split('|').pop()!.replace('{item}', 'watermelon').replace('{car}', 'sedan'));
+      expect(s.said.some((t) => own.includes(t)), `${shows}: ${s.said}`).toBe(true);
+    }
+  });
+  it('gives him the time that passes in the game, also in slow motion', () => {
+    const s = life(4, 2600); s.until(() => !!s.stream.request || !!s.stream.poll);
+    const left = () => s.stream.request?.left ?? s.stream.poll!.left, was = left(), ctx = {} as GameContext;
+    for (let i = 0; i < 40; i++) s.stream.render(ctx, 0.005, 0.05); // 2 s, a tenth as fast
+    expect(was - left()).toBeCloseTo(0.2, 2);
+  });
+  it('does not make him lose a dare because he wants to see the replay', () => {
+    const s = life(4, 2600); let left = 3; s.stream.throws = () => left;
+    const take = () => { s.go('play'); s.until(() => !!s.stream.dares.now, 4000); s.stream.accept(); expect(s.stream.dares.now!.taken).toBe(true); return s.stream.followers; };
+    let fans = take(); s.go('aftermath');
+    expect(s.stream.dares.now).toBeNull(); expect(s.stream.followers).toBe(fans);
+    fans = take(); left = 0; s.go('aftermath'); // out of throws, and nothing came of it
+    expect(s.stream.followers).toBeLessThan(fans);
   });
 });

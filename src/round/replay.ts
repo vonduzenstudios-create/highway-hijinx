@@ -1,6 +1,8 @@
 import { Matrix4, Quaternion, Vector3 } from 'three';
 import type { GameContext } from '../core/context';
-import type { GameEvents } from '../core/events';
+import type { Footage, GameEvents } from '../core/events';
+import { plain } from '../core/words';
+import type { Item } from '../throwing/item';
 import type { Vehicle } from '../vehicles/vehicle';
 import { chase, lastSeen } from './chase';
 import type { Bang, Burn, Flight, Incident, Smash, Strike } from './incident';
@@ -10,6 +12,8 @@ import type { Tape } from './tape';
 /** One angle on the incident: which seconds, how fast, and where from. */
 export interface Angle {
   name: string;
+  /** What it shows, and of which car. To his viewers every angle is a camera that he has put there: `placed` says where. */
+  shows: Footage; car: Vehicle; item?: Item; placed: string;
   from: number;
   to: number;
   /** Game seconds per real second at game time `t`. */
@@ -41,7 +45,7 @@ function falling(s: Strike, tape: Tape): Angle {
   const item = s.item!, back = new Vector3(), at = new Vector3(), aim = new Vector3(), gap = new Vector3();
   const from = Math.max(tape.first(s.t), s.thrown + 0.08, s.t - 1.5);
   return {
-    name: 'Going down', rides: true, from, to: s.t + 0.75, pace: around(s.t, 0.75, 0.2, 0.2, 0.2),
+    name: 'Going down', shows: 'fall', car: s.car, item, placed: `taped to the ${plain(item.def)}`, rides: true, from, to: s.t + 0.75, pace: around(s.t, 0.75, 0.2, 0.2, 0.2),
     look(t, dt, out) {
       middle(s.car, A);
       const f = tape.spot(item, t);
@@ -67,7 +71,7 @@ function falling(s: Strike, tape: Tape): Angle {
 function driver(s: Strike, tape: Tape, people: Eyes, out: Flight | undefined): Angle {
   const head = new Vector3(), face = new Quaternion(), held = new Quaternion(), dir = new Vector3();
   return {
-    name: 'The driver', rides: true, from: Math.max(tape.first(s.t), s.t - 2.3), to: Math.min(s.t + 1.25, (out?.t ?? Infinity) + 0.35), pace: around(s.t, 0.85, 0.22, 0.5, 0.3), seat: s,
+    name: 'The driver', shows: 'seat', car: s.car, placed: 'hidden in the car', rides: true, from: Math.max(tape.first(s.t), s.t - 2.3), to: Math.min(s.t + 1.25, (out?.t ?? Infinity) + 0.35), pace: around(s.t, 0.85, 0.22, 0.5, 0.3), seat: s,
     look(t, dt, out) {
       const v = s.car, [x, y, z] = v.spec.seat;
       if (!people.eyes?.(v, head, face)) {
@@ -97,7 +101,7 @@ function driver(s: Strike, tape: Tape, people: Eyes, out: Flight | undefined): A
 function verge(s: Strike, tape: Tape): Angle {
   const spot = roadside(s.car, tape, s.t), aim = new Vector3();
   return {
-    name: 'Roadside', from: Math.max(tape.first(s.t), s.t - 0.9), to: Math.min(tape.end, s.t + 2.9), pace: around(s.t, 0.9, 0.24, 0.12, 0.55),
+    name: 'Roadside', shows: 'verge', car: s.car, placed: 'in the grass', from: Math.max(tape.first(s.t), s.t - 0.9), to: Math.min(tape.end, s.t + 2.9), pace: around(s.t, 0.9, 0.24, 0.12, 0.55),
     look(_t, dt, out) {
       middle(s.car, A);
       aim.lerp(A, follow(dt, 9));
@@ -113,7 +117,7 @@ function impact(m: Smash, tape: Tape, high: boolean, sun: Vector3): Angle {
   const angle = bestAngle(m.at, reach, [m.car, ...(m.other ? [m.other] : [])], [from, m.t, m.t + 0.8].map((t) => tape.cars(t)), sun, m.car.velocity);
   const aim = new Vector3(), base = m.at.clone();
   return {
-    name: m.other ? 'Impact' : 'Into the barrier', from, to: Math.min(tape.end, m.t + 2.1), pace: around(m.t, 0.95, 0.22, 0.12, 0.5),
+    name: m.other ? 'Impact' : 'Into the barrier', shows: m.other ? 'smash' : 'wall', car: m.car, placed: high ? 'on a pole' : 'by the road', from, to: Math.min(tape.end, m.t + 2.1), pace: around(m.t, 0.95, 0.22, 0.12, 0.5),
     look(t, dt, out) {
       middle(m.car, A);
       if (m.other) A.lerp(middle(m.other, B), 0.5);
@@ -131,7 +135,7 @@ function impact(m: Smash, tape: Tape, high: boolean, sun: Vector3): Angle {
 function airbag(b: Bang, tape: Tape, people: Eyes): Angle {
   const v = b.car, [x, y, z] = v.spec.seat, head = new Vector3(), face = new Quaternion(), aim = new Vector3(), side = new Vector3();
   return {
-    name: 'Airbag', rides: true, beside: v, from: Math.max(tape.first(b.t), b.t - 0.25), to: Math.min(tape.end, b.t + 0.75),
+    name: 'Airbag', shows: 'bag', car: v, placed: 'on the dashboard', rides: true, beside: v, from: Math.max(tape.first(b.t), b.t - 0.25), to: Math.min(tape.end, b.t + 0.75),
     // Slowest while the face is in the bag, still slow while the glasses tumble away.
     pace: (t) => 0.3 - 0.255 * smooth((t - b.t + 0.1) / 0.09) + 0.035 * smooth((t - b.t - 0.07) / 0.05) + 0.22 * smooth((t - b.t - 0.24) / 0.25),
     look(t, dt, out) {
@@ -158,7 +162,7 @@ function flung(f: Flight, tape: Tape, people: Eyes, sun: Vector3): Angle {
   // Nothing more to see once a car has come to a stop in front of them or rolled over them.
   to = Math.min(to, Math.max(landed + 0.6, lastSeen(f.path, move, landed, to, boxes) + 0.15));
   return {
-    name: 'Thrown out', rides: true, from, to,
+    name: 'Thrown out', shows: 'flight', car: f.car, placed: 'on his drone', rides: true, from, to,
     // Slowest through the glass, slow in the air and as the ground comes up, quicker for the long slide.
     pace: (t) => 0.8 - 0.5 * smooth((t - f.t + 0.35) / 0.2) - 0.12 * smooth((t - f.t + 0.1) / 0.1) * (1 - smooth((t - f.t - 0.2) / 0.2)) + 0.45 * smooth((t - landed - 0.15) / 0.5),
     look(t, dt, out) {
@@ -175,7 +179,7 @@ function ablaze(b: Burn, tape: Tape, people: Eyes, sun: Vector3, brief: boolean)
   const from = Math.max(tape.first(b.t - 0.7), brief ? down - 1.9 : b.t - 0.7), to = Math.min(tape.end, end + 0.9);
   const move = chase(b.path, from, to, down, boxes, b.car, sun);
   return {
-    name: 'Stop, drop and roll', rides: true, from, to,
+    name: 'Stop, drop and roll', shows: 'fire', car: b.car, placed: 'on his drone', rides: true, from, to,
     // Slow as it catches and as they throw themselves down.
     pace: (t) => 1.05 - 0.6 * smooth((t - b.t + 0.4) / 0.3) * (1 - smooth((t - b.t - 0.7) / 0.6)) - 0.55 * smooth((t - down + 1.2) / 0.3) * (1 - smooth((t - down - 0.3) / 0.6)),
     look(t, dt, out) {

@@ -55,7 +55,7 @@ export class Overlay {
     const s = this.stream, off = !(s.live || s.dark) || !this.shown;
     if (this.root.hidden !== off) { this.root.hidden = off; if (off) this.ask(null); }
     if (off || now - this.last < PACE) return;
-    const watching = Math.round(s.viewers), news = s.changes !== this.seen;
+    const watching = Math.round(s.watching), news = s.changes !== this.seen;
     // Alone, the number of viewers may lag a second behind.
     if (!news && (watching === this.watching || now - this.last < 1000)) return;
     this.last = now;
