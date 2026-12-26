@@ -262,3 +262,34 @@ describe('watching instead of skipping', () => {
     expect(s.stream.followers).toBeLessThan(fans);
   });
 });
+
+describe('what the things do that he throws', () => {
+  const says = (s: ReturnType<typeof life>, topic: Topic) => { const own = CHAT[topic].map((l) => l.split('|').pop()!); return s.said.some((t) => own.some((l) => new RegExp(`^${l.replace(/[.*+?^$()|[\]\\]/g, '\\$&').replace(/\{\w+\}/g, '.+')}$`).test(t))); };
+  const at = new Vector3(), thing = (id: string) => ({ def: def(id) }) as Item;
+  const cases: [Topic, string, (e: EventBus) => void][] = [
+    ...(['stuck', 'inside', 'lap', 'clings', 'through'] as const).map((how): [Topic, string, (e: EventBus) => void] => [how, 'bowling-ball', (e) => e.emit('itemBoarded', { item: thing('bowling-ball'), vehicle: car(), how, pane: 'windshield', point: at })]),
+    ...(['golf', 'egg', 'can'] as const).map((kind): [Topic, string, (e: EventBus) => void] => [kind, { golf: 'golf-balls', egg: 'eggs', can: 'vending-machine' }[kind], (e) => e.emit('pelletHit', { kind, vehicle: car(), point: at, speed: 20, burst: false })]),
+    ['hooked', 'gnome', (e) => e.emit('itemHooked', { item: thing('gnome'), vehicle: car(), point: at })],
+    ['yanked', 'gnome', (e) => e.emit('tetherPulled', { item: thing('gnome'), kind: 'bungee', point: at, force: 5e4 })],
+    ['snapped', 'gnome', (e) => e.emit('tetherSnapped', { item: thing('gnome'), kind: 'bungee', point: at })],
+    ['rockets', 'gnome', (e) => e.emit('rocketFired', { point: at, velocity: at, seconds: 0.5 })],
+    ['smoke', 'gnome', (e) => e.emit('itemVents', { item: thing('gnome'), seconds: 9, what: 'smoke' })],
+    ['gas', 'gnome', (e) => e.emit('itemVents', { item: thing('gnome'), seconds: 9, what: 'gas' })],
+  ];
+  it('gets chat talking, and is no miss, though the thing itself touched no car', () => {
+    for (const [topic, id, does] of cases) {
+      const s = life(); s.wait(5); s.throw(id); s.wait(1); does(s.events); s.wait(9);
+      expect(says(s, topic), `${topic}: ${s.said}`).toBe(true); expect(says(s, 'miss'), topic).toBe(false);
+    }
+    const s = life(); s.wait(5); s.throw('watermelon'); s.wait(9); expect(says(s, 'miss')).toBe(true);
+  });
+  it('gives what hangs on a chain the time to swing back', () => {
+    const s = life(), ball = CATALOG.find((d) => d.tether?.kind === 'chain')!; s.wait(5); s.throw(ball.id); s.wait(8);
+    expect(says(s, 'miss')).toBe(false); s.wait(9); expect(says(s, 'miss')).toBe(true);
+  });
+  it('does not count a golf ball on the road, and a bucket of them is one good thing, not eighty', () => {
+    const one = (n: number) => { const s = life(); s.wait(5); s.throw('watermelon'); for (let i = 0; i < n; i++) s.events.emit('pelletHit', { kind: 'golf', vehicle: car(), point: at, speed: 20, burst: false }); return s.stream.followers; };
+    const s = life(); s.wait(5); s.throw('watermelon'); s.events.emit('pelletHit', { kind: 'golf', vehicle: null, point: at, speed: 20, burst: false }); s.wait(9);
+    expect(says(s, 'golf')).toBe(false); expect(one(80) - FIRST_FANS).toBeLessThan(5 * Math.max(3, one(1) - FIRST_FANS));
+  });
+});

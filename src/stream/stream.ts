@@ -40,6 +40,10 @@ interface Ware { id: string; name: string; price?: number }
 
 /** Seconds: how long a request stands, how long a throw may take to count, how long a donation stays up. */
 const STANDS = 45, FLIES = 10, SHOWS = 5;
+/** Seconds after which a throw that did nothing is a miss. What hangs on a chain swings back and gets another chance. */
+const MISSED = 4.5, SWINGS = 12;
+/** So many small things on cars, golf balls or eggs, are worth another word. */
+const DOZENS = 15;
 /** Most parcels promised in one evening, and most offers while he shops. */
 const PARCELS = 2, DEALS = 3;
 /** Seconds that an offer in the store stands, and that news of a clip stays up. */
@@ -69,6 +73,8 @@ export const generosity = (followers: number): number => 1 + 1.3 * Math.log10(1 
 export const audience = (followers: number, hype: number): number => (4 + 0.35 * followers ** 0.8) * (0.35 + 1.6 * hype) + 260 * hype * hype;
 /** How the number of viewers wobbles in a scene that one can only watch, `t` seconds into it: up and back, never below what it was. */
 const flutter = (t: number): number => 0.045 * (1 - Math.cos(t * 0.83)) * (0.75 + 0.25 * Math.sin(t * 2.1));
+/** What it is worth when a thing goes through the glass, by what becomes of it. */
+const GUEST: Record<GameEvents['itemBoarded']['how'], number> = { stuck: 0.04, clings: 0.05, inside: 0.06, through: 0.07, lap: 0.1 };
 /** The topic for each of his cameras. */
 const CAMERAS: Record<Footage, Topic> = { fall: 'camFall', seat: 'camSeat', verge: 'camVerge', smash: 'camSmash', wall: 'camWall', bag: 'camBag', flight: 'camFlight', fire: 'camFire' };
 /** Whole dollars as people give them: small sums exact, larger ones round. */
@@ -179,6 +185,8 @@ export class Stream implements System {
   private sent = 0;
   private wrecked = new Set<Vehicle>();
   private flown: { item: ItemDef; at: number; hit: boolean } | null = null;
+  /** Small things on cars since the last throw. */
+  private pelted = 0;
   /** The thing asked for, once it has left his hands. */
   private tried = -Infinity;
 
@@ -205,7 +213,7 @@ export class Stream implements System {
     e.on('home', ({ part, first }) => { if (this.phase === 'home' && part) this.part(part, !!first); });
     on('itemThrown', ({ item }) => {
       if (this.phase !== 'play') return;
-      this.flown = { item: item.def, at: this.clock, hit: false }; this.quiet = 0;
+      this.flown = { item: item.def, at: this.clock, hit: false }; this.quiet = 0; this.pelted = 0;
       this.react('throw', 1, { item: plain(item.def) });
       if (this.request?.item?.id === item.def.id) this.tried = this.clock;
       this.dares.thrown(item.def);
@@ -215,6 +223,7 @@ export class Stream implements System {
       this.dares.hit(ctx.camera?.position.distanceTo(point) ?? 0, !!vehicle.police);
       const { flown } = this;
       if (flown && item.def.id === flown.item.id && !flown.hit) { flown.hit = true; this.thrill(0.04, 'crash'); this.react('hit', 3, { item: plain(item.def), car: called(vehicle) }); }
+      else if (item.def.tether?.kind === 'chain') this.react('swing', 2, { car: called(vehicle) });
       if (item.def.id === this.request?.item?.id) this.fill();
       else if (this.request?.kind === 'big' && BIG[vehicle.spec.id]) this.fill();
     });
@@ -226,7 +235,22 @@ export class Stream implements System {
     on('personBurns', ({ stage }) => { if (stage === 'alight') { this.thrill(0.15, 'fire'); this.react('burn', 3); } });
     on('wheelDetached', ({ vehicle }) => { if (vehicle.pilot !== 'player') { this.thrill(0.02, 'crash'); this.react('wheel', 1); } });
     on('tyreBurst', () => { this.thrill(0.02, 'crash'); this.react('tyre', 1); this.landed(); });
-    on('itemBroke', ({ item }) => { if (item.def.trick === 'bees') this.react('bees', 3); });
+    on('itemBroke', ({ item }) => { if (item.def.trick === 'bees') { this.react('bees', 3); this.landed(); } });
+    on('itemBoarded', ({ item, vehicle, how }) => {
+      if (vehicle.pilot !== 'player') this.feat(GUEST[how], 'aboard', how, how === 'lap' ? 4 : 3, { item: plain(item.def), car: called(vehicle) });
+    });
+    on('pelletHit', ({ kind, vehicle }) => {
+      if (!vehicle || vehicle.pilot === 'player') return;
+      // Those of an earlier throw still lie about and get hit.
+      const n = ++this.pelted, mine = this.flown?.item.scatter?.kind === kind;
+      if (n === 1) this.feat(0.03, 'crash', kind, 3, { car: called(vehicle) }, mine);
+      else if (n % DOZENS === 0) this.feat(0.015, 'crash', 'dozens', 2, { n: String(n) }, mine);
+    });
+    on('itemHooked', ({ vehicle }) => this.feat(0.08, 'big', 'hooked', 3, { car: called(vehicle) }));
+    on('tetherPulled', ({ kind }) => { if (kind === 'bungee') this.feat(0.06, 'big', 'yanked', 4); });
+    on('tetherSnapped', () => this.feat(0.03, 'crash', 'snapped', 3));
+    on('rocketFired', () => this.feat(0.006, 'fire', 'rockets', 3));
+    on('itemVents', ({ what }) => this.feat(0.03, 'crash', what, 3));
     on('airbagHitFace', ({ glasses }) => { if (glasses) this.react('glasses', 2); });
     on('pursuit', ({ state }) => {
       if (state === 'chase') { if (this.hunted < 0) { this.hunted = this.now; this.changes++; } this.thrill(0.12, 'chase'); this.react('chase', 4); }
@@ -364,6 +388,13 @@ export class Stream implements System {
     if (r?.kind === 'pile') { this.changes++; if (--r.more <= 0) this.fill(); }
     if (r?.kind === 'big' && BIG[v.spec.id]) this.fill();
     this.landed();
+  }
+
+  /** A thing did what people hoped it would. `mine`: it was the one he threw last. */
+  private feat(much: number, cause: Cause, topic: Topic, most: number, words?: Words, mine = true): void {
+    if (this.phase !== 'play' && this.phase !== 'aftermath') return;
+    this.thrill(much, cause); this.react(topic, most, words);
+    if (mine) this.landed();
   }
 
   /** Something came of the last throw, if only by way of fright or oil. */
@@ -707,7 +738,7 @@ export class Stream implements System {
   private playing(dt: number): void {
     const { flown, request: r } = this;
     this.quiet += dt;
-    if (flown && !flown.hit && this.clock - flown.at > 4.5) { this.flown = null; this.hype *= 0.7; this.react('miss', 3, { item: plain(flown.item) }); }
+    if (flown && !flown.hit && this.clock - flown.at > (flown.item.tether?.kind === 'chain' ? SWINGS : MISSED)) { this.flown = null; this.hype *= 0.7; this.react('miss', 3, { item: plain(flown.item) }); }
     if (r) {
       const flying = this.clock - this.tried < FLIES, was = Math.ceil(r.left);
       if (!flying) r.left -= dt;
