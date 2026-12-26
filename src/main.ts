@@ -35,7 +35,7 @@ async function boot(): Promise<void> {
   if (!scripted) {
     $('loading').textContent = ''; // the menu says it
     const first: Settings = { level: gfx.level, fps: rateFor(gfx.level), meter: false, free: false, ...kept, weather: outside, ...(asked && { level: asked, fps: rateFor(asked) }) };
-    menu = new Menu(first);
+    menu = new Menu(first, gfx.card);
     menu.onChange = (s) => { save(s); gfx.level = s.level; game.forecast = asForecast(s.weather); }; // while still loading
   }
   // His money and his things. Scripts have everything without end, unless they ask to go shopping.
@@ -99,10 +99,11 @@ function stock(game: Game, shop: Shop, tray: Tray, free: () => boolean): void {
 /** Plays while the menu is closed, and draws nothing at all while it is open. */
 function run(game: Game, menu: Menu, shop: Shop, trays: Tray[], slow: () => boolean): void {
   const { ctx, gfx, player, round, drive, audio } = game, view = gfx.renderer.domElement, pace = new Pace(), meter = $('meter');
-  let last = 0, drawn = 0, since = 0;
+  let last = 0, drawn = 0, since = 0, spent = 0;
 
   const tick = (now: number) => {
     if (!pace.ready(now)) return;
+    const began = performance.now();
     const dt = last ? Math.min(0.1, (now - last) / 1000) : 0;
     last = now;
     if (round.cinematic && slow()) player.onSlow!();
@@ -112,11 +113,11 @@ function run(game: Game, menu: Menu, shop: Shop, trays: Tray[], slow: () => bool
     if (!trays.some((t) => t.paint(ctx))) shop.paint(); // one picture a frame
     $('charge').style.transform = `scaleX(${player.charge || game.window.charge})`;
     document.body.classList.toggle('leaning', game.window.leaning > 0.6);
-    drawn++;
+    drawn++; spent += performance.now() - began;
     if (now - since < 500) return;
     const fps = (drawn * 1000) / (now - since), work = gfx.work;
-    if (menu.settings.meter) meter.textContent = `${Math.round(fps)} fps${work === null ? '' : `, graphics chip ${Math.min(100, Math.round((work * fps) / 10))}% busy`}`;
-    drawn = 0; since = now;
+    if (menu.settings.meter) meter.textContent = `${Math.round(fps)} fps, ${gfx.post.drawn.w} x ${gfx.post.drawn.h}\ngame ${(spent / drawn).toFixed(0)} ms${work === null ? '' : `, graphics chip ${work.toFixed(0)} ms (${Math.min(100, Math.round((work * fps) / 10))}% busy)`}`;
+    drawn = 0; spent = 0; since = now;
   };
   /** Takes the mouse. Browsers refuse this for a second after Esc. Then the next click on the game does it. */
   const grab = () => { try { void Promise.resolve(view.requestPointerLock?.()).catch(() => {}); } catch { /* drag to look still works */ } };

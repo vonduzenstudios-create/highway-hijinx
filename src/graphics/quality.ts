@@ -53,3 +53,12 @@ export function levelFor(card: string): Level {
   if (/GTX 1[06]\d\d|Radeon RX [45][5-9]0\b|\bArc(\(TM\))? [AB]\d{3}|Apple M\d/i.test(card)) return 'medium';
   return 'low';
 }
+
+/** The name of a graphics card without what the browser wraps around it. Empty when unknown. */
+export function cardName(card: string): string {
+  const inside = /^ANGLE \([^,]*, (.*)\)$/.exec(card)?.[1] ?? card;
+  return inside.replace(/\s*(\(0x[\da-f]+\)|Direct3D|OpenGL|, D3D|, or similar).*$/i, '').replace(/\((TM|R)\)/gi, '').replace(/\s+/g, ' ').trim();
+}
+
+/** Is this a chip built into the processor? A computer that has one may have a real card as well, which the browser leaves idle. */
+export const builtIn = (card: string): boolean => /\bIntel\b(?!.*\bArc(\(TM\))? [AB]\d{3})|Radeon(\(TM\))?( RX)?( Vega)?( \d+M?)? Graphics|Radeon(\(TM\))? \d{3}M\b/i.test(card);

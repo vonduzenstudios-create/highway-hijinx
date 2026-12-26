@@ -65,6 +65,10 @@ export class Graphics {
     r.shadowMap.type = PCFShadowMap;
     this.post = new Post(r);
     const gl = r.getContext() as WebGL2RenderingContext, ext = gl.getExtension('WEBGL_debug_renderer_info');
+    // On Windows a "flat" varying otherwise sends every triangle through an extra stage that rewrites it, because Direct3D takes the
+    // value from the first corner and WebGL from the last. The three corners of ours always agree, so either will do.
+    const corner = gl.getExtension('WEBGL_provoking_vertex');
+    corner?.provokingVertexWEBGL(corner.FIRST_VERTEX_CONVENTION_WEBGL);
     this.clock = new CardClock(gl);
     this.card = String((ext && gl.getParameter(ext.UNMASKED_RENDERER_WEBGL)) ?? '');
     this.scene.fog = new FogExp2(0xffffff, 0.0007); // the colour comes from hhHaze

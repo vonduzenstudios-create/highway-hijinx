@@ -1,5 +1,5 @@
 import {
-  BoxGeometry, Color, CylinderGeometry, DataTexture, DoubleSide, DynamicDrawUsage, Frustum, Group, InstancedBufferAttribute, InstancedBufferGeometry, InstancedMesh,
+  BoxGeometry, Color, CylinderGeometry, DataTexture, DoubleSide, DynamicDrawUsage, Frustum, Group, InstancedBufferGeometry, InstancedInterleavedBuffer, InstancedMesh, InterleavedBufferAttribute,
   LatheGeometry, Matrix4, Mesh, MeshBasicMaterial, MeshStandardMaterial, PerspectiveCamera, Quaternion, Sphere, Vector2, Vector3, type BufferGeometry, type Camera, type Scene,
 } from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
@@ -23,9 +23,9 @@ const ONLY = [0], TWIN = [0.33, -0.33];
 const SHADE_REACH = 130;
 
 /** Per-car numbers of one batch. Damaged cars look the rest up in the node texture by slot. */
-const FIELDS = { aSlot: 1, aColor: 3, aAt: 3, aTurn: 4, aLamps: 4, aRun: 4 } as const;
-type Field = keyof typeof FIELDS;
-interface Batch { geos: InstancedBufferGeometry[]; meshes: Mesh[]; data: Record<Field, InstancedBufferAttribute>; count: number }
+const FIELDS = { aAt: 3, aSlot: 1, aTurn: 4, aLamps: 4, aRun: 4, aColor: 3 } as const;
+const STRIDE = Object.values(FIELDS).reduce<number>((a, b) => a + b, 0);
+interface Batch { geos: InstancedBufferGeometry[]; meshes: Mesh[]; /** All numbers of one car side by side, so that a batch goes to the card in one piece. */ data: InstancedInterleavedBuffer; count: number }
 interface Look { bodies: Batch[]; shade: Batch }
 
 /** Is there anything to see on this car that a new one would not have? */
@@ -88,14 +88,14 @@ export class FleetRenderer {
 
   /** Shell and glass, or a lone shape that is only drawn into the shadow map. */
   private batch(src: BufferGeometry[], m: CarMaterials, range = [0, Infinity]): Batch {
-    const data = Object.fromEntries(Object.entries(FIELDS).map(([k, n]) => {
-      const a = new InstancedBufferAttribute(new Float32Array(MAX_VEHICLES * n), n); a.setUsage(DynamicDrawUsage); return [k, a];
-    })) as Record<Field, InstancedBufferAttribute>;
+    const data = new InstancedInterleavedBuffer(new Float32Array(MAX_VEHICLES * STRIDE), STRIDE);
+    data.setUsage(DynamicDrawUsage);
     const geos = src.map((b, i) => {
       const g = new InstancedBufferGeometry();
       g.setIndex(b.index);
       for (const k of Object.keys(b.attributes)) g.setAttribute(k, b.attributes[k]);
-      for (const k of Object.keys(data)) g.setAttribute(k, data[k as Field]);
+      let at = 0;
+      for (const [k, n] of Object.entries(FIELDS)) { g.setAttribute(k, new InterleavedBufferAttribute(data, n, at)); at += n; }
       if (i === 0) g.setDrawRange(range[0], range[1] - range[0]);
       g.instanceCount = 0;
       return g;
@@ -116,11 +116,13 @@ export class FleetRenderer {
   }
 
   private put(b: Batch, v: Vehicle): void {
-    const i = b.count++, d = b.data, e = i * 4;
-    d.aSlot.array[i] = v.slot; v.color.toArray(d.aColor.array, i * 3); v.position.toArray(d.aAt.array, i * 3);
-    q0.setFromRotationMatrix(v.matrix).toArray(d.aTurn.array, e);
-    this.lamps(v, d.aLamps.array as Float32Array, e);
-    const r = d.aRun.array; r[e] = v.dirt; r[e + 1] = v.plate; r[e + 2] = v.speed; r[e + 3] = v.engineAlive ? 1 : 0;
+    // In the order of FIELDS.
+    const d = b.data.array as Float32Array, o = b.count++ * STRIDE;
+    v.position.toArray(d, o); d[o + 3] = v.slot;
+    q0.setFromRotationMatrix(v.matrix).toArray(d, o + 4);
+    this.lamps(v, d, o + 8);
+    d[o + 12] = v.dirt; d[o + 13] = v.plate; d[o + 14] = v.speed; d[o + 15] = v.engineAlive ? 1 : 0;
+    v.color.toArray(d, o + 16);
   }
 
   private lamps(v: Vehicle, d: Float32Array, o: number): void {
@@ -214,7 +216,7 @@ export class FleetRenderer {
       const drawn = b.geos.length > 1;
       for (const g of b.geos) g.instanceCount = drawn ? b.count : 0;
       for (const m of b.meshes) m.visible = b.count > 0;
-      if (b.count) for (const a of Object.values(b.data)) { a.clearUpdateRanges(); a.addUpdateRange(0, b.count * a.itemSize); a.needsUpdate = true; }
+      if (b.count) { b.data.clearUpdateRanges(); b.data.addUpdateRange(0, b.count * STRIDE); b.data.needsUpdate = true; }
     }
   }
 }

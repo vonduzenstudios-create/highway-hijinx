@@ -1,5 +1,5 @@
 import './menu.css';
-import type { Level } from '../graphics/quality';
+import { builtIn, cardName, type Level } from '../graphics/quality';
 import { rateFor, type Settings } from './settings';
 
 const LEVELS: [Level, string, string][] = [
@@ -34,7 +34,8 @@ export class Menu {
   /** What the big button says when it can be pressed. */
   private word = 'Play';
 
-  constructor(public settings: Settings) {
+  /** `card` is what the graphics card calls itself. */
+  constructor(public settings: Settings, card = '') {
     this.root.id = 'menu';
     this.go.type = 'button'; this.go.disabled = true;
     this.go.addEventListener('click', () => this.onPlay?.());
@@ -44,7 +45,7 @@ export class Menu {
     const weather = this.choice('Weather', 'weather', WEATHER, () => this.settings.weather, (w) => this.change({ weather: w }));
     const help = el('dl');
     for (const [k, v] of HELP) help.append(el('dt', '', k), el('dd', '', v));
-    const sign = el('main', 'mn-sign', this.title, this.go, weather, levels, this.note, this.rates, this.tick('meter', 'Show frame rate while playing'), this.tick('free', 'Free play: throw anything, no shopping'), help);
+    const sign = el('main', 'mn-sign', this.title, this.go, weather, levels, this.note, ...this.drawnBy(card), this.rates, this.tick('meter', 'Show frame rate while playing'), this.tick('free', 'Free play: throw anything, no shopping'), help);
     this.root.append(sign);
     document.body.append(this.root);
     document.body.classList.add('paused');
@@ -82,6 +83,17 @@ export class Menu {
     const i = el('input'); i.type = 'checkbox'; i.checked = this.settings[key];
     i.addEventListener('change', () => this.change({ [key]: i.checked }));
     return el('label', 'mn-tick', i, text);
+  }
+
+  /** Which chip draws the game. Only the player can hand it to another one. */
+  private drawnBy(card: string): HTMLElement[] {
+    const name = cardName(card);
+    if (!name) return [];
+    const line = el('p', '', `Graphics chip in use: ${name}`);
+    if (!builtIn(card) || !/Windows/.test(navigator.userAgent)) return [el('div', 'mn-card', line)];
+    return [el('div', 'mn-card', line, el('details', '',
+      el('summary', '', 'This one is built into the processor. Got a faster card?'),
+      el('p', '', 'Browsers on Windows often leave it idle, and a game cannot change that. You can: open Windows Settings, then System, Display, Graphics. Add your browser to the list, pick “High performance” in its options, and restart the browser.')))];
   }
 
   /** A row of choices, one of them picked. */
