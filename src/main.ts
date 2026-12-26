@@ -107,11 +107,12 @@ function stock(game: Game, shop: Shop, tray: Tray, free: () => boolean): void {
     tray.stock(free() ? catalog.map(() => 1) : bank.stock);
     player.restock();
   };
+  // Each night is told once, when he stands at the rail.
   let told = false;
+  game.ctx.events.on('home', ({ part }) => { if (part === 'night') told = false; });
   bank.onChange = () => { shop.refresh(); tray.stock(free() ? catalog.map(() => 1) : bank.stock); game.round.home?.unload(); };
   game.onSettle = (round, busted) => {
     const got = stream.settle(busted);
-    told = false;
     if (free()) return;
     shop.settle(ledger.bill(), busted, round, ledger.thing, got);
     // Whoever watched may have put something in the mail.
