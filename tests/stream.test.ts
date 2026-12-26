@@ -79,6 +79,14 @@ describe('chat', () => {
     expect(s.stream.recent.length).toBeLessThanOrEqual(12);
     expect(seen.join()).not.toMatch(/[{}|]/);
   });
+  it('drops everything to tell him whether to stay', () => {
+    const s = studio(); s.wait(20); s.throw('watermelon'); s.hit('watermelon'); for (let i = 0; i < 6; i++) s.crash();
+    s.events.emit('roundPhase', { phase: 'aftermath', round: 1 }); s.events.emit('streamChoice', { open: true });
+    s.stream.recent.length = 0; s.wait(2.5);
+    const said = s.stream.recent.filter((l) => !l.amount).map((l) => l.text);
+    expect(said.length).toBeGreaterThan(0);
+    for (const t of said) expect((CHAT.choice as readonly string[]).some((l) => l.endsWith(t)), t).toBe(true);
+  });
   it('is loudest where the police are close', () => {
     const quiet = studio(), hot = studio();
     hot.events.emit('heat', { level: 1, stage: 'here' });
