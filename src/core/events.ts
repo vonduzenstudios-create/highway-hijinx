@@ -6,6 +6,9 @@ import type { GlassPane, Vehicle, Wheel } from '../vehicles/vehicle';
 /** What can be heard at his place. */
 export type Household = 'click' | 'chair' | 'step' | 'bounce' | 'snore' | 'bell' | 'door' | 'box' | 'bicycle' | 'brake' | 'stand';
 
+/** How hot it is for him: nobody has noticed, people are calling, the police are looking for him, they are close, on their way, and there. */
+export type HeatStage = 'cold' | 'noticed' | 'wanted' | 'hot' | 'coming' | 'here';
+
 /**
  * Everything one module may want to tell the others. Modules never call each other's insides;
  * they emit and listen here. Vectors are only valid during the call: clone to keep them.
@@ -93,8 +96,18 @@ export interface GameEvents {
   home: { place: 'room' | 'yard' | 'road' };
   /** A small noise in that film: the mouse, a chair, the bed, the doorbell, the bike. */
   household: { sound: Household; position: Vector3 };
-  /** The round moved on: throwing, the camera's look at the damage, the character's escape, the player at the wheel, the police getting him, his nights at home. */
-  roundPhase: { phase: 'home' | 'play' | 'aftermath' | 'getaway' | 'drive' | 'arrest' | 'vanish'; round: number };
+  /**
+   * The round moved on: throwing, the camera's look at the damage, the ride home on his bike, or the character's escape, the
+   * player at the wheel, the police getting him, his nights at home. `round` counts streams. Each has one or more waves of
+   * throwing, counted by `wave` from 1, and 'play' comes once for each of them.
+   */
+  roundPhase: { phase: 'home' | 'play' | 'aftermath' | 'ride' | 'getaway' | 'drive' | 'arrest' | 'vanish'; round: number; wave?: number };
+  /** How badly the police want him has changed by a percent or so. `level` runs from 0 to 1. See `HeatStage`. */
+  heat: { level: number; stage: HeatStage };
+  /** After the replay he can throw more or ride home. Sent when the choice comes up, and with `stay` once it is made. */
+  streamChoice: { open: boolean; stay?: boolean };
+  /** The stream is over: he rode home on his bike, got away in somebody's car, or was caught. Before the damage is added up. */
+  streamOver: { how: 'bike' | 'car' | 'busted' };
 }
 
 type Handler<T> = (e: T) => void;
