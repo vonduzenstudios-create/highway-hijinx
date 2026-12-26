@@ -75,7 +75,7 @@ void hhAxes(vec3 n, vec3 p, out vec2 uv, out vec3 T, out vec3 B) {
 }
 /** A line of half width w centred on 0, never thinner than a pixel but fainter instead. */
 float hhBand(float d, float w) { float e = max(fwidth(d), 1e-4); return clamp((w - abs(d)) / e + .5, 0., 1.) * min(1., 2. * w / e); }
-/** The same where the caller knows by how much d changes from pixel to pixel. Fit for branches: there, fwidth() would make Direct3D run them for every pixel. */
+/** The same where the caller knows by how much d changes from pixel to pixel. For branches: with fwidth() in them, Direct3D may run them for every pixel. */
 float hhBand(float d, float w, float e) { e = max(e, 1e-4); return clamp((w - abs(d)) / e + .5, 0., 1.) * min(1., 2. * w / e); }
 `;
 

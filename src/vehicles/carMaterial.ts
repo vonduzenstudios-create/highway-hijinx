@@ -276,8 +276,8 @@ float hhCrack(vec2 p) {
   return b - a;
 }
 /**
- * How this pixel's neighbours differ, taken once before any choice of material. Asking for it inside a branch makes
- * Direct3D run every branch for every pixel, and so does a plain texture2D(): use textureGrad() with these there.
+ * How this pixel's neighbours differ, taken once before any choice of material, because inside a branch Direct3D's
+ * compiler may run all of it for every pixel. There, use textureGrad() with these instead of texture2D().
  */
 vec3 hhPx, hhPy, hhFw; vec2 hhEx, hhEy, hhEw; float hhWide;
 void hhMeasure() {
@@ -346,8 +346,14 @@ hhMeasure();
   bool back = !gl_FrontFacing, dead = hhBit(vState.z, hhLampBit());
   vec3 col = vec3(.02); hhRough = .8; hhMetal = 0.; hhCoat = 0.;
   bool skin = false;
+  // Called in one place each: Direct3D's compiler copies a function to wherever it is called, and took twice as long over it.
+  vec3 paint = vPaint; float marks = 0.;
+  if (uLivery > .5 && (kind == ${m('paint')} || kind == ${m('gel')} || kind == ${m('sheet')})) {
+    if (uLivery < 1.5) paint = hhLivery(p, vRestN); else paint = hhBig(p, vRestN);
+    if (kind != ${m('paint')}) marks = hhMarks(p, vRestN);
+  }
   switch (kind) {
-    case ${m('paint')}: col = uLivery < .5 ? vPaint : uLivery < 1.5 ? hhLivery(p, vRestN) : hhBig(p, vRestN); hhMetal = .35 * (1. - hhMask); hhRough = .42; hhCoat = 1.; hhFlake = 1. - hhMask; skin = true; break;
+    case ${m('paint')}: col = paint; hhMetal = .35 * (1. - hhMask); hhRough = .42; hhCoat = 1.; hhFlake = 1. - hhMask; skin = true; break;
     case ${m('rubber')}: col = vec3(.012); hhRough = .42; break;
     case ${m('plastic')}: col = vec3(.022) * (.9 + .2 * mix(.5, hhH(floor(p.zy * 700.)), hhSeen(700.))); hhRough = .72; break;
     case ${m('cabin')}: col = vec3(.035, .034, .034); hhRough = .82; break;
@@ -445,8 +451,8 @@ hhMeasure();
       hhGlow = (red ? vec3(1., .02, .03) : vec3(.03, .16, 1.)) * max(-flash, 0.) * (5. + 22. * leds);
       break;
     }
-    case ${m('gel')}: { col = hhBig(p, vRestN); hhRough = .3; hhCoat = .8; float k = hhMarks(p, vRestN); col *= 1. - .85 * k; hhCoat *= 1. - k; skin = true; break; }
-    case ${m('sheet')}: { col = hhBig(p, vRestN); hhMetal = .1; hhRough = .4; hhCoat = .45; float k = hhMarks(p, vRestN); col *= 1. - k; hhCoat *= 1. - k; skin = true; break; }
+    case ${m('gel')}: col = paint * (1. - .85 * marks); hhRough = .3; hhCoat = .8 * (1. - marks); skin = true; break;
+    case ${m('sheet')}: col = paint * (1. - marks); hhMetal = .1; hhRough = .4; hhCoat = .45 * (1. - marks); skin = true; break;
     case ${m('tape')}: { float at = abs(vRestN.x) > .5 ? p.z : p.x; col = mix(vec3(.72), vec3(.55, .012, .015), step(.38, fract(at / .46))); col *= .85 + .15 * mix(.5, step(.5, fract((at + p.y) * 90.)), hhSeen(90.)); hhRough = .3; hhCoat = .5; skin = true; break; }
     case ${m('marker')}: { bool red = vRestN.z < -.5 || p.z < -uSize.x + .15; col = red ? vec3(.3, .005, .008) : vec3(.55, .16, .01); hhRough = .1; hhCoat = 1.; if (!dead) hhGlow = (red ? vec3(1., .015, .015) : vec3(1., .32, .02)) * (vLamps.w * 1.3 + (red ? vLamps.x : blink) * 2.5); break; }
     case ${m('under')}: {
