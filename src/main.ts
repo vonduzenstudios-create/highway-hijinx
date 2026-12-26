@@ -96,6 +96,7 @@ function stock(game: Game, shop: Shop, tray: Tray, free: () => boolean): void {
     deal();
     return found ? `You found ${found === 1 ? 'a bottle' : `${found} bottles`} by the road.` : undefined;
   };
+  game.ctx.events.on('shipped', (p) => { if (!free()) bank.post(p); });
   shop.onForget = () => location.reload();
   game.onSupply();
 }

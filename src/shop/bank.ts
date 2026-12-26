@@ -1,8 +1,12 @@
+import type { Parcel } from '../core/events';
 import { THROWS } from '../round/rules';
 import { GOODS, TRAILER, type Goods } from './goods';
 
 /** What he has: money, and how many of each thing, by item id. */
-export interface Save { money: number; owned: Record<string, number>; rounds: number; damage: number; record: number }
+export interface Save { money: number; owned: Record<string, number>; rounds: number; damage: number; record: number;
+  /** Fan mail on its way to him. */
+  mail?: Parcel[];
+}
 /** Some of one item. */
 export interface Lot { id: string; count: number }
 
@@ -11,6 +15,8 @@ const KEY = 'highway-hijinx-save';
 const LITTER = 'bottle';
 /** Most of one thing he can keep. */
 export const MOST = 99;
+/** Most parcels that can be on their way at once. */
+export const WAITING = 12;
 export const most = (d: Goods): number => (d.keeps ? 1 : MOST);
 
 const whole = (x: unknown): number => (typeof x === 'number' && Number.isFinite(x) && x > 0 ? Math.floor(x) : 0);
@@ -24,7 +30,11 @@ export function parse(text: string | null, defs: readonly Goods[] = GOODS): Save
   for (const d of defs) { const n = Math.min(most(d), whole(Object.hasOwn(had, d.id) ? had[d.id] : 0)); if (n) owned[d.id] = n; }
   // Saved before there was a trailer: whoever already has big things has got them home somehow.
   if (defs.some((d) => d.bulky && owned[d.id])) owned[TRAILER.id] = 1;
-  return { money: whole(o.money), owned, rounds: whole(o.rounds), damage: whole(o.damage), record: whole(o.record) };
+  const mail = (Array.isArray(o.mail) ? o.mail : []).slice(0, WAITING).flatMap((m: Partial<Parcel> | null) => {
+    const count = whole(m?.count);
+    return count && defs.some((d) => d.id === m!.id && !d.keeps) ? [{ id: m!.id!, count: Math.min(MOST, count), from: String(m!.from ?? ''), note: String(m!.note ?? '') }] : [];
+  });
+  return { money: whole(o.money), owned, rounds: whole(o.rounds), damage: whole(o.damage), record: whole(o.record), ...(mail.length && { mail }) };
 }
 
 /** What everybody starts with. */
@@ -83,6 +93,23 @@ export class Bank {
     for (const l of order) this.s.owned[l.id] = this.count(l.id) + l.count;
     this.changed();
     return true;
+  }
+
+  /** Somebody has sent him something. It is his from the morning it lies on his doorstep. */
+  post(p: Parcel): void {
+    const mail = (this.s.mail ??= []);
+    if (mail.length >= WAITING || !(p.count > 0) || !this.defs.some((d) => d.id === p.id && !d.keeps)) return;
+    mail.push({ id: p.id, count: Math.floor(p.count), from: p.from, note: p.note });
+    this.changed();
+  }
+  /** The morning's delivery: hands over what has come. Things for the trailer wait until he has one. */
+  collect(): Parcel[] {
+    const all = this.s.mail ?? [], here = all.filter((p) => this.trailer || !this.defs.find((d) => d.id === p.id)?.bulky), wait = all.filter((p) => !here.includes(p));
+    if (!here.length) return [];
+    for (const p of here) this.s.owned[p.id] = Math.min(MOST, this.count(p.id) + p.count);
+    if (wait.length) this.s.mail = wait; else delete this.s.mail;
+    this.changed();
+    return here;
   }
 
   /** The end of a round. Caught, he has to hand over what it earned, but not his savings. */
