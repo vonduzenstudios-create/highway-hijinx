@@ -1,9 +1,10 @@
-import { Mesh, Scene } from 'three';
-import { describe, expect, it } from 'vitest';
+import { BatchedMesh, Mesh, Scene, Vector3 } from 'three';
+import { describe, expect, it, vi } from 'vitest';
 import { mulberry } from '../src/core/context';
 import { CATALOG } from '../src/throwing/catalog';
 import { fracture } from '../src/throwing/fracture';
 import { Rubble } from '../src/throwing/rubble';
+import { ItemSystem } from '../src/throwing/items';
 import { model, wholeModel } from '../src/throwing/stock';
 
 const meshes = (o: { traverse(f: (c: object) => void): void }) => { let n = 0; o.traverse((c) => { if ((c as Mesh).isMesh) n++; }); return n; };
@@ -28,5 +29,13 @@ describe('drawing junk cheaply', () => {
     expect(scene.children.every((c) => !c.visible)).toBe(true);
     scene.add(lots[0]); rubble.sync(); // put back, as a replay does
     expect(scene.children.some((c) => (c as Mesh).isMesh && c.visible)).toBe(true);
+  });
+  it('cuts everything up before the game starts, so that nothing has to be cut when it breaks', () => {
+    const items = new ItemSystem(), random = vi.fn(mulberry(4)), defs = CATALOG.filter((c) => c.breaks), all = items.samples(defs), looks = new Set<object>();
+    // One batch for each material that can lie about in pieces, which is what its shader has to be made for.
+    all.traverse((o) => { if (o instanceof BatchedMesh) { expect(looks.has(o.material)).toBe(false); looks.add(o.material); } });
+    expect(looks.size).toBeGreaterThan(defs.length);
+    const pieces = (items as unknown as { pieces(r: () => number, d: object): { centre: Vector3 }[] }).pieces.bind(items);
+    for (const d of defs) { random.mockClear(); expect(pieces(random, d).length, d.id).toBeGreaterThan(1); expect(random, d.id).toHaveBeenCalledTimes(1); }
   });
 });

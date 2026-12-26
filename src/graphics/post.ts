@@ -186,6 +186,8 @@ export class Post {
     this.out.defines.TAPS = on ? 12 : 28; this.out.needsUpdate = true;
     this.allocate();
   }
+  /** What the scene is drawn to. */
+  get target(): WebGLRenderTarget { return this.main; }
   /** The size drawn at, in real pixels. */
   get drawn(): { w: number; h: number } { return { w: this.size.x, h: this.size.y }; }
 

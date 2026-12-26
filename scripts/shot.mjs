@@ -130,6 +130,8 @@ for (const name of want.length ? want : ['view']) {
   const res = await page.evaluate(async (code) => {
     const { game } = window, { ctx } = game;
     let cam = null, sim = 0, frames = 0;
+    // Every shader has to be there before the game starts. One that comes later freezes it.
+    const ready = new Set(ctx.renderer.info.programs.map((p) => p.id));
     const go = (s) => { for (let t = 0; t < s; t += 1 / 60) { game.frame(1 / 60, false); sim += game.simMs; frames++; } };
     const pick = () => { while (true) { const v = ctx.vehicles.find((c) => c.dir > 0 && c.position.z > -60 && c.position.z < -35 && !c.crashed); if (v) return v; go(0.1); } };
     const V = ctx.camera.position.constructor;
@@ -198,12 +200,13 @@ for (const name of want.length ? want : ['view']) {
     gl.bindFramebuffer(gl.FRAMEBUFFER, ctx.renderer.properties.get(main).__webglFramebuffer);
     gl.readPixels(0, 0, main.width, main.height, gl.RGBA, gl.FLOAT, px);
     const broken = px.reduce((n, v) => n + !(Math.abs(v) < 4000), 0);
+    const late = ctx.renderer.info.programs.filter((p) => !ready.has(p.id)).map((p) => `${p.type} ${p.cacheKey.split(',').slice(-3).join(',').slice(0, 60)}`);
     const soft = ctx.vehicles.filter((v) => !v.driven).length;
-    return { url, broken, cars: ctx.vehicles.length, soft, crashed: ctx.vehicles.filter((v) => v.crashed).length, simMs: +(sim / frames).toFixed(2), calls: ctx.renderer.info.render.calls, tris: ctx.renderer.info.render.triangles, bad: ctx.vehicles.filter((v) => !Number.isFinite(v.position.x)).length };
+    return { url, broken, late, cars: ctx.vehicles.length, soft, crashed: ctx.vehicles.filter((v) => v.crashed).length, simMs: +(sim / frames).toFixed(2), calls: ctx.renderer.info.render.calls, tris: ctx.renderer.info.render.triangles, bad: ctx.vehicles.filter((v) => !Number.isFinite(v.position.x)).length };
   }, SCENES[name] ?? name);
   await writeFile(join(out, (SCENES[name] ? name : 'custom') + '.jpg'), Buffer.from(res.url.split(',')[1], 'base64'));
   delete res.url; console.log(name, JSON.stringify(res));
-  if (res.bad || res.broken) failed = true;
+  if (res.bad || res.broken || res.late.length) failed = true;
   await page.close();
 }
 await browser.close(); server.close();

@@ -40,6 +40,7 @@ export class Mirrors {
     this.lens.matrixAutoUpdate = this.lens.matrixWorldAutoUpdate = false;
     // Small pictures: cars go without their finest shapes.
     this.lens.fov = 65; this.lens.userData.least = 1;
+    this.build();
   }
 
   private build(): void {
@@ -70,7 +71,6 @@ export class Mirrors {
   place(camera: PerspectiveCamera): void {
     const v = this.car;
     if (!v) { if (this.shown) { this.shown = null; for (const p of this.panes) { p.mesh.visible = p.fresh = false; } } return; }
-    if (!this.panes.length) this.build();
     if (v !== this.shown) { this.shown = v; for (const p of this.panes) p.fresh = false; }
     camera.updateMatrixWorld();
     const plan = mirrorPlan(v.spec), look = P.setFromMatrixColumn(camera.matrixWorld, 2).negate(), half = Math.tan((camera.fov * Math.PI) / 360), cone = Math.cos(Math.atan(half * Math.hypot(1, camera.aspect)) + 0.12);

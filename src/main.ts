@@ -62,6 +62,7 @@ async function boot(): Promise<void> {
   if (!menu) {
     addEventListener('resize', fit); fit();
     await game.furnish();
+    game.rehearse();
     if (measuring) Object.assign(window, { measured: await (await import('./graphics/measure')).measure(game) });
     else Object.assign(window, { tray, loot });
     return;
@@ -69,6 +70,7 @@ async function boot(): Promise<void> {
 
   game.frame(0, false); fit();
   await game.furnish();
+  game.rehearse();
   game.sparing = true;
   if (params.has('drive')) round.takeWheel(ctx); // straight into the getaway car, to try it out
   run(game, menu, shop!, [tray, loot], () => slow);
@@ -150,11 +152,12 @@ function run(game: Game, menu: Menu, shop: Shop, trays: Tray[], slow: () => bool
     waiting = true; menu.busy(true);
     requestAnimationFrame(() => setTimeout(() => {
       waiting = false;
-      if (gfx.level !== menu.settings.level) { gfx.level = menu.settings.level; game.sky.change(ctx); }
+      const fresh = gfx.level !== menu.settings.level;
+      if (fresh) { gfx.level = menu.settings.level; game.sky.change(ctx); }
       game.forecast = asForecast(menu.settings.weather);
       game.sky.render(ctx);
       game.environment.render(ctx); // as many trees as the level has
-      gfx.draw(true);
+      if (fresh) game.rehearse(); else gfx.draw(true);
       menu.busy(false);
     }));
   };

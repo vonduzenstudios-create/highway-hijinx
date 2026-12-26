@@ -5,6 +5,20 @@ interface Part { pile: Pile; shape: number; id: number; local: Matrix4 }
 
 const M = new Matrix4();
 
+/** A batch of pieces of one material. */
+function batch(mat: Material, pieces: number, vertices: number): BatchedMesh {
+  const mesh = new BatchedMesh(pieces, vertices, 0, mat);
+  mesh.castShadow = mesh.receiveShadow = true; mesh.frustumCulled = false; mesh.sortObjects = mat.transparent;
+  return mesh;
+}
+
+/** One shape of a material as it is drawn once it lies in pieces. Broken things need shaders of their own; this gets them ready. */
+export function sampleOf(m: Mesh): BatchedMesh {
+  const b = batch(m.material as Material, 1, m.geometry.attributes.position.count);
+  b.addInstance(b.addGeometry(m.geometry));
+  return b;
+}
+
 /**
  * Draws broken pieces together, one call per material, however many lie about. A piece stays an
  * ordinary object to everyone else: move it, add it to the scene or remove it as usual.
@@ -43,8 +57,7 @@ export class Rubble {
   private pile(mat: Material): Pile {
     let p = this.piles.get(mat);
     if (!p) {
-      const mesh = new BatchedMesh(32, 4096, 0, mat);
-      mesh.castShadow = mesh.receiveShadow = true; mesh.frustumCulled = false; mesh.sortObjects = mat.transparent;
+      const mesh = batch(mat, 32, 4096);
       this.piles.set(mat, (p = { mesh, shapes: new Map(), vertices: 4096, cap: 32, used: 0 }));
       this.scene.add(mesh);
     }
