@@ -1,5 +1,6 @@
 import { Vector3 } from 'three';
 import type { GameContext, System } from '../core/context';
+import { heft } from '../drivers/appraise';
 import { MAX_SPLATS, type Vehicle } from '../vehicles/vehicle';
 import type { Spill } from './catalog';
 import type { Item } from './item';
@@ -7,7 +8,7 @@ import { STRIP } from './props';
 import { Unruly, type Cloud, type Swarm } from './unruly';
 
 /** Oil or things that roll on the road: where, how wide, and the grip left there. */
-export interface Slick { at: Vector3; radius: number; age: number; hold: number }
+export interface Slick { at: Vector3; radius: number; age: number; hold: number; /** How bad it looks to a driver, 0 to 1. Oil is seen too late to matter. */ scare?: number }
 
 export type TricksFrame = Swarm[];
 
@@ -16,7 +17,7 @@ const MOST = 40;
 /** Grip left on oil, as a share of that on dry road: about what tyres have been measured to hold. */
 const OILY = 0.17;
 /** And on a road full of small things that roll away under the tread. */
-const ROLLING = 0.3;
+const ROLLING = 0.22;
 /** How fast an oily tyre wipes itself clean on dry road, share of its grip each second. */
 const DRIES = 0.75;
 /** A pool is this wide for a litre, metres, and grows with the root of the volume. */
@@ -39,7 +40,7 @@ export class Tricks implements System {
     ctx.events.on('itemBroke', ({ item, point, velocity }) => {
       const { oil, spill, rollers } = item.def;
       if (oil) this.gush(ctx, item, velocity, oil);
-      if (rollers) this.scatter(point, velocity, rollers);
+      if (rollers) this.scatter(point, velocity, rollers, heft(item.def));
       if (item.def.trick) this.unruly.start(ctx, item);
       if (spill?.reach) this.shower(ctx, point, spill, spill.reach);
     });
@@ -53,12 +54,12 @@ export class Tricks implements System {
   }
 
   /** Small things roll out over the road, further the faster they came. */
-  private scatter(at: Vector3, velocity: Vector3, radius: number): void {
-    const s = Math.hypot(velocity.x, velocity.z) || 1, far = Math.min(6, s * 0.25);
-    for (const along of [0, 0.5, 1]) {
+  private scatter(at: Vector3, velocity: Vector3, radius: number, scare: number): void {
+    const s = Math.hypot(velocity.x, velocity.z) || 1, far = Math.min(16, s * 0.9);
+    for (const along of [0, 0.33, 0.66, 1]) {
       if (this.slicks.length >= MOST) this.slicks.shift();
       const x = at.x + velocity.x / s * far * along;
-      this.slicks.push({ at: new Vector3((Math.sign(at.x) || 1) * Math.max(0.5, x * (Math.sign(at.x) || 1)), 0, at.z + velocity.z / s * far * along), radius: radius * (1 - 0.25 * along), age: 0, hold: ROLLING });
+      this.slicks.push({ at: new Vector3((Math.sign(at.x) || 1) * Math.max(0.5, x * (Math.sign(at.x) || 1)), 0, at.z + velocity.z / s * far * along), radius: radius * (1 - 0.15 * along), age: 0, hold: ROLLING, scare: along === 0.33 ? scare : 0 });
     }
   }
 

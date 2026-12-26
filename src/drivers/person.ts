@@ -61,7 +61,7 @@ export interface Scene {
 
 /** Burning petrol: where, how wide, and how hot, 0..1. `car` is the one it burns on, if any. */
 export interface Mischief {
-  readonly slicks: readonly { at: Vector3; radius: number }[];
+  readonly slicks: readonly { at: Vector3; radius: number; scare?: number }[];
   readonly clouds: readonly { at: Vector3; radius: number; long: number }[];
   readonly swarms: readonly { at: Vector3; amount: number; car: Vehicle | null }[];
 }

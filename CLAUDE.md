@@ -244,6 +244,17 @@ Work is split across parallel threads. Stay in your folders. If you need a chang
 - `Speaker` reads donations aloud with a voice of the player's own computer (`speechSynthesis`, local voices only). The menu turns it and the chat off. Free play has chat, but no money, requests or followers.
 - He, his channel and his chat are made up. No real people, platforms, emotes or catchphrases, and no jokes about where anybody comes from or what they believe: the joke is on him and on his audience.
 
+## How his gear and the fan mail work
+- `STUDIO` (`src/shop/goods.ts`) is streaming gear, bought once: ring light, bike camera, neon sign, bridge camera. `draws` says what each does for the channel and `boost()` multiplies them into `stream.gear`. `where` tells the store where a thing ends up.
+- `gear.ts` holds the models. `Kit` is what stands on the bridge: the phone on the rail always, the big camera on its tripod once owned. It stands on the +x side of him, clear of the bike, and is hidden in phase `ride`. The bike carries a phone and the `pole` camera, he wears one on his chest (`harness` and `lamp` in `figure.ts`). None of these cameras draws a picture of its own: that would cost a second scene.
+- `Room.equip()` puts up what he owns and the awards for followers (`AWARDS`). `ChatScreen` (`chat.ts`) shows `stream.recent` on the second monitor, redrawn only when it changes.
+- `fanMail()` (`src/shop/mail.ts`) decides what comes after a stream, from followers, evening, trailer and chat's wish; `fame()` turns followers into five steps. `Bank.post()` keeps parcels until `collect()` on the doorstep, and bulky ones until he has the trailer. The `shipped` event goes the same way.
+- `fan` in an `ItemDef` means that only fans send it, from so many followers on. It has no price and never shows in the store. Models are in `gifts.ts`.
+- Parcels from fans are wrapped by hand (`WRAPS` in `parcels.ts`). `Letter` (`letter.ts`) shows at most three cards with who sent what: plain page elements, no canvas.
+- `rollers` in an `ItemDef` covers the road with small things that take grip like oil, without oil, and drivers brake for them (`scare`).
+- Measured like the others, cars wrecked per throw: slime 2.6, cutout 1.1, bust 0.6, ducks 0.4 while about 7 cars slip on them.
+- `npm run shot shots studio awards neon mail camera kit` shows all of it. `PAGE=1` in front takes what lies over the game into the picture, too.
+
 ## How the police chase works
 - `POLICE` (`spec.ts`) is the sedan with a bigger engine. `policeCar.ts` adds light bar, push bumper, paint and lettering to the finished sedan body. `vehicle.police` marks a patrol car and holds lights and siren; the sound and `DriverBrain.heed()`, which moves traffic over, read it.
 - `game.pursuit` does nothing by itself: whoever owns the drive calls `start(ctx, car)`, `preStep` each step before the cars move, and `clear`. `state` says how it ended, `hold` and `lost` (0 to 1) how close it is.

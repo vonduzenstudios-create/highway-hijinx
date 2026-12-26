@@ -1,7 +1,6 @@
 import { Vector3, type Quaternion } from 'three';
 import { mulberry, type GameContext, type System } from '../core/context';
 import type { Torch } from '../fx/burning';
-import type { Item } from '../throwing/item';
 import type { Vehicle } from '../vehicles/vehicle';
 import { appraise, heft, Threat } from './appraise';
 import { DriverBrain } from './brain';
@@ -12,6 +11,8 @@ import { MAX_PEOPLE } from './people/crowd';
 import { CarBlock, CAST, OFFICER, Person, Wall, type Mischief, type Scene } from './person';
 import { company } from './places';
 import { Rider } from './rider';
+
+const STILL = new Vector3();
 
 /** Puts a driver in every car and passengers in some, and feeds them what they can see, hear and feel. */
 export class DriverSystem implements System {
@@ -127,7 +128,7 @@ export class DriverSystem implements System {
     S.falling.length = 0; S.blocks.length = 0; this.walkers.length = 0;
     for (const it of ctx.items) {
       const c = it.position, vel = it.velocity;
-      if (!it.airborne) { if (it.def.alarm) this.shock(ctx, it, dt); continue; }
+      if (!it.airborne) { if (it.def.alarm) this.shock(ctx, it, c, vel, it.def.size, heft(it.def), dt); continue; }
       const t = (vel.y + Math.sqrt(vel.y * vel.y + 19.6 * Math.max(0, c.y - 0.8))) / 9.81;
       const p = new Vector3(c.x + vel.x * t, 0.8, c.z + vel.z * t);
       S.falling.push({ at: c, land: p, seconds: t });
@@ -151,6 +152,7 @@ export class DriverSystem implements System {
         }
       }
     }
+    for (const q of S.tricks.slicks) if (q.scare) this.shock(ctx, q, q.at, STILL, q.radius * 0.6, q.scare, dt);
     for (const v of ctx.vehicles) S.blocks.push(this.blocks.get(v)!);
     S.standing.length = 0;
     for (const p of this.everyone()) if (p.out) { this.walkers.push(p); if (p.state === 'foot') S.standing.push(p); }
@@ -164,21 +166,20 @@ export class DriverSystem implements System {
     for (const p of this.everyone()) p.step(ctx, S, dt);
   }
 
-  /** Something that looks like a person or rolls about as big as a car: whoever comes up to it gets as much of a fright as if it fell on them. */
-  private shock(ctx: GameContext, it: Item, dt: number): void {
-    const c = it.position, bad = heft(it.def);
+  /** Something that looks like a person, rolls about as big as a car or bounces about in dozens: whoever comes up to it gets as much of a fright as if it fell on them. */
+  private shock(ctx: GameContext, it: object, c: Vector3, moves: Vector3, size: number, bad: number, dt: number): void {
     let known = this.shocked.get(it);
     if (!known) this.shocked.set(it, (known = new Set()));
     for (const b of this.brains.values()) {
-      const v = b.car, ahead = (c.z - v.position.z) * v.dir, closing = v.speed - it.velocity.z * v.dir;
+      const v = b.car, ahead = (c.z - v.position.z) * v.dir, closing = v.speed - moves.z * v.dir;
       if (v.crashed || ahead < 6 || ahead > 75 || closing < 8 || c.x * v.position.x < 0 || known.has(b)) continue;
-      const seconds = ahead / closing, x = c.x + it.velocity.x * Math.min(1, seconds), aside = Math.abs(x - v.position.x);
+      const seconds = ahead / closing, x = c.x + moves.x * Math.min(1, seconds), aside = Math.abs(x - v.position.x);
       if (seconds > 2.4 || aside > 4.6 || ctx.random() > (0.35 + b.traits.attention) * dt * 9) continue;
       known.add(b);
-      if (aside < v.spec.width / 2 + it.def.size + 0.4) b.dodge(ctx, c, x, it.def.size, seconds, bad); else b.flinch(ctx, c, Math.sign(v.position.x - x), bad);
+      if (aside < v.spec.width / 2 + size + 0.4) b.dodge(ctx, c, x, size, seconds, bad); else b.flinch(ctx, c, Math.sign(v.position.x - x), bad);
     }
   }
-  private shocked = new WeakMap<Item, Set<DriverBrain>>();
+  private shocked = new WeakMap<object, Set<DriverBrain>>();
 
   /** Drivers, then passengers. */
   *everyone(): Generator<Person> { yield* this.people.values(); for (const r of this.riders.values()) yield* r; }
