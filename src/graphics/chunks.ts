@@ -45,15 +45,15 @@ export function patchChunks(lights: Texture): void {
   // Where a leaf fills the pixels around, its cover does not change and three divides by zero.
   C.alphatest_fragment = swap('alphatest_fragment', 'alphaTest + fwidth( diffuseColor.a )', 'alphaTest + max(1e-4, fwidth(diffuseColor.a))');
   // Skylight does not reach under the bridge. The share of open sky lost to the deck above.
-  C.lights_pars_begin += LAMP_GLSL + SHINE_GLSL + /* glsl */ `
+  C.lights_pars_begin += '\n#ifndef HH_BOTH_SIDES\n#define HH_BOTH_SIDES false\n#endif\n' + LAMP_GLSL + SHINE_GLSL + /* glsl */ `
     float hhBridgeShade(vec3 w) {
       float up = ${under.toFixed(2)} - w.y;
       // A little slack, because the girders' own undersides sit at exactly 0.
       w.z -= ${PERIOD.toFixed(1)} * floor(w.z / ${PERIOD.toFixed(1)} + .5);
       if (up < .03 || abs(w.x) > ${(reach + 10).toFixed(1)}) return 1.;
       up += .35;
-      float a = atan((${halfWidth.toFixed(2)} - w.z) / up), b = atan((-${halfWidth.toFixed(2)} - w.z) / up);
-      return mix(1., .16, clamp((sin(a) - sin(b)) * .5, 0., 1.));
+      vec2 e = vec2(${halfWidth.toFixed(2)} - w.z, -${halfWidth.toFixed(2)} - w.z); e *= inversesqrt(e * e + up * up); // how far its edges lean from straight up
+      return mix(1., .16, clamp((e.x - e.y) * .5, 0., 1.));
     }`;
   C.aomap_fragment += /* glsl */ `
     #ifdef STANDARD
@@ -85,6 +85,25 @@ export function patchChunks(lights: Texture): void {
   const five = /shadow = \(\s*texture\([\s\S]*?\) \* 0\.2;/.exec(C.shadowmap_pars_fragment)?.[0];
   if (!five) throw new Error("three's shadowmap_pars_fragment changed: the five taps were not found");
   C.shadowmap_pars_fragment = swap('shadowmap_pars_fragment', five, `\n#ifdef HH_SIMPLE\n shadow = texture(shadowMap, shadowCoord.xyz);\n#else\n ${five}\n#endif\n`);
+  // Shadow maps have no smaller sizes. Said aloud, Direct3D can leave out the maps and lights below that a pixel does not need.
+  C.shadowmap_pars_fragment = C.shadowmap_pars_fragment.replace(/\btexture\( ?shadowMap, (vec3\( shadowCoord.*? \) \* radius, shadowCoord\.z \)|shadowCoord\.xyz) ?\)/g, 'textureLod(shadowMap, $1, 0.)');
+  if (C.shadowmap_pars_fragment.split('textureLod(shadowMap').length !== 7) throw new Error("three's shadowmap_pars_fragment changed: lookups not found");
+  // Fires light things only where one burns, and neither sun nor shadow matters to what faces away from it,
+  // unless light shines through it: give such a material the define HH_BOTH_SIDES, true.
+  C.lights_fragment_begin = swap('lights_fragment_begin', 'getPointLightInfo( pointLight, geometryPosition, directLight );', 'if (pointLight.color.r > 0.) {\n getPointLightInfo( pointLight, geometryPosition, directLight );');
+  const lit = 'RE_Direct( directLight, geometryPosition, geometryNormal, geometryViewDir, geometryClearcoatNormal, material, reflectedLight );', close = (from: string) => {
+    const s = C.lights_fragment_begin, at = s.indexOf(lit, s.indexOf(from));
+    if (at < 0 || !s.includes(from)) throw new Error("three's lights_fragment_begin changed");
+    C.lights_fragment_begin = `${s.slice(0, at)}${lit}\n }${s.slice(at + lit.length)}`;
+  };
+  close('getPointLightInfo(');
+  C.lights_fragment_begin = swap('lights_fragment_begin', 'getSunLightInfo( sunLight, directLight );', 'getSunLightInfo( sunLight, directLight );\n if (directLight.color.r > 0. && (HH_BOTH_SIDES || max(dot(geometryNormal, directLight.direction), dot(geometryClearcoatNormal, directLight.direction)) > 0.)) {');
+  close('getSunLightInfo(');
+  // On weak chips what bounces between the grains of a rough surface is added in one step.
+  C.lights_fragment_end = `#if defined(HH_SIMPLE) && defined(STANDARD) && !defined(USE_CLEARCOAT) && !defined(USE_SHEEN)
+    reflectedLight.indirectDiffuse += irradiance * RECIPROCAL_PI * material.diffuseContribution * (1. - material.specularColor * material.dfg.x - material.specularF90 * material.dfg.y);
+    reflectedLight.indirectSpecular += radiance * (material.specularColorBlended * material.dfg.x + material.specularF90 * material.dfg.y) * material.multiScatteringCompensation;
+  #else\n${C.lights_fragment_end}\n#endif`;
   // Matte things on weak chips: sunlight, skylight, and a trace of sky in place of real reflections.
   C.lights_physical_fragment = `#ifndef HH_MATTE\n${C.lights_physical_fragment}\n#endif`;
   C.lights_fragment_begin = /* glsl */ `#ifdef HH_MATTE
@@ -92,7 +111,7 @@ export function patchChunks(lights: Texture): void {
     IncidentLight directLight;
     getSunLightInfo(sunLights[0], directLight);
     #ifdef USE_SHADOWMAP
-      if (receiveShadow) directLight.color *= getSunShadow(sunShadowMap[0], sunLightShadows[0], 0);
+      if (receiveShadow && directLight.color.r > 0. && (HH_BOTH_SIDES || dot(normal, directLight.direction) > 0.)) directLight.color *= getSunShadow(sunShadowMap[0], sunLightShadows[0], 0);
     #endif
     vec3 hhSky = getIBLIrradiance(normal) * RECIPROCAL_PI;
     reflectedLight.directDiffuse = diffuseColor.rgb * directLight.color * (saturate(dot(normal, directLight.direction)) * RECIPROCAL_PI);

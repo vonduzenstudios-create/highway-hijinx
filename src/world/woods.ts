@@ -9,7 +9,7 @@ import { SUN } from '../graphics/sky';
 import { canSimplify } from '../graphics/simple';
 import { loadSurface, loadTexture } from '../graphics/surfaces';
 import { quality } from '../graphics/quality';
-import { NOISE, NOISE_MAP, WOODS_EDGE } from './materials';
+import { NOISE, NOISE_MAPS, WOODS_EDGE } from './materials';
 import { BRIDGE, groundHeight, PERIOD, RAIL_X, wave, wrap } from './road';
 import { inYard, YARD } from './yard';
 import { growTree, KINDS, type TreeModel } from './treeGen';
@@ -50,7 +50,8 @@ const SWAY = /* glsl */ `
       + vec3(sin(uTime * 5.3 + p.x * 3. + p.z), sin(uTime * 6.1 + p.z * 4.), cos(uTime * 4.7 + p.y * 3.)) * .018 * min(1., h * 3.);
   }`;
 
-/** Light that shines through a leaf. Runs after the sun, so directLight still holds its shadowed colour. */
+/** Light that shines through a leaf. Runs after the sun, so directLight still holds its shadowed colour. Goes with `BOTH`, or the far side gets no shadow. */
+const BOTH = { HH_BOTH_SIDES: 'true' };
 const THROUGH = (amount: number) => /* glsl */ `#include <lights_fragment_end>
   { float hhB = max(0., .35 - dot(normal, directLight.direction)) + .55 * pow(max(0., dot(geometryViewDir, -directLight.direction)), 3.);
     reflectedLight.directDiffuse += directLight.color * diffuseColor.rgb * vec3(1.15, 1.25, .45) * hhB * ${amount.toFixed(2)} * RECIPROCAL_PI; }`;
@@ -187,6 +188,7 @@ export class Woods {
       mat.customProgramCacheKey = () => `tree-${leafy}`;
     };
     move(woodMat, false); move(leafMat, true);
+    Object.assign(leafMat.defines!, BOTH);
     canSimplify(woodMat, true); canSimplify(leafMat, true);
     const w = new InstancedMesh(m.wood, woodMat, FULL), l = new InstancedMesh(m.leaves, leafMat, FULL);
     // Their shadows come from the pictures, which cost two triangles a tree instead of thousands.
@@ -257,7 +259,7 @@ export class Woods {
           #include <aomap_fragment>`);
     };
     m.customProgramCacheKey = () => 'tree-card';
-    canSimplify(m, true);
+    canSimplify(Object.assign(m, { defines: { ...m.defines, ...BOTH } }), true);
     const depth = new MeshDepthMaterial({ depthPacking: RGBADepthPacking, map: sheets[0].texture, alphaTest: 0.5, side: DoubleSide });
     depth.onBeforeCompile = (sh) => {
       Object.assign(sh.uniforms, uniforms);
@@ -336,7 +338,7 @@ export class Woods {
     const m = new MeshStandardMaterial({ roughness: 0.75, side: DoubleSide });
     m.customProgramCacheKey = () => `grass-${SIDE}`;
     m.onBeforeCompile = (sh) => {
-      Object.assign(sh.uniforms, this.grass, { uTime: this.time, hhNoiseMap: NOISE_MAP });
+      Object.assign(sh.uniforms, this.grass, NOISE_MAPS, { uTime: this.time });
       sh.vertexShader = sh.vertexShader.replace('#include <common>', /* glsl */ `#include <common>
         attribute float aTip; attribute vec4 aSeed; uniform vec3 uCam; uniform float uTime; varying vec3 vBlade;
         ${NOISE} ${WOODS_EDGE}
@@ -368,7 +370,7 @@ export class Woods {
         .replace('#include <color_fragment>', 'diffuseColor.rgb = vBlade;').replace('#include <normal_fragment_begin>', '#include <normal_fragment_begin>\n normal = normalize(vNormal);')
         .replace('#include <lights_fragment_end>', THROUGH(0.5));
     };
-    canSimplify(m, true);
+    canSimplify(Object.assign(m, { defines: { ...m.defines, ...BOTH } }), true);
     g.boundingSphere = new Sphere(new Vector3(PATCH / 2, 0.3, PATCH / 2), PATCH * 0.9 + 1);
     const group = new Group();
     for (let i = 0; i < PATCHES ** 2; i++) {

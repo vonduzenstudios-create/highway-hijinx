@@ -51,7 +51,9 @@ vec2 hhInk(vec3 p, vec3 n, vec2 mid, vec2 size, float row, float cell, float cel
   vec2 uv = vec2(side ? .5 - (p.z - mid.x) * sign(p.x) / size.x : .5 + (p.x - mid.x) * sign(n.z) / size.x, .5 + (p.y - mid.y) / size.y);
   float on = step(0., uv.x) * step(uv.x, 1.) * step(0., uv.y) * step(uv.y, 1.);
   uv = clamp(uv, vec2(.004, .02), vec2(.996, .98));
-  return texture2D(uPlates, vec2((cell + uv.x) / cells, (${SHEET_ROWS - 9}. - row + uv.y) / ${SHEET_ROWS}.)).rg * on;
+  if (on < .5) return vec2(0.);
+  vec2 way = vec2(side ? -sign(p.x) : sign(n.z), 1.) / (size * vec2(cells, ${SHEET_ROWS}.));
+  return textureGrad(uPlates, vec2((cell + uv.x) / cells, (${SHEET_ROWS - 9}. - row + uv.y) / ${SHEET_ROWS}.), (side ? hhPx.zy : hhPx.xy) * way, (side ? hhPy.zy : hhPy.xy) * way).rg;
 }
 /** 1 above a line that swings up from y0 to y1 between two places along the car. */
 float hhSweep(vec3 p, float y0, float y1, float z0, float z1, float px) { return smoothstep(-px, px, p.y - mix(y0, y1, smoothstep(z0, z1, p.z))); }
@@ -60,7 +62,7 @@ float hhBand(vec3 p, float y0, float y1, float z0, float z1, float w, float px) 
 float hhMask = 0.; // 1 where paint gives way to black glass
 vec3 hhBig(vec3 p, vec3 n) {
   int own = int(uLivery + .5), who = int(mod(vState.w + .5, 4.));
-  float side = step(.6, abs(n.x)), px = max(length(fwidth(p)), .002), back = step(n.z, -.6);
+  float side = step(.6, abs(n.x)), px = max(hhWide, .002), back = step(n.z, -.6);
   vec3 c = vPaint;
   if (own == 2) {
     // Tractor: stripes along the bonnet and the cab, a name on the doors.
@@ -135,7 +137,7 @@ float hhMarks(vec3 p, vec3 n) {
     float at = abs(n.x) > .6 ? p.z : abs(n.z) > .6 ? p.x + 9. : p.z, w = abs(fract(at / 1.22) - .5) * 1.22, post = abs(abs(fract(at / .61) - .5) * .61 - .02);
     float up = abs(n.y) > .6 ? p.x : p.y, seen = hhSeen(28.);
     if (n.z > -.6) {
-      d = .45 * hhLine(w, .0015);
+      d = .45 * hhLine(w, .0015, abs(n.x) <= .6 && abs(n.z) > .6 ? hhFw.x : hhFw.z);
       float dot_ = length(vec2(post, (fract(up / .1) - .5) * .1));
       d = max(d, .3 * (1. - smoothstep(.004, .0075, dot_)) * seen);
       if (abs(n.y) < .6) hhBump += vec3(0., 0., 1.) * side * .012 * sin(at * 10.3) * hhSeen(4.);
@@ -144,14 +146,14 @@ float hhMarks(vec3 p, vec3 n) {
     // Entry door on the right, with its handle and step light, and hatches along the bottom.
     vec2 q = own == 5 ? vec2(p.z - .85, p.y - 1.43) : vec2(p.z - .55, p.y - 1.42);
     vec2 a = abs(q) - vec2(.34, .9) + .06; float door = length(max(a, 0.)) + min(max(a.x, a.y), 0.) - .06;
-    if (side > .5 && p.x < 0.) { d = .9 * hhLine(door, .003); d = max(d, step(max(abs(q.x + .27) - .02, abs(q.y + .1) - .07), 0.)); }
+    if (side > .5 && p.x < 0.) { d = .9 * hhLine(door, .003, max(hhFw.y, hhFw.z)); d = max(d, step(max(abs(q.x + .27) - .02, abs(q.y + .1) - .07), 0.)); }
     // Hatches: one before and one behind the wheels.
     vec2 h1 = own == 5 ? vec2(-3.3, .72) : vec2(-3.05, .72), h2 = own == 5 ? vec2(-.4, .72) : vec2(1.45, .72);
     if (side > .5) for (int i = 0; i < 2; i++) {
       vec2 k = abs(p.zy - (i == 0 ? h1 : h2)) - vec2(.38, .19) + .03; float r = length(max(k, 0.)) + min(max(k.x, k.y), 0.) - .03;
-      if (!(i == 1 && p.x < 0.)) { d = max(d, .85 * hhLine(r, .0025)); d = max(d, .8 * step(length(p.zy - (i == 0 ? h1 : h2) - vec2(0., .13)) , .022)); }
+      if (!(i == 1 && p.x < 0.)) { d = max(d, .85 * hhLine(r, .0025, max(hhFw.y, hhFw.z))); d = max(d, .8 * step(length(p.zy - (i == 0 ? h1 : h2) - vec2(0., .13)) , .022)); }
     }
-    if (own == 6 && side > .5) d = max(d, .3 * hhLine(abs(fract(p.y / .3 + .1) - .5) * .3, .0015)); // ribbed sheets
+    if (own == 6 && side > .5) d = max(d, .3 * hhLine(abs(fract(p.y / .3 + .1) - .5) * .3, .0015, hhFw.y)); // ribbed sheets
   }
   return d;
 }

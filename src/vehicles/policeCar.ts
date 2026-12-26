@@ -24,12 +24,13 @@ export const liveryGlsl = /* glsl */ `
 vec3 hhLivery(vec3 p, vec3 n) {
   vec3 black = vPaint, white = vec3(.8);
   // Doors: from the front wheel to the rear one, below the windows. Roof: everything above them.
-  float side = step(.45, abs(n.x)), px = max(length(fwidth(p)), .002);
+  float side = step(.45, abs(n.x)), px = max(hhWide, .002);
   float door = smoothstep(px, -px, abs(p.z + .22) - .905) * step(.5, abs(p.x)), roof = smoothstep(-px, px, p.y - uCab.x - .02) * step(p.z, uCab.z - .3) * smoothstep(-px, px, p.z - uCab.y + .1);
   vec3 c = mix(black, white, max(door, roof));
   // The word reads forwards from either side.
   vec2 uv = vec2(.5 - (p.z + .22) * sign(p.x) / 1.2, (p.y - .6) / .25);
-  if (side > .5 && uv.x > 0. && uv.x < 1. && uv.y > 0. && uv.y < 1.) c = mix(c, vec3(.012, .02, .05), texture2D(uPlates, vec2(uv.x, uv.y / ${SHEET_ROWS}.)).r);
+  vec2 way = vec2(-sign(p.x) / 1.2, ${(4 / SHEET_ROWS).toFixed(6)});
+  if (side > .5 && uv.x > 0. && uv.x < 1. && uv.y > 0. && uv.y < 1.) c = mix(c, vec3(.012, .02, .05), textureGrad(uPlates, vec2(uv.x, uv.y / ${SHEET_ROWS}.), hhPx.zy * way, hhPy.zy * way).r);
   // A blue line under it.
   c = mix(c, vec3(.01, .05, .3), door * side * smoothstep(px, 0., abs(p.y - .545) - .018));
   return c;

@@ -10,20 +10,39 @@ import { INNER_EDGE, LANE_WIDTH, LANES, OUTER_EDGE, PERIOD, RAIL_X, BRIDGE, wave
 
 const f = (n: number) => n.toFixed(4);
 
-/** Random numbers for hhN: one fetch, which the card blends for us, costs far less than hashing four corners. */
-export const NOISE_MAP: IUniform<Texture> = { value: (() => {
-  const r = mulberry(5), t = new DataTexture(new Uint8Array(65536).map(() => r() * 256), 256, 256, RedFormat);
+const pattern = (data: Uint8Array, size: number) => {
+  const t = new DataTexture(data, size, size, RedFormat);
   t.wrapS = t.wrapT = RepeatWrapping; t.minFilter = t.magFilter = LinearFilter; t.needsUpdate = true;
   return t;
+};
+/** Random numbers for hhN: one fetch, which the card blends for us, costs far less than hashing four corners. */
+export const NOISE_MAP: IUniform<Texture> = { value: (() => { const r = mulberry(5); return pattern(new Uint8Array(65536).map(() => r() * 256), 256); })() };
+/** hhF ready made for weak chips: 64 cells of noise with a finer one on top, so that one fetch does. */
+const CLOUD_MAP: IUniform<Texture> = { value: (() => {
+  const r = mulberry(6), size = 512, data = new Uint8Array(size * size);
+  // Sums whole layers at once: first along x, then along y.
+  const layer = (cells: number) => {
+    const g = new Float32Array(cells * cells).map(() => r()), rows = new Float32Array(cells * size), out = new Float32Array(size * size);
+    const steps = Array.from({ length: size }, (_, i) => { const p = ((i + 0.5) * cells) / size, k = Math.floor(p), u = p - k; return { k, next: (k + 1) % cells, w: u * u * (3 - 2 * u) }; });
+    for (let y = 0; y < cells; y++) steps.forEach(({ k, next, w }, x) => { rows[y * size + x] = g[y * cells + k] * (1 - w) + g[y * cells + next] * w; });
+    steps.forEach(({ k, next, w }, y) => { for (let x = 0; x < size; x++) out[y * size + x] = rows[k * size + x] * (1 - w) + rows[next * size + x] * w; });
+    return out;
+  };
+  const wide = layer(64), fine = layer(160);
+  for (let i = 0; i < data.length; i++) data[i] = 255 * (wide[i] * 0.56 + fine[i] * 0.44) + 0.5;
+  return pattern(data, size);
 })() };
+/** What a shader with `NOISE` in it needs as uniforms. */
+export const NOISE_MAPS: Record<string, IUniform<Texture>> = { hhNoiseMap: NOISE_MAP, hhCloudMap: CLOUD_MAP };
 
-/** Noise shared by the scenery shaders; they need `NOISE_MAP` as the uniform `hhNoiseMap`. `hhPx` is how many metres one pixel covers: use it to fade detail too fine to draw. */
+/** Noise shared by the scenery shaders; they need `NOISE_MAPS`. `hhPx` is how many metres one pixel covers: use it to fade detail too fine to draw. */
 export const NOISE = /* glsl */ `
 float hhH1(vec2 p) { vec3 q = fract(vec3(p.xyx) * .1031); q += dot(q, q.yzx + 33.33); return fract((q.x + q.y) * q.z); }
 uniform sampler2D hhNoiseMap;
 float hhN(vec2 p) { vec2 i = floor(p), u = fract(p); return textureLod(hhNoiseMap, (i + u * u * (3. - 2. * u) + .5) / 256., 0.).r; }
 #ifdef HH_SIMPLE
-float hhF(vec2 p) { return hhN(p) * .56 + hhN(p * 2.6 + 7.1) * .44; }
+uniform sampler2D hhCloudMap;
+float hhF(vec2 p) { return textureLod(hhCloudMap, p / 64., 0.).r; }
 #else
 float hhF(vec2 p) { return hhN(p) * .5 + hhN(p * 2.03 + 7.1) * .28 + hhN(p * 4.1 + 3.7) * .22; }
 #endif
@@ -35,6 +54,8 @@ ${NOISE}
 /** Colour, normal x and y, roughness of a photographed surface. */
 struct Surf { vec3 c; vec2 n; float r; };
 Surf hhTake(sampler2D c, sampler2D n, vec2 uv) { vec3 k = texture2D(n, uv).rgb; return Surf(texture2D(c, uv).rgb, k.rg * 2. - 1., k.b); }
+/** The same inside a branch, with how uv changes to the right and up. */
+Surf hhTake(sampler2D c, sampler2D n, vec2 uv, vec2 x, vec2 y) { vec3 k = textureGrad(n, uv, x, y).rgb; return Surf(textureGrad(c, uv, x, y).rgb, k.rg * 2. - 1., k.b); }
 Surf hhMix(Surf a, Surf b, float t) { return Surf(mix(a.c, b.c, t), mix(a.n, b.n, t), mix(a.r, b.r, t)); }
 /** Two copies turned and shifted against each other, so the repeat does not show. */
 Surf hhVary(sampler2D c, sampler2D n, vec2 uv, float t) {
@@ -54,6 +75,8 @@ void hhAxes(vec3 n, vec3 p, out vec2 uv, out vec3 T, out vec3 B) {
 }
 /** A line of half width w centred on 0, never thinner than a pixel but fainter instead. */
 float hhBand(float d, float w) { float e = max(fwidth(d), 1e-4); return clamp((w - abs(d)) / e + .5, 0., 1.) * min(1., 2. * w / e); }
+/** The same where the caller knows by how much d changes from pixel to pixel. Fit for branches: there, fwidth() would make Direct3D run them for every pixel. */
+float hhBand(float d, float w, float e) { e = max(e, 1e-4); return clamp((w - abs(d)) / e + .5, 0., 1.) * min(1., 2. * w / e); }
 `;
 
 /** Bumps of snow. */
@@ -61,20 +84,21 @@ const SNOW: IUniform<Texture | null> = { value: null };
 
 /**
  * A standard material whose look is decided per pixel from world position. `body` sees `p` (world position), `N` (world normal),
- * `hhPx`, and must fill the surface `s`; it may tilt the normal further through `s.n`.
+ * `hhPx`, `hhW` (how much p changes from pixel to pixel), and must fill the surface `s`; it may tilt the normal further through `s.n`.
  */
 export function worldMaterial(key: string, maps: Record<string, Surface>, body: string, kind: Parameters<typeof ground>[0], opts: { metalness?: number; bump?: number; extra?: string; gloss?: boolean } = {}): MeshStandardMaterial {
   const m = new MeshStandardMaterial({ metalness: opts.metalness ?? 0 }), u: Record<string, IUniform<Texture>> = {};
   let decl = 'uniform sampler2D hhSnowN;\n';
   for (const [k, s] of Object.entries(maps)) { u[`${k}C`] = { value: s.c }; u[`${k}N`] = { value: s.n }; decl += `uniform sampler2D ${k}C; uniform sampler2D ${k}N;\n`; }
   m.onBeforeCompile = (sh) => {
-    Object.assign(sh.uniforms, u, { hhNoiseMap: NOISE_MAP, hhSnowN: SNOW });
+    Object.assign(sh.uniforms, u, NOISE_MAPS, { hhSnowN: SNOW });
     sh.vertexShader = sh.vertexShader.replace('#include <common>', '#include <common>\nvarying vec3 vHhP; varying vec3 vHhN;')
       .replace('#include <project_vertex>', '#include <project_vertex>\n vHhP = (modelMatrix * vec4(transformed, 1.)).xyz; vHhN = normalize(mat3(modelMatrix) * objectNormal);');
     sh.fragmentShader = sh.fragmentShader.replace('#include <common>', `#include <common>\n${HEAD}\n${GROUND_HEAD}\n${decl}\n${opts.extra ?? ''}`)
       .replace('#include <map_fragment>', /* glsl */ `
         vec3 p = vHhP, N = normalize(vHhN), T, B; vec2 uv; hhAxes(N, p, uv, T, B);
-        float hhPx = max(length(dFdx(p)), length(dFdy(p))), hhMetal = metalness, hhDip = 0., hhMirror = 0.; vec3 hhOwn = vec3(0.); Surf s;
+        vec3 hhDx = dFdx(p), hhDy = dFdy(p), hhW = abs(hhDx) + abs(hhDy);
+        float hhPx = max(length(hhDx), length(hhDy)), hhMetal = metalness, hhDip = 0., hhMirror = 0.; vec3 hhOwn = vec3(0.); Surf s;
         ${body}
         ${ground(kind)}
         diffuseColor.rgb = max(s.c, 0.);`)
@@ -91,12 +115,12 @@ export function worldMaterial(key: string, maps: Record<string, Surface>, body: 
 
 /** Cracks filled with tar: thin, dark, shiny, wandering lines. */
 const TAR = /* glsl */ `
-float hhTar(vec2 q, float cell, float seed) {
-  float id = floor(q.y / cell), r = hhH1(vec2(id, seed));
-  if (r < .45) return 0.;
-  float y = (id + .3 + .4 * hhH1(vec2(seed, id))) * cell + (hhF(vec2(q.x * .7, id * 9.1 + seed)) - .5) * 1.6 + (hhN(vec2(q.x * 6., id)) - .5) * .12;
+float hhTar(vec2 q, vec2 px, float cell, float seed) {
+  float id = floor(q.y / cell), r = hhH1(vec2(id, seed)), y = (id + .3 + .4 * hhH1(vec2(seed, id))) * cell;
+  if (r < .45 || abs(q.y - y) > .95 + px.y) return 0.;
+  y += (hhF(vec2(q.x * .7, id * 9.1 + seed)) - .5) * 1.6 + (hhN(vec2(q.x * 6., id)) - .5) * .12;
   float gate = smoothstep(.35, .5, hhN(vec2(q.x * .35 + id * 3.3, seed * 5.)));
-  return hhBand(q.y - y, .016 + .02 * hhN(vec2(q.x * 2., id))) * gate;
+  return hhBand(q.y - y, .016 + .02 * hhN(vec2(q.x * 2., id)), px.y + px.x * .4) * gate;
 }`;
 
 const ROAD = /* glsl */ `
@@ -123,7 +147,7 @@ const ROAD = /* glsl */ `
   float pz = fract(p.z / 47. + lane * .37 + side * 3.1), pl = .25 + .6 * hhH1(vec2(cell, 3.));
   float patchy = step(.74, pr) * inLane * step(abs(lf), .495) * step(pz, pl);
   s.c *= mix(1., .62 + .25 * hhH1(vec2(cell, 9.)), patchy);
-  float seam = step(.74, pr) * inLane * (hhBand(pz * 47., .03) + hhBand((pz - pl) * 47., .03) + step(pz, pl) * hhBand(abs(lf) * ${f(LANE_WIDTH)} - 1.83, .022));
+  float seam = step(.74, pr) * inLane * (hhBand(pz * 47., .03, hhW.z) + hhBand((pz - pl) * 47., .03, hhW.z) + step(pz, pl) * hhBand(abs(lf) * ${f(LANE_WIDTH)} - 1.83, .022, hhW.x));
   // Wheel tracks are polished; oil drips down the middle.
   float rut = (abs(lf) - .235) / .085, drip = lf / .07, track = exp(-rut * rut) * inLane, oil = exp(-drip * drip) * inLane;
   float streak = hhF(vec2(p.x * 2.6, p.z * .05));
@@ -137,28 +161,33 @@ const ROAD = /* glsl */ `
   // Old skid marks.
   float sk = floor(p.z / 83. + side * .5), sr = hhH1(vec2(sk, side)), sz = fract(p.z / 83. + side * .5);
   float sx = ${f(INNER_EDGE)} + (floor(sr * 3.) + .5) * ${f(LANE_WIDTH)} + (hhH1(vec2(sk, 5.)) - .5) * .9 + (hhH1(vec2(sk, 8.)) - .5) * 1.5 * sz * sz;
-  float skid = (hhBand(ax - sx - .74, .1) + hhBand(ax - sx + .74, .1)) * smoothstep(.12, .2, sz) * smoothstep(.55, .3, sz) * step(.45, sr);
-  s.c *= 1. - .6 * skid * (.55 + .45 * hhN(p.xz * vec2(30., 1.5)));
+  float skid = (hhBand(ax - sx - .74, .1, hhW.x) + hhBand(ax - sx + .74, .1, hhW.x)) * smoothstep(.12, .2, sz) * smoothstep(.55, .3, sz) * step(.45, sr);
+  if (skid > 0.) s.c *= 1. - .6 * skid * (.55 + .45 * hhN(p.xz * vec2(30., 1.5)));
   // Tar in the cracks, across and along.
-  float tar = hhTar(vec2(p.x, p.z), 9., side) + hhBand(ax - ${f(INNER_EDGE + LANE_WIDTH)} - .22 - (hhF(vec2(p.z * .21, 3.)) - .5) * .35, .02) * smoothstep(.42, .55, hhN(vec2(p.z * .06, side)))
-    + hhBand(ax - ${f(INNER_EDGE + 2 * LANE_WIDTH)} + .2 - (hhF(vec2(p.z * .24, 8.)) - .5) * .35, .02) * smoothstep(.4, .5, hhN(vec2(p.z * .05, side + 4.)));
+  float tar = hhTar(p.xz, hhW.xz, 9., side), t1 = ax - ${f(INNER_EDGE + LANE_WIDTH)} - .22, t2 = ax - ${f(INNER_EDGE + 2 * LANE_WIDTH)} + .2;
+  if (abs(t1) < .21 + hhW.x) tar += hhBand(t1 - (hhF(vec2(p.z * .21, 3.)) - .5) * .35, .02, hhW.x + hhW.z * .05) * smoothstep(.42, .55, hhN(vec2(p.z * .06, side)));
+  if (abs(t2) < .21 + hhW.x) tar += hhBand(t2 - (hhF(vec2(p.z * .24, 8.)) - .5) * .35, .02, hhW.x + hhW.z * .05) * smoothstep(.4, .5, hhN(vec2(p.z * .05, side + 4.)));
   tar = clamp(tar + seam, 0., 1.);
   s.c = mix(s.c, vec3(.028, .027, .027), tar * .85); s.r = mix(s.r, .5, tar); s.n *= 1. - .7 * tar;
   // Hard shoulder: dust, grit washed to the edges, and a rumble strip.
   float sh = smoothstep(${f(OUTER_EDGE)}, ${f(OUTER_EDGE + 0.5)}, ax) + smoothstep(${f(INNER_EDGE - 0.1)}, ${f(INNER_EDGE - 0.7)}, ax);
   float dust = clamp(sh * (.25 + .5 * mid) + smoothstep(${f(RAIL_X - 1.3)}, ${f(RAIL_X + 0.3)}, ax + mid * .9 - .45) * .8 + smoothstep(.95, .4, ax + mid * .3) * .7, 0., 1.);
-  Surf g = hhTake(gravelC, gravelN, uv / 1.9);
-  g.c = mix(g.c, vec3(dot(g.c, vec3(.3, .6, .1))), .65); s.c = mix(s.c, g.c * vec3(.66, .64, .61), dust * (.35 + .65 * smoothstep(.45, .75, fine * .5 + dust * .6))); s.n = mix(s.n, g.n, dust * .6);
+  if (dust > 0.) {
+    Surf g = hhTake(gravelC, gravelN, uv / 1.9, vec2(hhDx.x, -hhDx.z) / 1.9, vec2(hhDy.x, -hhDy.z) / 1.9);
+    g.c = mix(g.c, vec3(dot(g.c, vec3(.3, .6, .1))), .65); s.c = mix(s.c, g.c * vec3(.66, .64, .61), dust * (.35 + .65 * smoothstep(.45, .75, fine * .5 + dust * .6))); s.n = mix(s.n, g.n, dust * .6);
+  }
   float rx = ax - ${f(OUTER_EDGE + 0.42)}, rz = fract(p.z / .3) - .5, rum = smoothstep(.21, .17, abs(rx)) * smoothstep(.27, .2, abs(rz)) * clamp(1.4 - hhPx * 12., 0., 1.);
   s.c *= 1. - .35 * rum - .16 * smoothstep(.21, .17, abs(rx)); s.n.y += rum * rz * 3.;
   // Paint, worn through on the stones and where tyres cross it.
-  float dash = step(fract((p.z + 700.) / 12.) * 12., 3.6), chip = hhF(p.xz * vec2(9., 3.)) * .6 + hhN(p.xz * 38.) * .4;
-  float white = hhBand(ax - ${f(OUTER_EDGE)}, .075), yellow = hhBand(ax - ${f(INNER_EDGE - 0.02)}, .075);
-  white += (hhBand(ax - ${f(INNER_EDGE + LANE_WIDTH)}, .065) + hhBand(ax - ${f(INNER_EDGE + 2 * LANE_WIDTH)}, .065)) * dash;
-  float worn = smoothstep(.30, .46, chip + .10 * hhN(vec2(p.z * .11, ax)) + .05);
-  s.c = mix(s.c, vec3(.50, .49, .46) * (.8 + .25 * mid), min(1., white) * worn * .93);
-  s.c = mix(s.c, vec3(.52, .30, .045) * (.8 + .25 * mid), min(1., yellow) * worn * .93);
-  s.r = mix(s.r, .62, max(white, yellow) * worn); s.n *= 1. - .5 * max(white, yellow) * worn;
+  float dash = step(fract((p.z + 700.) / 12.) * 12., 3.6);
+  float white = hhBand(ax - ${f(OUTER_EDGE)}, .075, hhW.x), yellow = hhBand(ax - ${f(INNER_EDGE - 0.02)}, .075, hhW.x);
+  white += (hhBand(ax - ${f(INNER_EDGE + LANE_WIDTH)}, .065, hhW.x) + hhBand(ax - ${f(INNER_EDGE + 2 * LANE_WIDTH)}, .065, hhW.x)) * dash;
+  if (white + yellow > 0.) {
+    float chip = hhF(p.xz * vec2(9., 3.)) * .6 + hhN(p.xz * 38.) * .4, worn = smoothstep(.30, .46, chip + .10 * hhN(vec2(p.z * .11, ax)) + .05);
+    s.c = mix(s.c, vec3(.50, .49, .46) * (.8 + .25 * mid), min(1., white) * worn * .93);
+    s.c = mix(s.c, vec3(.52, .30, .045) * (.8 + .25 * mid), min(1., yellow) * worn * .93);
+    s.r = mix(s.r, .62, max(white, yellow) * worn); s.n *= 1. - .5 * max(white, yellow) * worn;
+  }
 `;
 
 const DECK = /* glsl */ `
@@ -166,10 +195,10 @@ const DECK = /* glsl */ `
   float mid = hhF(p.xz * vec2(.3, 1.2)), az = abs(p.z), near = clamp(1. - hhPx * 45., 0., 1.);
   s.c = (.120 + .05 * mid) * (dot(s.c, vec3(.333)) / .068 * .75 + .25) * vec3(1., .985, .955); s.r = .84;
   s.c *= 1. + near * (hhN(uv * 95.) - .5) * .55; s.n = s.n * 1.4 + near * (vec2(hhN(uv * 95. + 3.), hhN(uv * 95. + 11.)) - .5) * .9;
-  float tar = hhTar(vec2(p.z, p.x), 6., 3.); s.c = mix(s.c, vec3(.028), tar * .85); s.r = mix(s.r, .5, tar);
+  float tar = hhTar(p.zx, hhW.zx, 6., 3.); s.c = mix(s.c, vec3(.028), tar * .85); s.r = mix(s.r, .5, tar);
   float dust = smoothstep(2.2, 3., az + mid * .5 - .2); s.c = mix(s.c, vec3(.17, .155, .13), dust * .5);
-  float worn = smoothstep(.3, .46, hhF(p.xz * vec2(3., 9.)) * .6 + hhN(p.xz * 38.) * .4 + .08), y = hhBand(az - .13, .05), w = hhBand(az - 2.75, .05);
-  s.c = mix(s.c, vec3(.52, .30, .045), y * worn); s.c = mix(s.c, vec3(.5, .49, .46), w * worn);
+  float y = hhBand(az - .13, .05, hhW.z), w = hhBand(az - 2.75, .05, hhW.z);
+  if (y + w > 0.) { float worn = smoothstep(.3, .46, hhF(p.xz * vec2(3., 9.)) * .6 + hhN(p.xz * 38.) * .4 + .08); s.c = mix(s.c, vec3(.52, .30, .045), y * worn); s.c = mix(s.c, vec3(.5, .49, .46), w * worn); }
 `;
 
 /** kind 0 is the median barrier, 1 the bridge. */
