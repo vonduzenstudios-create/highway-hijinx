@@ -56,7 +56,11 @@ export class Environment implements System {
     return { 'road, ground, bridge': this.group.children.filter((o) => o !== this.woods.group), ...this.woods.parts };
   }
 
-  private thin(): void { this.posts.reach = quality.level === 'low' ? 260 : Infinity; }
+  private thin(): void {
+    const low = quality.level === 'low';
+    this.posts.reach = low ? 260 : Infinity;
+    this.posts.thin = this.sliced.get(this.handrail)!.thin = low;
+  }
 
   render(ctx: GameContext): void {
     this.thin();

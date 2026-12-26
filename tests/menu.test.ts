@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { builtIn, cardName, levelFor } from '../src/graphics/quality';
+import { Gauge } from '../src/menu/gauge';
 import { Pace } from '../src/menu/pace';
 import { parse } from '../src/menu/settings';
 
@@ -20,6 +21,30 @@ describe('frame rate cap', () => {
     const p = new Pace(30);
     p.ready(0);
     expect([60000, 60010, 60033.4].map((t) => p.ready(t))).toEqual([true, false, true]);
+  });
+  it('rests between frames without missing one', () => {
+    for (const hz of [60, 144, 300]) {
+      const p = new Pace(30); let t = 0, n = 0, calls = 0;
+      while (t < 10000) {
+        t = Math.ceil((t + 1e-6) / (1000 / hz)) * (1000 / hz); calls++;
+        if (p.ready(t)) { n++; t += 6; }
+        t += p.rest(t) + 3; // timers are late
+      }
+      expect(n / 10, `${hz} Hz`).toBeCloseTo(30, 0);
+      expect(calls / n, `${hz} Hz`).toBeLessThan(4.5);
+    }
+    expect(new Pace(0).rest(5)).toBe(0);
+  });
+});
+
+describe('frame rate display', () => {
+  it('tells when the chips are slower than they were', () => {
+    let t = 0, took = 0.2, calls = 0;
+    const g = new Gauge(() => (calls++ % 2 ? (t += took) : t)), r = { fps: 30, size: { w: 800, h: 500 }, level: 'low', card: 'ANGLE (AMD, AMD Radeon RX 6800M (0x000073DF) Direct3D11 vs_5_0 ps_5_0, D3D11)', game: 14, sending: 5, work: 4 };
+    for (let i = 0; i < 6; i++) g.read(r);
+    took = 0.8;
+    for (let i = 0; i < 6; i++) g.read({ ...r, work: 20 });
+    expect(g.read({ ...r, fps: 12, work: 20 })).toBe('12 fps, low, 800 x 500\ngame 9.0 ms, drawing 5.0 ms\ngraphics chip 20 ms (24% busy), at best 4.0 ms\nprocessor at 25% of its best speed\nAMD Radeon RX 6800M');
   });
 });
 

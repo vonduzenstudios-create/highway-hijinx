@@ -4,6 +4,7 @@ import {
   type IUniform, type PerspectiveCamera, type WebGLProgramParametersWithUniforms,
 } from 'three';
 import { canSimplify } from '../../graphics/simple';
+import { quality } from '../../graphics/quality';
 import { bone, BONES, FACE, HEAD, Motion, Skeleton, type Clip, type Pose } from './rig';
 
 const urls = import.meta.glob('./assets/*', { query: '?url', import: 'default', eager: true }) as Record<string, string>;
@@ -259,7 +260,7 @@ export class Crowd {
 
   /** Adds people to what `draw` was given this frame. */
   append(people: readonly Figure[], camera: PerspectiveCamera): void {
-    const d = this.bones.image.data as unknown as Float32Array, zoom = Math.tan((camera.fov * Math.PI) / 360) / 0.64, { counts, outside } = this;
+    const d = this.bones.image.data as unknown as Float32Array, zoom = Math.tan((camera.fov * Math.PI) / 360) / 0.64, { counts, outside } = this, low = quality.level === 'low';
     VIEW.setFromProjectionMatrix(M.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse));
     for (const f of people) {
       const row = this.rows++;
@@ -267,7 +268,7 @@ export class Crowd {
       const { pose } = f, sk = this.models[f.model].skeleton, e = f.matrix.elements;
       const dist = Math.hypot(e[12] - camera.position.x, e[13] - camera.position.y, e[14] - camera.position.z) * zoom;
       // Behind the camera, or a couple of pixels behind a windscreen: not worth the triangles.
-      if (dist > (f.indoors > 0.5 ? 130 : 260) || !VIEW.intersectsSphere(BALL.set(P.set(e[12], e[13] + 1, e[14]), 4))) continue;
+      if (dist > (f.indoors > 0.5 ? (low ? 90 : 130) : 260) || !VIEW.intersectsSphere(BALL.set(P.set(e[12], e[13] + 1, e[14]), 4))) continue;
       QA.setFromRotationMatrix(f.matrix);
       let o = row * ROW * 4;
       for (let b = 0; b < BONES; b++) {
@@ -287,7 +288,7 @@ export class Crowd {
       d.set(pose.face, o); o += 12;
       d[o] = f.tint.r; d[o + 1] = f.tint.g; d[o + 2] = f.tint.b; d[o + 3] = f.indoors;
       d.set(pose.flesh, o + 4);
-      const lod = dist < 5.5 ? 0 : dist < 20 ? 1 : 2, c = counts[f.model];
+      const lod = dist * quality.cars < 5.5 ? 0 : dist * quality.cars < 20 ? 1 : 2, c = counts[f.model];
       this.batches[f.model].who[lod].array[c[lod]++] = row;
       if (f.indoors < 0.5) outside[f.model][lod] = true;
     }

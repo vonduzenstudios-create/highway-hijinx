@@ -2,6 +2,8 @@ import { Box3, BufferAttribute, Frustum, Matrix4, type BufferGeometry, type Came
 import { shiftX, shiftY } from './bend';
 
 const VIEW = new Frustum(), M = new Matrix4(), BOX = new Box3();
+/** A shadow map that reaches further than this to each side is the coarse one, metres. */
+const COARSE = 160;
 
 /**
  * A piece of scenery that runs along the road for a kilometre or more is one draw call, but most of it lies behind
@@ -11,6 +13,8 @@ const VIEW = new Frustum(), M = new Matrix4(), BOX = new Box3();
 export class Slices {
   /** Draw nothing further from the camera than this, metres. Shadows are not concerned. */
   reach = Infinity;
+  /** Too thin to leave a shadow in the coarse map of what is far away. */
+  thin = false;
   private bounds: Box3[] = [];
   /** Where each slice starts in the list of corners; one more at the end. */
   private starts: number[] = [];
@@ -49,6 +53,7 @@ export class Slices {
     VIEW.setFromProjectionMatrix(M.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse), camera.coordinateSystem);
     const { x, y, z } = o.position, eye = camera.matrixWorld.elements[14], reach = shadow ? Infinity : this.reach;
     let first = -1, last = -1;
+    if (shadow && this.thin && camera.projectionMatrix.elements[0] < 1 / COARSE) { this.geometry.setDrawRange(0, 0); return; }
     this.bounds.forEach((b, i) => {
       const from = b.min.z + z, to = b.max.z + z;
       if (from > eye + reach || to < eye - reach) return;

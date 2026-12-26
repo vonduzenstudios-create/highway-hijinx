@@ -4,8 +4,10 @@ export type Level = 'low' | 'medium' | 'high';
 export const LEVELS: Record<Level, {
   /** Most real pixels drawn per screen pixel, along one side. */
   ratio: number;
-  /** Most pixels drawn in all, whatever the size of the window. */
+  /** Most pixels of the canvas, whatever the size of the window. */
   pixels: number;
+  /** Most pixels the scene is drawn with. A smaller picture is enlarged to the canvas along its edges (`enlarge.ts`). */
+  drawn: number;
   /** Pixels along one side of each shadow map. */
   shadows: number;
   /** Edge smoothing: samples per pixel. */
@@ -21,9 +23,9 @@ export const LEVELS: Record<Level, {
   /** Milliseconds the graphics card may work on a frame before it is spared further. Infinity: only what a smooth picture needs. */
   work: number;
 }> = {
-  low: { ratio: 1, pixels: 960 * 600, shadows: 1024, samples: 2, corners: false, trees: 20, grass: 0.3, shade: 110, deep: 200, cars: 1.5, simple: true, slant: 2, work: 18 },
-  medium: { ratio: 1, pixels: 1920 * 1080, shadows: 2048, samples: 2, corners: true, trees: 32, grass: 0.6, shade: 200, deep: Infinity, cars: 1, simple: false, slant: 4, work: Infinity },
-  high: { ratio: 1.5, pixels: Infinity, shadows: 4096, samples: 4, corners: true, trees: 48, grass: 1, shade: 200, deep: Infinity, cars: 1, simple: false, slant: 8, work: Infinity },
+  low: { ratio: 1, pixels: 1440 * 900, drawn: 800 * 500, shadows: 1024, samples: 2, corners: false, trees: 20, grass: 0.3, shade: 110, deep: 200, cars: 1.5, simple: true, slant: 2, work: 18 },
+  medium: { ratio: 1, pixels: 1920 * 1080, drawn: Infinity, shadows: 2048, samples: 2, corners: true, trees: 32, grass: 0.6, shade: 200, deep: Infinity, cars: 1, simple: false, slant: 4, work: Infinity },
+  high: { ratio: 1.5, pixels: Infinity, drawn: Infinity, shadows: 4096, samples: 4, corners: true, trees: 48, grass: 1, shade: 200, deep: Infinity, cars: 1, simple: false, slant: 8, work: Infinity },
 };
 
 /** How much of the scenery to draw. `Graphics` sets these; the scenery reads them every frame. */
