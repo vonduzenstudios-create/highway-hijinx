@@ -254,6 +254,14 @@ export class Vehicle {
     }
   }
 
+  /** Lifts a car just placed to a height, such as that of the bridge. Only for `ctx.extras`: physics knows nothing up there. */
+  raise(y: number): void {
+    const { x } = this.body;
+    for (let i = 1; i < this.body.n * 3; i += 3) x[i] += y;
+    this.position.y = y; this.writeMatrix();
+    for (const w of this.wheels) this.hub(w, w.pos);
+  }
+
   /** Weight that this trailer or load rests on the hitch in front of it, N. */
   leans: number;
   /** Puts weight on this one's hitch, N. A trailer passes part of it on. Negative takes it off again. */

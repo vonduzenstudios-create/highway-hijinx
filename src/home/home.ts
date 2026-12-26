@@ -187,6 +187,15 @@ export class Home implements Act {
     this.figure.packed = true; this.figure.bareheaded = false; this.figure.headless = false;
   }
 
+  /** Where he stands at the rail, looking down at the traffic. */
+  private atRail(): void { const p = this.host.player; p.pos.set(-6.4, BRIDGE.deck + 2.1, -BRIDGE.halfWidth + 0.55); p.yaw = 0; p.pitch = -0.32; }
+
+  /** Him at the rail and his bike behind him, for a round that starts without the ride there. */
+  park(): void { if (this.onBridge) return; this.atRail(); this.pack(); this.settle(); }
+
+  /** What he rides home on, if it stands on the bridge. */
+  get wheels(): { bike: Bike; trailer: Trailer | null } | null { return this.onBridge ? { bike: this.bike, trailer: this.trailer.group.visible ? this.trailer : null } : null; }
+
   /** The bike stays on the bridge while he throws, where he left it or would have. */
   settle(): void {
     const b = this.bike, p = this.host.player.pos;
@@ -267,8 +276,7 @@ export class Home implements Act {
         b.place(A.set(this.trailer.group.visible ? -84.3 : -86.55, YARD.y + 0.03, -10.6), 0.12); this.trailer.follow(b, yardHigh, true); break;
       case 'leave': this.house.open = 0.55; b.parked = false; b.steer = b.lean = 0; this.pack(); this.hitched = false; break;
       case 'bridge': {
-        const p = this.host.player;
-        p.pos.set(-6.4, BRIDGE.deck + 2.1, -BRIDGE.halfWidth + 0.55); p.yaw = 0; p.pitch = -0.32;
+        this.atRail();
         b.parked = false; b.rolled = b.turned = 0; this.pack(); this.hitched = false; this.walk = dismount(STOP.side, STOP.back, KERB);
       }
     }

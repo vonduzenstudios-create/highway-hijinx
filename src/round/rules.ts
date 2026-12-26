@@ -1,8 +1,5 @@
-/** Throws the player gets before the road goes quiet and the camera leaves. */
+/** Throws in one wave, before the road goes quiet and the replay starts. */
 export const THROWS = 5;
-
-/** Odds that a policeman ends the getaway: 10% for the first round, 10 points more for each one after it. */
-export const bustChance = (round: number): number => Math.min(1, Math.max(0, round) / 10);
 
 /** What the round has to show for itself. */
 export interface Tally { wrecked: number; windows: number; wheels: number; /** People thrown out of their cars. */ flown: number; fastest: number }
@@ -38,6 +35,9 @@ export class RoundRules {
 
   /** Something is still going on that takes until `t`, such as a burning car coming to a stop. */
   hold(t: number): void { this.lastBang = Math.max(this.lastBang, t); }
+
+  /** Whatever was going on is over for now. */
+  settled(t: number): boolean { return t - this.lastThrow > 2.5 && t - this.lastBang > 1.5; }
 
   verdict(t: number): Verdict {
     const idle = t - this.lastThrow, quiet = t - this.lastBang;

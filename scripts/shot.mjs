@@ -33,6 +33,11 @@ const SCENES = {
   getaway: 'hit(); until(() => game.round.getaway.part === "hill"); go(2.4)',
   vault: 'hit(); until(() => game.round.getaway.part === "hijack"); go(1)',
   hijack: 'hit(); until(() => game.round.getaway.hijack?.part === "door"); go(1.6)',
+  // The question after the replay, a patrol car behind him, and the ride home: onto the bike, then past the police.
+  choice: 'mess(0.62); until(() => game.round.asked > 1)',
+  spotted: 'mess(1); until(() => game.round.getaway.part === "bridge"); go(1)',
+  mount: 'mess(0.8); until(() => game.round.asked > 1); press("KeyB"); until(() => game.round.phase === "ride"); go(1)',
+  ride: 'mess(0.8); until(() => game.round.asked > 1); press("KeyB"); until(() => game.round.phase === "ride"); go(4.9)',
   // The policeman: on top of him, then sitting on his head.
   tackle: 'hit(); game.round.fate = true; until(() => (game.round.arrest.bust?.t ?? -1) >= 0.3)',
   busted: 'hit(); game.round.fate = true; until(() => (game.round.arrest.bust?.t ?? -1) >= 5)',
@@ -129,7 +134,7 @@ for (const name of want.length ? want : ['view']) {
   page.on('console', (m) => { if (['error', 'warning'].includes(m.type()) && !/GPU stall|swiftshader/i.test(m.text())) { console.log(name, m.type(), m.text().slice(0, 1500)); if (m.type() === 'error' && !/favicon|404/.test(m.text())) failed = true; } });
   page.on('pageerror', (e) => { failed = true; console.log(name, 'pageerror', e.message); });
   if (process.env.STRICT) await page.addInitScript(strict);
-  await page.goto(`http://localhost:${server.address().port}/?manual${/\b(home|order)\(/.test(SCENES[name] ?? name) ? '&rounds&shop' : ''}&seed=${process.env.SEED ?? 7}${process.env.LEVEL ? `&level=${process.env.LEVEL}` : '&pr=1&shadow=2048'}${process.env.WEATHER ? `&weather=${process.env.WEATHER}` : ''}`);
+  await page.goto(`http://localhost:${server.address().port}/?manual${/\b(home|order|mess)\(/.test(SCENES[name] ?? name) ? '&rounds&shop' : ''}&seed=${process.env.SEED ?? 7}${process.env.LEVEL ? `&level=${process.env.LEVEL}` : '&pr=1&shadow=2048'}${process.env.WEATHER ? `&weather=${process.env.WEATHER}` : ''}`);
   await page.waitForFunction(() => window.game && (window.game.round.home || !location.search.includes('shop')), null, { timeout: 120000 });
   const res = await page.evaluate(async (code) => {
     const { game } = window, { ctx } = game;
@@ -192,6 +197,8 @@ for (const name of want.length ? want : ['view']) {
     const studio = () => { game.shop.bank.settle(0, 5000, false); game.shop.bank.buy(['ring-light', 'bike-camera', 'neon-sign', 'bridge-camera'].map((id) => ({ id, count: 1 }))); game.stream.channel.put({ followers: 240000 }); };
     const post = (...ids) => ids.forEach((id, i) => game.shop.bank.post({ id, count: 1, from: ['ducklord9000', 'tina_from_payroll', 'uncle_brake'][i % 3], note: ['one of them is not a duck', 'still warm', 'now you can be in two places at once'][i % 3] }));
     const hit = () => { game.round.enabled = true; go(2.5); drop('washing-machine', pick(), 0.9, 1.1, 0); go(5); game.round.aftermath(ctx); };
+    /** The same with his bike on the bridge, and so much on the heat meter. The replay is skipped. */
+    const mess = (level) => { const r = game.round; r.home.park(); go(2.5); drop('washing-machine', pick(), 0.9, 1.1, 0); go(5); r.heat.add(level - r.heat.level); go(1 / 60); if (r.phase === 'play') { if (level >= 1) until(() => r.heat.here); if (r.phase === 'play') r.aftermath(ctx); } r.skipAsked = true; };
     const drive = (pursued = false) => { game.round.enabled = true; game.round.fate = pursued; go(2); game.round.takeWheel(ctx); };
     const press = (...codes) => { for (const code of codes) dispatchEvent(new KeyboardEvent('keydown', { code })); };
     const lift = (...codes) => { for (const code of codes) dispatchEvent(new KeyboardEvent('keyup', { code })); };

@@ -3,10 +3,11 @@ import type { GameContext } from '../core/context';
 import type { Vehicle } from '../vehicles/vehicle';
 import { BRIDGE } from '../world/road';
 import type { Act } from './acts';
+import { Boast } from './boast';
 import type { Figure } from './figure';
-import { GLOAT, LAUGHS } from './gloat';
 import { findSpot, Hijack, type Street } from './hijack';
 import { footing, planRoute, sideDir, type Runner, type Trunk } from './runner';
+import type { Patrol } from './patrol';
 import { sit } from './seat';
 import { frame, smooth, SUN, type Shot, type View } from './shots';
 import { Stance } from './stance';
@@ -19,6 +20,10 @@ const ON_BRIDGE = 3.4, WHEELS = [19, 9.5];
 const HILL = 25, PACE = 1.35;
 /** Without a player to drive, the car is watched leaving for so long. */
 const LEAVING = 4.2, FADE = 0.7;
+/** The patrol car on the bridge: where it stops behind him, metres, how far off it comes into the picture and how fast. */
+const BEHIND = 9.5, COMES_FROM = 44, COMES_AT = 19;
+/** Seconds after that cut until he hears it, and until he runs. */
+const GASP = 0.45, RUNS = 1.15;
 const P = new Vector3(), Q = new Vector3();
 
 interface Ground { trunks?: Trunk[]; group: Object3D }
@@ -34,7 +39,7 @@ export class Getaway implements Act {
   /** Drive off by himself at the end, when nobody else is going to. */
   alone = true;
   private t = 0;
-  private part: 'gloat' | 'bridge' | 'hill' | 'hijack' | 'leave' = 'gloat';
+  private part: 'gloat' | 'spotted' | 'bridge' | 'hill' | 'hijack' | 'leave' = 'gloat';
   private wheels: number[] = [];
   private hill: Shot | null = null;
   private hijack: Hijack | null = null;
@@ -42,14 +47,26 @@ export class Getaway implements Act {
   private seat = new Stance();
   private rear: { pos: Vector3; look: Vector3 } | null = null;
 
+  private readonly boast = new Boast();
+  /** The end of the bridge he runs for: 1 toward +x. */
+  private side: 1 | -1 = 1;
+  private police: Patrol | null = null;
+
   constructor(private runner: Runner, private figure: Figure, private environment: Ground, private street: Street) {}
 
-  /** `parked` is how far along the bridge his bike and trailer reach, if he has one. */
-  start(ctx: GameContext, alone: boolean, parked: number | null = null): void {
-    this.clear(); this.parked = parked;
+  /**
+   * `parked` is how far along the bridge his bike and trailer reach, if he has one. `police` is the patrol car that comes
+   * for him, from the side where the bike stands (`bike`, its x) unless he is beyond it: then the bike is out of reach.
+   * With `gloated` he has had his laughs already.
+   */
+  start(ctx: GameContext, alone: boolean, { parked = null, police = null, bike = null, gloated = false }: { parked?: number | null; police?: Patrol | null; bike?: number | null; gloated?: boolean } = {}): void {
+    this.clear(); this.parked = parked; this.police = police;
     this.alone = alone;
-    this.away = findSpot(ctx, sideDir(this.runner.pos.x), this.street.drivers.everyone());
-    this.runner.gloat();
+    const { x } = this.runner.pos;
+    this.side = police && bike !== null ? (x > bike ? 1 : -1) : x >= 0 ? 1 : -1;
+    this.away = findSpot(ctx, sideDir(this.side), this.street.drivers.everyone());
+    if (gloated) this.next(police ? 'spotted' : 'bridge'); else this.boast.start(this.runner);
+    if (gloated && !police) this.go();
   }
   private away = 34;
   private parked: number | null = null;
@@ -61,13 +78,14 @@ export class Getaway implements Act {
 
   /** He is at the wheel, however much of the story has been seen. */
   settle(ctx: GameContext): Vehicle {
-    this.hijack ??= new Hijack(this.runner, this.figure, this.street, this.runner.pos.x, this.away);
+    this.hijack ??= new Hijack(this.runner, this.figure, this.street, this.side, this.away);
     return this.hijack.settle(ctx);
   }
 
   update(ctx: GameContext, dt: number, v: View): void {
     this.t += dt;
     if (this.part === 'gloat') this.gloat(ctx, dt, v);
+    else if (this.part === 'spotted') this.spotted(ctx, dt, v);
     else if (this.part === 'bridge') this.bridge(dt, v);
     else if (this.part === 'hill') this.descend(ctx, dt, v);
     else if (this.part === 'hijack') this.rob(ctx, dt, v);
@@ -80,21 +98,37 @@ export class Getaway implements Act {
 
   /** He dabs, laughs three times at what he did, and only then thinks of leaving. */
   private gloat(ctx: GameContext, dt: number, v: View): void {
+    this.runner.update(dt);
+    this.boast.update(ctx, this.runner, dt, v);
+    if (!this.boast.over) return;
+    if (this.police) this.next('spotted'); else this.go();
+  }
+
+  /** A patrol car comes along the bridge behind him. The camera has jumped to where he will run. */
+  private spotted(ctx: GameContext, dt: number, v: View): void {
     const r = this.runner, t = this.t;
+    if (t - dt <= 0) this.police!.drive(ctx, this.side, r.pos.x - this.side * BEHIND, COMES_FROM, COMES_AT, true);
+    if (t >= GASP && t - dt < GASP) {
+      r.glance = 1.2;
+      ctx.events.emit('voice', { kind: 'gasp', position: r.joints.head.p.clone(), pitch: 125, seconds: 0.5, seed: 4 });
+    }
     r.update(dt);
-    LAUGHS.forEach((l, i) => {
-      if (t < l.at || t - dt >= l.at) return;
-      const mouth = r.joints.head.p.clone().add(Q.set(Math.sin(r.yaw) * 0.12, 0.1, Math.cos(r.yaw) * 0.12));
-      ctx.events.emit('voice', { kind: 'laugh', position: mouth, pitch: 125, seconds: l.seconds, seed: i + 1 });
-    });
-    // The camera snaps in with the dab and creeps closer while he laughs.
-    const chest = r.joints.chest.p;
-    v.look.lerp(Q.copy(chest).setY(r.pos.y + 1.36), Math.min(1, dt * 5));
-    v.fov = 38 - 17 * smooth((t - 0.34) / 0.36) - 4 * smooth((t - 1.7) / 3.5);
-    if (t < GLOAT) return;
+    this.ahead(v);
+    if (t >= RUNS) this.go();
+  }
+
+  /** In front of him and a little out on the road, looking back at him and whoever comes after him. */
+  private ahead(v: View): void {
+    const { side } = this, c = this.runner.joints.chest.p;
+    v.pos.set(c.x + side * 4.6, BRIDGE.deck + 1.45, c.z - Math.sign(c.z) * 1.5);
+    v.look.set(c.x - side * 3, BRIDGE.deck + 1.15, c.z - Math.sign(c.z) * 1.1); v.fov = 50; v.focus = 5.2;
+  }
+
+  private go(): void {
+    const r = this.runner;
     this.floor = this.ground();
-    this.hijack = new Hijack(r, this.figure, this.street, r.pos.x, this.away);
-    r.skip(planRoute(r.pos, this.environment.trunks ?? [], this.hijack.railZ, this.floor, this.parked));
+    this.hijack = new Hijack(r, this.figure, this.street, this.side, this.away);
+    r.skip(planRoute(r.pos, this.environment.trunks ?? [], this.hijack.railZ, this.floor, this.parked, this.side));
     if (r.route!.offBridge > ON_BRIDGE + 5) this.wheels = [ON_BRIDGE];
     this.next('bridge');
   }
@@ -110,10 +144,14 @@ export class Getaway implements Act {
     const r = this.runner, t = this.t;
     this.skip(dt);
     const chest = r.joints.chest.p, e = smooth(t / FIRST);
-    v.look.lerp(Q.copy(chest).setY(Math.max(chest.y, r.pos.y + 1) + 0.02), Math.min(1, dt * 7));
-    v.pos.x += (chest.x - v.pos.x) * dt * 0.35 * e;
-    v.fov += (frame(v.pos.distanceTo(chest), 2.6) - v.fov) * Math.min(1, dt * 3);
+    if (this.police) this.ahead(v);
+    else {
+      v.look.lerp(Q.copy(chest).setY(Math.max(chest.y, r.pos.y + 1) + 0.02), Math.min(1, dt * 7));
+      v.pos.x += (chest.x - v.pos.x) * dt * 0.35 * e;
+      v.fov += (frame(v.pos.distanceTo(chest), 2.6) - v.fov) * Math.min(1, dt * 3);
+    }
     if (t < FIRST) return;
+    v.focus = undefined;
     // Cut to the foot of the hill, with him on his way down.
     r.skipTo(Math.max(r.route!.offBridge + 2, r.length - HILL), PACE);
     this.wheels = WHEELS.map((w) => r.length - w).filter((w) => w > r.along + 1);

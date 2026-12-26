@@ -2,25 +2,30 @@ import { Vector3, type Object3D } from 'three';
 import type { GameContext, System } from '../core/context';
 import type { Crowd } from '../drivers/people/crowd';
 import type { Player } from '../throwing/player';
+import type { Traffic } from '../vehicles/traffic';
 import type { Vehicle } from '../vehicles/vehicle';
 import { BRIDGE } from '../world/road';
-import type { Act, DriveAct } from './acts';
+import type { Act, DriveAct, Ending } from './acts';
 import { Figure } from './figure';
 import { RoundHud } from './hud';
 import { Arrest } from './arrest';
+import { Boast } from './boast';
 import { Getaway } from './getaway';
+import { Heat } from './heat';
 import type { Street } from './hijack';
-import { bustChance, isCaught, RoundRules } from './rules';
+import { Patrol } from './patrol';
+import { isCaught, RoundRules } from './rules';
 import { Runner, type Trunk } from './runner';
 import { Vanish } from './vanish';
 import { BURNS_FOR, Witness } from './incident';
 import type { Home } from '../home/home';
+import { RideAway } from '../home/ride';
 import { planReplay, Replay, type Eyes } from './replay';
 import { revealShot, smooth, SUN, type Shot, type View } from './shots';
 import { Tape, type Stage } from './tape';
 
-/** `home` is his evening at the computer and the way back to the bridge, `aftermath` the instant replay and the flight back to the bridge. */
-export type Phase = 'home' | 'play' | 'aftermath' | 'getaway' | 'drive' | 'arrest' | 'vanish';
+/** `home` is his evening at the computer and the way back to the bridge, `aftermath` the instant replay, the flight back to the bridge and the choice to go on, `ride` the way home on his bike. */
+export type Phase = 'home' | 'play' | 'aftermath' | 'ride' | 'getaway' | 'drive' | 'arrest' | 'vanish';
 
 /** What the round needs from the rest of the game. */
 export interface RoundHost extends Stage {
@@ -30,12 +35,16 @@ export interface RoundHost extends Stage {
   /** The renderer's owner. Its depth of field is used when it has one. */
   gfx: object;
   /** Puts cars where a scene needs them, and takes them away. */
-  traffic: Street['traffic'];
+  traffic: Street['traffic'] & Pick<Traffic, 'show' | 'hide'>;
   /** Empties the road and fills it with fresh traffic. */
   restart(): void;
+  /** The same between two waves of one stream: what he has done so far still counts. */
+  sweep(): void;
   /** Clears smoke, debris and sound, for a jump in time. */
   wipe(): void;
-  /** The round is over, however it ended: time to add up the damage. */
+  /** What the damage of this stream is worth to him so far, dollars, or null when nobody counts. */
+  earned?(): number | null;
+  /** The stream is over, however it ended: time to add up the damage. */
   settle?(round: number, busted: boolean): void;
   /** He needs something to throw: at the start of a round, and when everything missed. Returns what to say about it. */
   supply?(): string | void;
@@ -44,21 +53,30 @@ export interface RoundHost extends Stage {
 }
 
 const FADE = 0.7, DIP = 0.22;
+/** With the police there, seconds he still watches what he has just done, at the least and at the most. */
+const LAST_LOOK = 2.5, CAUGHT_LOOKING = 7;
+/** Seconds before the choice takes an answer, so that nobody gives it by accident while skipping the replay. */
+const THINK = 0.5;
 /** Seconds of old collisions kept for the replay beyond what the tape holds anyway. */
 const HELD = 20;
 interface Lens { post?: { focus: number | null } }
 const P = new Vector3(), Q = new Vector3();
 
 /**
- * The shape of a game: a handful of throws, the pile-up, an instant replay from several angles, the
- * character running for the trees, and a fresh road. Runs after Player so it can take the camera.
+ * The shape of a game. A stream has waves: a handful of throws, the pile-up, an instant replay from several angles. After
+ * each he may go on, on a road swept clean, or ride home on his bike with what he has made. `Heat` rises all the while, and
+ * once it is full the police come: he runs, takes somebody's car, and the player has to shake them off. Runs after Player so
+ * it can take the camera.
  */
 export class RoundSystem implements System {
   phase: Phase = 'play';
+  /** Which stream this is, and which wave of it. */
   number = 1;
+  wave = 1;
   /** Off for scripts that only want the sandbox. */
   enabled = true;
   readonly rules = new RoundRules();
+  readonly heat = new Heat();
   readonly runner = new Runner();
   /** Our man himself, once loaded. */
   figure: Figure | null = null;
@@ -86,14 +104,25 @@ export class RoundSystem implements System {
   /** His place, where a game begins and every round ends. Without one the next round starts at once. */
   home: Home | null = null;
   private passAsked = false;
+  private rideAsked = false;
+  private stayAsked = false;
+  /** He is on his way to the bike, so nobody catches him any more. */
+  private leaving = false;
+  /** Seconds since he was asked whether to go on, or -1. */
+  private asked = -1;
+  private readonly boast = new Boast();
+  private ride!: RideAway;
+  private readonly patrol: Patrol;
+  /** Seconds since the police arrived while he was still throwing. */
+  private late = 0;
   /** What is on stage once the replay is over. */
   private act: Act | null = null;
-  /** The police are after him this round. */
+  /** The police are after him on this drive. */
   private pursued = false;
-  /** Set to decide the next getaways instead of leaving it to luck: true for the police. */
+  /** For trying things out. True: the police come as soon as something is hit. False: nobody follows him on a drive. */
   fate: boolean | null = null;
 
-  constructor(private host: RoundHost) { this.tape = new Tape(host); }
+  constructor(private host: RoundHost) { this.tape = new Tape(host); this.patrol = new Patrol(host.traffic); }
 
   /** A good moment for a picture of the pile-up: well into a shot from outside the cars. */
   get photogenic(): boolean {
@@ -121,9 +150,12 @@ export class RoundSystem implements System {
     this.getaway = new Getaway(this.runner, this.figure, this.host.environment, { traffic: this.host.traffic, drivers: this.host.drivers as Street['drivers'] });
     this.arrest = new Arrest(this.runner, this.figure, this.host.traffic, people ?? null);
     ctx.scene.add(this.arrest.group);
+    this.ride = new RideAway(this.runner, this.figure);
     this.vanish = new Vanish(this.runner, this.figure, this.host.traffic, this.host.environment);
-    if (this.drive) this.hud.risk = 'a police chase';
-    this.hud.round(1, bustChance(1)); this.hud.throws(r.left);
+    this.hud.stream(1); this.hud.throws(r.left);
+    e.on('heat', ({ level, stage }) => this.hud!.heat(level, stage));
+    this.heat.listen(e, () => this.enabled && (this.phase === 'play' || this.phase === 'aftermath') && !this.leaving);
+    this.heat.rest(true);
     this.tape.listen(e); this.witness.listen(e, () => ctx.time);
     e.on('driverEjected', () => { r.tally.flown++; });
     e.on('driverEjected', () => this.tape.pin(ctx.time - 1.2, ctx.time + 11));
@@ -143,7 +175,9 @@ export class RoundSystem implements System {
       if (this.cinematic && k.code === 'Space' && this.show) this.stepAsked = true;
       else if (this.cinematic && (k.code === 'Space' || k.code === 'Enter')) this.skipAsked = true;
       if (!this.cinematic && k.code === 'KeyE') this.nextAsked = true;
+      if (k.code === 'KeyB' && (this.phase === 'play' || this.asked >= 0)) this.rideAsked = true;
     });
+    addEventListener('pointerdown', (p) => { if (this.asked >= THINK && p.button === 0) { if (this.hud!.rides(p.target)) this.rideAsked = true; else this.stayAsked = true; } });
     return this.arrest.load();
   }
 
@@ -151,6 +185,8 @@ export class RoundSystem implements System {
   next(ctx: GameContext): void {
     if (this.phase === 'home') return;
     if (this.cinematic) this.number++;
+    // Nothing of this stream counts, but he is not forgotten that easily.
+    this.heat.rest(false);
     this.renew(ctx);
     this.ready(ctx);
   }
@@ -160,9 +196,28 @@ export class RoundSystem implements System {
     this.act?.clear(); this.act = null; this.figure!.headless = false; this.figure!.stow(null);
     this.endReplay(ctx);
     this.host.restart();
+    this.forget(ctx);
+    this.wave = 1;
+    this.home?.clear();
+  }
+
+  /** The road is swept, and he stays where he is, for another wave. */
+  private stay(ctx: GameContext): void {
+    this.ask(ctx, false, true);
+    this.host.sweep();
+    this.forget(ctx);
+    this.heat.sweep();
+    this.wave++;
+    this.veil = 1;
+    this.ready(ctx);
+  }
+
+  /** Nothing of the last wave is left to show or to wait for. */
+  private forget(ctx: GameContext): void {
     this.tape.clear(); this.witness.clear(); this.reveal = null;
     this.rules.start(); this.ruined.clear();
-    this.home?.clear();
+    this.patrol.clear(ctx);
+    this.leaving = false; this.asked = -1; this.late = 0;
   }
 
   /** Home, to shop. `opening` is the very first evening, when he does it all by himself. */
@@ -190,6 +245,7 @@ export class RoundSystem implements System {
 
   /** At the rail, with things to throw. */
   private ready(ctx: GameContext): void {
+    if (this.wave === 1) this.home?.park();
     this.set(ctx, 'play');
     const p = this.host.player;
     p.enabled = p.armed = true;
@@ -198,9 +254,10 @@ export class RoundSystem implements System {
     ctx.camera.fov = this.playFov; ctx.camera.updateProjectionMatrix();
     this.focus(null);
     this.hud!.cinematic(false); this.hud!.driving(false); this.hud!.report(null); this.hud!.say('');
-    this.hud!.round(this.number, bustChance(this.number)); this.hud!.throws(this.rules.left);
-    if (found) { this.hud!.say(found); this.hintUntil = ctx.time + 5; }
-    this.skipAsked = this.stepAsked = this.nextAsked = false;
+    this.hud!.stream(this.number); this.hud!.throws(this.rules.left);
+    const news = [this.wave > 1 ? 'They have towed the wrecks away. You are still live.' : '', found].filter(Boolean).join(' ');
+    if (news) { this.hud!.say(news); this.hintUntil = ctx.time + 5; }
+    this.skipAsked = this.stepAsked = this.nextAsked = this.rideAsked = this.stayAsked = false;
   }
 
   /** Stops the world and shows what the player did, from several angles. */
@@ -209,6 +266,7 @@ export class RoundSystem implements System {
     this.playFov = ctx.camera.fov;
     player.enabled = false;
     this.set(ctx, 'aftermath');
+    this.asked = -1;
     this.clock = this.lift = 0; this.reveal = null; this.stepAsked = false;
     // The character stays at the rail, watching, where the player stood.
     this.runner.stand(player.pos.x, player.pos.z, player.pos.z > 0 ? 0 : Math.PI);
@@ -248,38 +306,68 @@ export class RoundSystem implements System {
     this.clock = 0;
   }
 
-  private flee(ctx: GameContext): void {
+  /** On foot, because the bike would be no match for them. `gloated`: he has had his laughs. */
+  private flee(ctx: GameContext, gloated = false): void {
     this.set(ctx, 'getaway');
     this.hud!.report(null);
-    this.pursued = this.fate ?? ctx.random() < bustChance(this.number);
+    this.pursued = this.fate ?? true;
     this.act = this.getaway!;
-    this.getaway!.start(ctx, !this.drive, this.home?.tail);
+    this.getaway!.start(ctx, !this.drive, { parked: this.home?.tail, police: this.heat.here ? this.patrol : null, bike: this.home?.wheels?.bike.group.position.x, gloated });
+  }
+
+  /** Home on his bike. Without one the stream just ends. */
+  private rideHome(ctx: GameContext): void {
+    const on = this.home?.wheels;
+    this.leaving = true;
+    this.hud!.report(null);
+    if (!on) { this.finish(ctx, 'bike'); return; }
+    this.set(ctx, 'ride');
+    this.patrol.clear(ctx);
+    this.act = this.ride;
+    this.ride.start(on, this.heat.stage === 'hot' || this.heat.called ? this.patrol : null);
+    this.veil = 1;
+  }
+
+  /** Puts the choice up, or takes it away once it is made. */
+  private ask(ctx: GameContext, open: boolean, stay?: boolean): void {
+    this.asked = open ? 0 : -1;
+    this.rideAsked = this.stayAsked = false;
+    this.hud!.choice(open ? this.host.earned?.() ?? null : undefined);
+    ctx.events.emit('streamChoice', open ? { open } : { open, stay });
+  }
+
+  /** From the rail straight into a scene, when there is nothing to replay. */
+  private leaveRail(ctx: GameContext): void {
+    const { pos } = this.host.player;
+    this.playFov = ctx.camera.fov;
+    this.host.player.enabled = false;
+    this.runner.stand(pos.x, pos.z, pos.z > 0 ? 0 : Math.PI);
+    this.hud!.cinematic(true); this.hud!.say('');
   }
 
   /** Straight into the hijacked car, without a pile-up and a run first. */
   takeWheel(ctx: GameContext): void {
     if (this.phase !== 'play' || !this.drive) return;
-    const { pos } = this.host.player;
-    this.playFov = ctx.camera.fov;
-    this.host.player.enabled = false;
-    this.runner.stand(pos.x, pos.z, 0);
-    this.hud!.cinematic(true); this.hud!.say('');
+    this.leaveRail(ctx);
     this.flee(ctx); this.follow(ctx, true);
   }
 
-  /** How this act ended for him, once it says so: true for busted. Null while the story goes on. */
-  private get verdict(): boolean | null {
+  /** How this act ended for him, once it says so. Null while the story goes on. */
+  private get verdict(): Ending | null {
     if (!this.act?.told) return null;
-    if (this.phase === 'arrest') return true;
-    if (this.phase === 'vanish') return false;
+    if (this.phase === 'ride') return 'bike';
+    if (this.phase === 'arrest') return 'busted';
+    if (this.phase === 'vanish') return 'car';
     if (this.phase === 'drive') return null; // told by what comes after it
     // Nobody to drive: he simply gets away, unless the police are waiting down the road.
-    return this.drive || this.pursued ? null : false;
+    return this.drive || this.pursued ? null : 'car';
   }
 
   /** The next act, or a fresh round after the last one. */
   private follow(ctx: GameContext, skipped: boolean): void {
     const g = this.getaway!, { runner } = this, figure = this.figure!;
+    if (this.phase === 'ride') { this.finish(ctx, 'bike'); return; }
+    this.patrol.clear(ctx);
     if (this.phase === 'getaway' && this.drive) {
       const car = g.settle(ctx);
       g.clear();
@@ -310,33 +398,38 @@ export class RoundSystem implements System {
       this.veil = 1;
       return;
     }
-    this.finish(ctx, caught);
+    this.finish(ctx, caught ? 'busted' : 'car');
   }
   private driven: Vehicle | null = null;
   /** Cars counted as wrecked this round. */
   private readonly ruined = new Set<Vehicle>();
 
-  /** The end of the story, seen or skipped. A bust starts the count again. */
-  private finish(ctx: GameContext, busted: boolean): void {
+  /** The end of the story, seen or skipped. */
+  private finish(ctx: GameContext, how: Ending): void {
+    const busted = how === 'busted';
+    ctx.events.emit('streamOver', { how });
     this.host.settle?.(this.number, busted);
     this.veil = 1;
     const unseen = busted && !this.act!.told;
-    this.number = busted ? 1 : this.number + 1;
-    this.act!.clear(); this.act = null;
+    this.number++;
+    this.heat.rest(busted);
+    this.act?.clear(); this.act = null;
     if (this.home?.wanted()) { this.goHome(ctx, false); return; }
     this.renew(ctx); this.ready(ctx);
-    if (unseen) { this.hud!.say('Busted! Back to round 1.'); this.hintUntil = ctx.time + 3.5; }
+    if (unseen) { this.hud!.say('Busted! The police kept what the stream made.'); this.hintUntil = ctx.time + 3.5; }
   }
 
   private set(ctx: GameContext, phase: Phase): void {
     this.phase = phase;
-    ctx.events.emit('roundPhase', { phase, round: this.number });
+    ctx.events.emit('roundPhase', { phase, round: this.number, wave: this.wave });
   }
 
-  render(ctx: GameContext, _dt: number, realDt: number): void {
+  render(ctx: GameContext, step: number, realDt: number): void {
     if (!this.enabled) return;
     const dt = Math.min(0.1, realDt), skip = this.skipAsked, ask = this.nextAsked;
     this.skipAsked = this.nextAsked = false;
+    // Time stands still in the replay, and nobody comes any closer.
+    if ((this.phase === 'play' || this.phase === 'aftermath') && !this.show && !this.leaving) this.simmer(ctx, step);
     if (this.phase === 'play') this.play(ctx, dt, ask);
     else if (this.phase === 'home') this.night(ctx, dt, skip);
     else if (this.phase === 'aftermath') this.tour(ctx, dt, skip);
@@ -349,19 +442,49 @@ export class RoundSystem implements System {
     this.hud!.fade(this.veil);
   }
 
+  /** Heat rises with time. Once the police are on their way, they can be heard. */
+  private simmer(ctx: GameContext, dt: number): void {
+    const { heat } = this;
+    if (this.fate && this.rules.tally.wrecked) heat.fill();
+    heat.step(dt);
+    if (heat.called) this.patrol.approach(ctx, this.home?.wheels ? 1 : this.host.player.pos.x >= 0 ? 1 : -1, heat.near);
+  }
+
+  /** What the line of help says while he throws. */
+  private help(seen: boolean): string {
+    const { heat } = this, bike = !!this.home?.wheels;
+    if (this.leaving) return 'Time to go home.';
+    if (heat.here) return 'The police are here!';
+    if (heat.called) return `Police in ${heat.seconds} s.${bike ? ' B to get out of here on your bike' : ''}`;
+    const can = [seen && this.rules.throws >= 1 && 'E for the replay', bike && heat.stage !== 'cold' && 'B to ride home'].filter(Boolean);
+    return can.join(', ');
+  }
+
   private play(ctx: GameContext, dt: number, ask: boolean): void {
     const r = this.rules, p = this.host.player, t = ctx.time;
     this.veil = Math.max(0, this.veil - dt / FADE);
+    const { heat } = this, verdict = r.verdict(t), seen = r.tally.wrecked > 0, ride = this.rideAsked;
     p.armed = r.left > 0;
-    const verdict = r.verdict(t), seen = r.tally.wrecked > 0;
-    if (verdict === 'missed') {
+    this.rideAsked = false;
+    if (ride && !heat.here) this.leaving = true;
+    const { leaving } = this;
+    if (heat.here || leaving) { this.late += dt; p.armed = false; }
+    // Someone may still be flying through the air: that belongs in the replay.
+    const wait = seen && this.witness.waiting(t) && this.late < CAUGHT_LOOKING;
+    if (!wait && (leaving || (heat.here && this.late > LAST_LOOK && (r.settled(t) || this.late > CAUGHT_LOOKING)))) {
+      if (seen) { this.aftermath(ctx); return; }
+      this.leaveRail(ctx);
+      if (leaving) this.rideHome(ctx); else this.flee(ctx, true);
+      return;
+    }
+    if (verdict === 'missed' && !heat.here && !leaving) {
       r.refill(); this.hud!.throws(r.left);
       this.hud!.say(`Clean miss. ${this.host.supply?.() || 'Grab some more.'}`); this.hintUntil = t + 3.5;
     } else if ((verdict === 'aftermath' && p.charge === 0) || (ask && seen)) {
       // Someone is still flying: see it out first.
       if (this.witness.waiting(t)) { this.nextAsked = ask; return; }
       this.aftermath(ctx); return; }
-    if (t > this.hintUntil) this.hud!.say(seen && r.throws >= 1 ? 'E for the replay' : '');
+    if (t > this.hintUntil || heat.called) this.hud!.say(this.help(seen));
   }
 
   /** The replay, then the flight over the wreckage to the figure on the bridge. */
@@ -387,8 +510,34 @@ export class RoundSystem implements System {
     this.figure!.group.visible = true;
     this.clock += dt;
     this.veil = Math.max(0, 1 - this.clock / DIP);
-    if (skip || this.clock >= this.reveal.seconds) { this.reveal.at(this.reveal.seconds, this.view); this.flee(ctx); this.escape(ctx, 0, false); return; }
+    if (this.asked >= 0) { this.choose(ctx, dt); return; }
+    if (this.leaving && this.clock > this.reveal.seconds) {
+      if (skip || this.boast.over) this.rideHome(ctx);
+      else { this.boast.update(ctx, this.runner, dt, this.view); this.apply(ctx, this.view, 1); }
+      return;
+    }
+    if (skip || this.clock >= this.reveal.seconds) {
+      this.reveal.at(this.reveal.seconds, this.view); this.clock = this.reveal.seconds;
+      if (this.heat.here) { this.flee(ctx); this.escape(ctx, 0, false); return; }
+      this.boast.start(this.runner);
+      if (!this.leaving) this.ask(ctx, true);
+      this.apply(ctx, this.view, 1);
+      return;
+    }
     this.reveal.at(this.clock, this.view);
+    this.apply(ctx, this.view, 1);
+  }
+
+  /** He dabs and laughs while the player makes up their mind. The longer that takes, the hotter it gets. */
+  private choose(ctx: GameContext, dt: number): void {
+    const { heat } = this;
+    this.asked += dt;
+    this.boast.update(ctx, this.runner, dt, this.view);
+    this.hud!.warn(heat.stage, heat.seconds);
+    if (heat.here) { const had = this.boast.over; this.ask(ctx, false); this.flee(ctx, had); this.escape(ctx, 0, false); return; }
+    if (this.asked < THINK) this.rideAsked = this.stayAsked = false;
+    if (this.rideAsked) { this.ask(ctx, false, false); this.rideHome(ctx); return; }
+    if (this.stayAsked) { this.stay(ctx); return; }
     this.apply(ctx, this.view, 1);
   }
 
@@ -409,9 +558,10 @@ export class RoundSystem implements System {
     // At the wheel, Space belongs to the player.
     if (skip && this.phase !== 'drive') { this.follow(ctx, true); return; }
     const a = this.act!, was = this.verdict;
+    this.patrol.update(dt);
     a.update(ctx, dt, this.view);
     const now = this.verdict;
-    if (now !== null && was === null) this.hud!.verdict(now, this.number, bustChance(this.number), bustChance(now ? 1 : this.number + 1));
+    if (now !== null && was === null) this.hud!.verdict(now, this.wave);
     if (a.done) { this.follow(ctx, false); return; }
     this.apply(ctx, this.view, a.shake);
     a.draw?.(ctx);

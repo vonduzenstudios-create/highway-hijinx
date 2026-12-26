@@ -1,5 +1,5 @@
 import type { FogExp2 } from 'three';
-import type { GameContext, System } from '../core/context';
+import { seen, type GameContext, type System } from '../core/context';
 import type { Graphics } from '../graphics/graphics';
 import { quality } from '../graphics/quality';
 import { AIR, air } from './air';
@@ -33,9 +33,9 @@ export class WeatherSystem implements System {
 
   /** Runs last of all that is seen, once cars and camera are where the picture has them. */
   render(ctx: GameContext, dt = 0): void {
-    const { camera, weather, vehicles } = ctx, { position } = camera, { density } = ctx.scene.fog as FogExp2;
+    const { camera, weather } = ctx, vehicles = seen(ctx), { position } = camera, { density } = ctx.scene.fog as FogExp2;
     air[AIR.time] = (this.clock += dt) % 600;
-    this.gfx.lamps.update(ctx.vehicles, position, this.clock);
+    this.gfx.lamps.update(vehicles, position, this.clock);
     this.halos.update(vehicles, position, this.clock, density, this.gfx.lamps.bulbs);
     air[AIR.within] = this.gfx.mirrors?.car ? 1 : 0;
     this.falling.thick = density; this.falling.update(weather, camera, this.gfx.post.drawn.h, dt, this.gfx.mirrors?.car ?? null);
