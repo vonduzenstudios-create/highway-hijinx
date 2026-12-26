@@ -4,7 +4,7 @@ import type { ItemDef } from '../throwing/catalog';
 import type { Vehicle } from '../vehicles/vehicle';
 import { Channel } from './channel';
 import { REGULARS, stranger, type Fan, type Regular } from './fans';
-import { ASKS, CHAT, GIFTS, type Cause, type Topic } from './lines';
+import { ASKS, CHAT, GIFTS, PARCEL, type Cause, type Topic } from './lines';
 
 export interface ChatLine extends Fan { text: string; /** Came with this much money. */ amount?: number }
 export interface Request {
@@ -19,6 +19,8 @@ type Phase = GameEvents['roundPhase']['phase'];
 
 /** Seconds: how long a request stands, how long a throw may take to count, how long a donation stays up. */
 const STANDS = 45, FLIES = 10, SHOWS = 5;
+/** Most parcels promised in one stream. */
+const PARCELS = 2;
 /** Lines kept, and those that may wait at once. */
 const KEPT = 12, WAITING = 14;
 /** The same topic starts again only after so many seconds. */
@@ -66,6 +68,8 @@ export class Stream implements System {
   owns: () => readonly ItemDef[] = () => [];
   /** What he could buy and does not have, for a wish. */
   shelf: () => readonly ItemDef[] = () => [];
+  /** What a fan could send him. */
+  mails: () => readonly ItemDef[] = () => [];
   onDonation?: (dollars: number) => void;
 
   private readonly dice: () => number;
@@ -86,6 +90,8 @@ export class Stream implements System {
   private takings: Takings = { peak: 0, gained: 0, donated: 0 };
   private quiet = 0;
   private nextAsk = 0;
+  /** Parcels promised in this stream. */
+  private sent = 0;
   private wrecked = new Set<Vehicle>();
   private flown: { item: ItemDef; at: number; hit: boolean } | null = null;
   /** The thing asked for, once it has left his hands. */
@@ -163,7 +169,7 @@ export class Stream implements System {
   /** On air. */
   private begin(): void {
     this.live = true; this.queue.length = this.recent.length = this.gifts.length = 0;
-    this.takings = { peak: 0, gained: 0, donated: 0 };
+    this.takings = { peak: 0, gained: 0, donated: 0 }; this.sent = 0;
     this.hype = 0.12; this.viewers = audience(this.followers, 0) * 0.6; this.gift = null; this.verdict = null;
     this.wrecked.clear(); this.rested.clear(); this.flown = null; this.request = null; this.quiet = 0; this.stage = 'cold';
     this.nextAsk = this.now + 7; this.changes++;
@@ -229,6 +235,17 @@ export class Stream implements System {
     this.won += much * (60 + 0.18 * this.channel.followers) * (0.7 + 0.6 * this.dice()) * (1 + 0.5 * this.heat) * this.gear.viewers;
     this.takings.gained += Math.floor(this.won) - before;
     if (this.dice() < Math.min(0.9, much * 3.2 * (1 + this.heat) * Math.sqrt(generosity(this.followers))) && this.gifts.length < 5) this.give(cause);
+    if (cause === 'big' && this.dice() < 0.1) this.promise();
+  }
+
+  /** A fan is so taken with it that they put something in the mail. The bigger the channel, the dearer it may be. */
+  private promise(): void {
+    const most = 40 * generosity(this.followers) ** 2, list = this.mails().filter((d) => d.price! <= most);
+    if (!list.length || this.sent >= PARCELS) return;
+    const d = list[Math.floor(this.dice() * list.length)], who = this.fan(), item = plain(d);
+    this.sent++;
+    this.queue.unshift({ at: this.now + 1, line: { ...who, text: this.pick(PARCEL.chat).replace('{item}', item) } });
+    this.ctx?.events.emit('shipped', { id: d.id, count: 1, from: who.name, note: this.pick(PARCEL.note).replace('{item}', item) });
   }
 
   private give(cause: Cause): void {

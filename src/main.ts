@@ -89,6 +89,7 @@ function stock(game: Game, shop: Shop, tray: Tray, free: () => boolean): void {
   const { player, ledger, catalog, stream } = game, { bank } = shop;
   stream.owns = () => (free() ? [] : catalog.filter((d) => bank.count(d.id) > 0));
   stream.shelf = () => catalog.filter((d) => d.price && !bank.count(d.id) && d.price <= Math.max(60, bank.money) && (!d.bulky || bank.trailer));
+  stream.mails = () => catalog.filter((d) => d.price && (!d.bulky || bank.trailer));
   stream.onDonation = (dollars) => bank.earn(dollars);
   shop.wish = () => stream.channel.wish;
   const deal = () => {
@@ -105,6 +106,8 @@ function stock(game: Game, shop: Shop, tray: Tray, free: () => boolean): void {
     return found ? `You found ${found === 1 ? 'a bottle' : `${found} bottles`} by the road.` : undefined;
   };
   shop.onForget = () => { stream.channel.forget(); location.reload(); };
+  game.ctx.events.on('shipped', (p) => { if (!free()) bank.post(p); });
+  shop.onForget = () => location.reload();
   game.onSupply();
 }
 

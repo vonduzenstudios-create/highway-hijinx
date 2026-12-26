@@ -64,3 +64,9 @@ export const ASKS = {
   big: ['hit something BIG. truck, bus, whatever', 'I want to see a truck get it'],
   pile: ['I want a bigger mess', 'keep them coming', 'that road still works. fix that', 'more. MORE'],
 } satisfies Record<string, readonly string[]>;
+
+/** A fan sends him something: what they write in chat, and on the card in the box. */
+export const PARCEL = {
+  chat: ['im mailing you a {item}. you know what to do', 'just ordered a {item} to his house', '{item} is on its way to you king', 'my {item} deserves this. shipping it tonight'],
+  note: ['Do it for me. Aim well.', 'My {item} always wanted to fly.', 'My spouse hates this {item}. Make it count.', 'No refunds, no returns, no witnesses.', 'I expect to see this on stream.'],
+};

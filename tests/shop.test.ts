@@ -60,6 +60,19 @@ describe('his money and his things', () => {
     expect(bank.things).toBe(THROWS);
   });
 
+  it('keeps fan mail until the morning, and big things until he has the trailer', () => {
+    const kept = drawer(), bank = new Bank(kept), card = { from: 'someone', note: 'for you' };
+    bank.post({ id: 'gnome', count: 2, ...card }); bank.post({ id: 'sofa', count: 1, ...card }); bank.post({ id: 'nonsense', count: 1, ...card }); bank.post({ id: 'trailer', count: 1, ...card });
+    expect(bank.count('gnome')).toBe(0);
+    const next = new Bank(kept);
+    expect(next.collect()).toEqual([{ id: 'gnome', count: 2, ...card }]);
+    expect(next.count('gnome')).toBe(2); expect(next.count('sofa')).toBe(0);
+    expect(next.collect()).toEqual([]);
+    next.settle(0, 1000, false); next.buy([{ id: 'trailer', count: 1 }]);
+    expect(next.collect().map((p) => p.id)).toEqual(['sofa']);
+    expect(new Bank(kept).collect()).toEqual([]);
+  });
+
   it('starts over when told to', () => {
     const kept = drawer(), bank = new Bank(kept);
     bank.settle(1, 250, false); bank.forget();
