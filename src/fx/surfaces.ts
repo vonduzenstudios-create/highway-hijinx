@@ -11,20 +11,25 @@ const L = new Vector3();
  */
 export class Surfaces {
   private cars: Vehicle[] = [];
+  /** Where each of them is, x and z, and how far it reaches. */
+  private spots = new Float64Array(3 * 64);
   /** Call once per frame with the cars worth testing. */
   use(cars: readonly Vehicle[], lo: Vector3, hi: Vector3): void {
     this.cars.length = 0;
     for (const v of cars) {
       const p = v.position, r = v.spec.length * 0.6;
-      if (p.x + r > lo.x && p.x - r < hi.x && p.z + r > lo.z && p.z - r < hi.z && lo.y < v.spec.height + 1 + p.y) this.cars.push(v);
+      if (p.x + r > lo.x && p.x - r < hi.x && p.z + r > lo.z && p.z - r < hi.z && lo.y < v.spec.height + 1 + p.y && this.cars.length * 3 < this.spots.length) { this.spots.set([p.x, p.z, r], this.cars.length * 3); this.cars.push(v); }
     }
   }
 
   /** Returns 'ground', the car it touched, or null. `r` is the object's radius. */
   hit(p: Float32Array | number[], v: Float32Array | number[], k: number, r: number, bounce: number, grip: number): 'ground' | Vehicle | null {
     const x = p[k], y = p[k + 1], z = p[k + 2];
-    for (const c of this.cars) {
-      const e = c.matrix.elements, dx = x - e[12], dy = y - e[13], dz = z - e[14], s = c.spec;
+    const { spots, cars } = this;
+    for (let i = 0; i < cars.length; i++) {
+      const dx = x - spots[i * 3], dz = z - spots[i * 3 + 1], far = spots[i * 3 + 2] + r;
+      if (dx > far || dx < -far || dz > far || dz < -far) continue;
+      const c = cars[i], e = c.matrix.elements, dy = y - e[13], s = c.spec;
       const lz = dx * e[8] + dy * e[9] + dz * e[10];
       if (Math.abs(lz) > s.length / 2 + r) continue;
       const ly = dx * e[4] + dy * e[5] + dz * e[6];

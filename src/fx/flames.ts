@@ -5,6 +5,7 @@ import {
 import { quality } from '../graphics/quality';
 import { BEND, ROAD_BEND } from '../world/bend';
 import picture from './fire.webp?url';
+import { send } from './upload';
 
 /** The picture `scripts/bake-fire.py` makes: moments across and down, how wide one is for its height, moments a second. */
 const COLS = 8, ROWS = 6, SHAPE = 128 / 224, RATE = 26;
@@ -114,6 +115,6 @@ export class Flames {
   end(): void {
     (this.mesh.geometry as InstancedBufferGeometry).instanceCount = this.count;
     this.mesh.visible = this.count > 0;
-    if (this.count) this.a.needsUpdate = this.b.needsUpdate = this.c.needsUpdate = true;
+    for (const a of [this.a, this.b, this.c]) send(a, 0, this.count);
   }
 }

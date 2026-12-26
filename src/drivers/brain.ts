@@ -643,7 +643,10 @@ export class DriverBrain {
       out.gap = near; out.speed = other; out.heft = bad;
     };
     for (const o of ctx.vehicles) {
-      if (o === v || (o.tug && pulledBy(o, v))) continue;
+      if (o === v) continue;
+      // Most are too far off, ahead or behind, whichever way they are turned.
+      const off = (o.position.z - pz) * dir;
+      if (off < -45 - tail || off - (o.spec.length + o.spec.width) / 2 - half > out.gap || (o.tug && pulledBy(o, v))) continue;
       const fx = Math.abs(o.forward.x), fz = Math.abs(o.forward.z), L = o.spec.length / 2, W = o.spec.width / 2;
       eyes = (o.brokenLamps & 12) === 12 || o.up.y < 0.4 || (o.crashed && !o.engineAlive) ? dark : lit;
       see(o.position.x, o.position.z, o.velocity.x, o.velocity.z, fz * L + fx * W, fx * L + fz * W);

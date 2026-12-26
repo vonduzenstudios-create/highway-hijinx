@@ -87,6 +87,12 @@ export class Motion {
 
 const q = new Quaternion(), q2 = new Quaternion(), v = new Vector3(), v2 = new Vector3(), pole = new Vector3(), ax = new Vector3();
 
+/** Bones of each arm and the first of each finger, whose three lie next to each other. How far they bend in a fist, radians. */
+const HANDS = (['L', 'R'] as const).map((s) => ({
+  arm: bone[`arm${s}`], armTwist: bone[`armTwist${s}`], fore: bone[`fore${s}`], foreTwist: bone[`foreTwist${s}`], hand: bone[`hand${s}`], fingers: FINGERS.map((f) => bone[`${f}1${s}`]),
+}));
+const THUMB = [0.25, 0.55, 0.7], CURL = [1.35, 1.65, 1.1];
+
 export class Pose {
   /** Rotation of every bone in the person's frame. */
   readonly rot: Quaternion[] = Array.from({ length: BONES }, () => new Quaternion());
@@ -197,21 +203,21 @@ export class Pose {
   /** Fills in the bones that only follow: forearm twist, fingers and eyes. */
   finish(sk: Skeleton): this {
     const R = this.rot;
-    for (const [si, s] of (['L', 'R'] as const).entries()) {
-      R[bone[`armTwist${s}`]].copy(R[bone[`arm${s}`]]);
-      const fore = R[bone[`fore${s}`]], hand = R[bone[`hand${s}`]];
+    for (let si = 0; si < 2; si++) {
+      const H = HANDS[si], fore = R[H.fore], hand = R[H.hand];
+      R[H.armTwist].copy(R[H.arm]);
       // Half of the hand's roll about the forearm.
       q.copy(fore).invert().multiply(hand);
-      v.subVectors(sk.rest[bone[`hand${s}`]], sk.rest[bone[`fore${s}`]]).normalize();
+      v.subVectors(sk.rest[H.hand], sk.rest[H.fore]).normalize();
       const roll = v.x * q.x + v.y * q.y + v.z * q.z;
       q2.set(v.x * roll, v.y * roll, v.z * roll, q.w);
       if (q2.lengthSq() < 1e-9) q2.identity(); else q2.normalize();
-      R[bone[`foreTwist${s}`]].copy(fore).multiply(q.identity().slerp(q2, 0.55));
-      for (const f of FINGERS) {
-        const straight = f === 'index' ? this.point[si] : 0, c = this.fist[si] * (1 - straight);
-        for (const k of [1, 2, 3]) {
-          const b = bone[`${f}${k}${s}`], a = f === 'thumb' ? [0.25, 0.55, 0.7][k - 1] * c : [1.35, 1.65, 1.1][k - 1] * c;
-          R[b].copy(k === 1 ? hand : R[b - 1]).multiply(q.setFromAxisAngle(sk.curl[b], a));
+      R[H.foreTwist].copy(fore).multiply(q.identity().slerp(q2, 0.55));
+      for (let f = 0; f < H.fingers.length; f++) {
+        const c = this.fist[si] * (f === 1 ? 1 - this.point[si] : 1), bends = f ? CURL : THUMB;
+        for (let k = 0; k < 3; k++) {
+          const b = H.fingers[f] + k;
+          R[b].copy(k ? R[b - 1] : hand).multiply(q.setFromAxisAngle(sk.curl[b], bends[k] * c));
         }
       }
     }
