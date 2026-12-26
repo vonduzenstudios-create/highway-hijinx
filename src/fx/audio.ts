@@ -1,5 +1,5 @@
 import { Vector3 } from 'three';
-import { mulberry, type GameContext, type System } from '../core/context';
+import { mulberry, seen, type GameContext, type System } from '../core/context';
 import type { Household } from '../core/events';
 import type { ItemDef } from '../throwing/catalog';
 import { coverAt } from '../core/weather';
@@ -294,7 +294,7 @@ export class GameAudio implements System {
     const roar: Want[] = [], engine: Want[] = [], skid: Want[] = [], hiss: Want[] = [], swishes: Want[] = [], horn: Want[][] = [[], [], []], siren: Want[][] = [[], []];
     // Snow swallows sound, and on a slippery road tyres do not squeal.
     const w = ctx.weather, soft = 1 - 0.55 * (w.snow ? w.cover : 0), dry = 1 - 0.85 * Math.max(w.wet, w.cover);
-    for (const v of this.near < 1 ? [] : ctx.vehicles) {
+    for (const v of this.near < 1 ? [] : seen(ctx)) {
       R.copy(v.position).sub(pos);
       const d = Math.max(1, R.length());
       const wail = v.police?.siren ?? 0;

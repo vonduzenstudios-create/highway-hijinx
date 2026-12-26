@@ -31,7 +31,7 @@ async function boot(): Promise<void> {
   });
   const { ctx, gfx, player, round } = game;
   round.enabled = !manual || params.has('rounds');
-  if (params.has('busted')) round.fate = true; // to see the policeman without waiting for bad luck
+  if (params.has('busted')) round.fate = true; // the police come as soon as something is hit
 
   if (!scripted) {
     $('loading').textContent = ''; // the menu says it
@@ -144,7 +144,7 @@ function run(game: Game, menu: Menu, shop: Shop, trays: Tray[], slow: () => bool
   if (round.home) round.home.onShopping = (on) => { document.body.classList.toggle('shopping', on); if (!on) grab(); else if (document.pointerLockElement) document.exitPointerLock(); };
   menu.onPlay = () => {
     menu.close();
-    if (!begun && round.home?.wanted()) round.goHome(ctx, shop.fresh);
+    if (!begun) if (round.home?.wanted()) round.goHome(ctx, shop.fresh); else round.home?.park();
     begun = true;
     audio.start();
     last = 0; since = performance.now(); drawn = 0;

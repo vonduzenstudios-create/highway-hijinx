@@ -1,5 +1,25 @@
-.rd-top { position: fixed; left: 20px; top: 16px; display: flex; align-items: center; gap: 12px; text-shadow: 0 1px 4px #000a; pointer-events: none; transition: opacity .4s; }
-.rd-name span { display: block; font-size: 13px; opacity: .85; }
+.rd-top { position: fixed; left: 20px; top: 16px; width: 236px; text-shadow: 0 1px 4px #000a; pointer-events: none; transition: opacity .4s; }
+.rd-row { display: flex; align-items: center; justify-content: space-between; }
+.rd-top, .rd-choice { --heat: #f3efe4; }
+[data-heat=noticed] { --heat: #ffd257; }
+[data-heat=wanted] { --heat: #ff9d2e; }
+[data-heat=hot], [data-heat=coming], [data-heat=here] { --heat: #ff4b34; }
+.rd-heat { position: relative; height: 10px; margin: 8px 0 6px; border-radius: 3px; background: #0009; overflow: hidden; }
+.rd-heat i { position: absolute; inset: 0; background: var(--heat); transform-origin: left; transform: scaleX(0); }
+.rd-heat b { position: absolute; top: 0; bottom: 0; width: 2px; background: #0008; }
+.rd-words { font-size: 14px; }
+[data-heat=coming] .rd-words, [data-heat=here] .rd-words { font-weight: 700; color: #ff8d7c; }
+.rd-choice { position: fixed; left: clamp(16px, 5vw, 64px); bottom: clamp(24px, 7vh, 64px); box-sizing: border-box; width: min(410px, calc(100vw - 32px)); padding: 18px 20px 20px; border-radius: 6px; background: #14171bee; border-top: 4px solid var(--heat); color: #f5f2ea; }
+.rd-choice[hidden] { display: none; }
+.rd-ask { font-size: 26px; line-height: 1.15; font-weight: 700; }
+.rd-risk { margin-top: 6px; font-size: 17px; color: var(--heat); }
+.rd-stake { margin-top: 4px; font-size: 15px; line-height: 1.35; }
+.rd-stake:empty { display: none; }
+.rd-both { display: flex; gap: 10px; margin-top: 16px; }
+.rd-both button { flex: auto; white-space: nowrap; display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 11px 12px; border: 0; border-radius: 4px; background: #f5f2ea; color: #14171b; font: inherit; font-size: 16px; font-weight: 600; cursor: pointer; }
+.rd-both button:hover { background: #fff; }
+.rd-both button:focus-visible { outline: 3px solid var(--heat); outline-offset: 2px; }
+.rd-both kbd { padding: 1px 6px; border-radius: 3px; background: #14171b1f; font: inherit; font-size: 13px; }
 .rd-pips { display: flex; gap: 5px; }
 .rd-pips i { width: 9px; height: 16px; border-radius: 2px; background: #fff; box-shadow: 0 0 3px #0008; transition: opacity .25s; }
 .rd-pips i.used { opacity: .28; }
@@ -20,3 +40,6 @@
 .cinematic #view { cursor: default; }
 /* The mouse belongs to the store, also beside the page. */
 .shopping #view { pointer-events: none; }
+/* Nothing to skip while he waits for an answer, and the card takes the place of the tally. */
+.cinematic.choosing .rd-skip { opacity: 0; }
+.choosing .rd-tally { opacity: 0; transition: none; }

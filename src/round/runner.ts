@@ -28,12 +28,12 @@ export function footing(x: number, z: number): number {
 export const sideDir = (x: number): 1 | -1 => (x >= 0 ? -1 : 1);
 
 /**
- * Off the nearest end of the bridge, round the shoulder of the hill and down to the guard rail at `z`, on the side
+ * Off the nearest end of the bridge, or the one that `sx` says, round the shoulder of the hill and down to the guard rail at `z`, on the side
  * of the bridge where the traffic drives away from it. Ends an arm's length short of the rail. Something of his may be
  * parked on the road beside the footpath as far as `parked` along the bridge: he crosses behind it.
  */
-export function planRoute(start: Vector3, trunks: readonly Trunk[], z: number, height = footing, parked: number | null = null): Route {
-  const sx = start.x >= 0 ? 1 : -1, sz = sideDir(start.x), lane = 3.75, end = new Vector3(sx * (RAIL_X + VAULT), 0, sz * Math.abs(z));
+export function planRoute(start: Vector3, trunks: readonly Trunk[], z: number, height = footing, parked: number | null = null, sx: 1 | -1 = start.x >= 0 ? 1 : -1): Route {
+  const sz = sideDir(sx), lane = 3.75, end = new Vector3(sx * (RAIL_X + VAULT), 0, sz * Math.abs(z));
   const points: Vector3[] = [], p = start.clone(), edge = BRIDGE.reach + 1.6;
   const push = () => points.push(new Vector3(p.x, height(p.x, p.z), p.z));
   // Along the footpath, crossing the road first when the way down is on the other side.

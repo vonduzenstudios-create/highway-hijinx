@@ -14,6 +14,8 @@ export interface GameContext {
   readonly physics: PhysicsWorld;
   /** Every car in the world, owned by Traffic. */
   readonly vehicles: Vehicle[];
+  /** Cars that are only seen and heard, such as a patrol car on the bridge: no physics, no traffic. Whoever needs one puts it here and takes it away. */
+  extras?: Vehicle[];
   /** Everything loose in the world, owned by ItemSystem. */
   readonly items: Item[];
   /** The same all through a round. */
@@ -27,6 +29,9 @@ export interface GameContext {
   /** Runs `take`, which draws a photograph, in the light of a clear day. */
   readonly daylight?: <T>(take: () => T) => T;
 }
+
+/** Every car there is to see and hear. */
+export const seen = (ctx: Pick<GameContext, 'vehicles' | 'extras'>): readonly Vehicle[] => (ctx.extras?.length ? [...ctx.vehicles, ...ctx.extras] : ctx.vehicles);
 
 /** A self-contained part of the game. Hooks run in the order systems are listed in game.ts. */
 export interface System {

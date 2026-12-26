@@ -124,9 +124,10 @@ export class Game {
       },
     };
     this.round = new RoundSystem({
-      player: this.player, environment: this.environment, gfx: this.gfx, restart: () => this.reset(),
+      player: this.player, environment: this.environment, gfx: this.gfx, restart: () => this.reset(), sweep: () => this.sweep(),
       traffic: this.traffic, fleet: this.traffic.fleet, items: this.items, drivers: this.drivers, wreckage, stage: this.stage,
       wipe: () => { this.effects.clear(); this.audio.clear(); }, drift: (dt) => this.effects.render(this.ctx, dt),
+      earned: () => (this.player.supplies ? this.ledger.bill().pay : null),
       settle: (round, busted) => this.onSettle?.(round, busted), supply: () => this.onSupply?.(),
     });
     this.drive = this.round.drive = new Drive({ environment: this.environment, traffic: this.traffic });
@@ -244,18 +245,23 @@ export class Game {
     this.ctx.events.emit('weatherChanged', {});
   }
 
-  /** A fresh road: new traffic, nothing broken, nothing lying about. */
+  /** A fresh road: new traffic, nothing broken, nothing lying about, other weather, and nothing on the bill. */
   reset(): void {
+    this.sweep(true);
+    this.ledger.clear();
+  }
+
+  /** A fresh road in the middle of a stream: the bill and the weather stay. */
+  private sweep(turn = false): void {
     this.window.leave(this.ctx);
     this.items.clear(this.ctx);
     this.drive.reset(this.ctx);
-    this.turn(this.wanted ?? nextForecast(this.dice, this.outside));
+    if (turn) this.turn(this.wanted ?? nextForecast(this.dice, this.outside));
     this.traffic.restart(this.ctx);
     this.damage.clear(this.ctx);
     this.burning.clear();
     this.tricks.clear(this.ctx);
     this.effects.clear();
     this.audio.clear();
-    this.ledger.clear();
   }
 }
