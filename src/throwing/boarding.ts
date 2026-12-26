@@ -85,6 +85,11 @@ function outward(s: VehicleSpec, pane: GlassPane, out: Vector3, on: Vector3): vo
 export const boards = (d: ItemDef): boolean => d.mass > 1.2 && d.mass <= 90 && d.sharpness > 0.25 && d.size < 0.4 && d.mass * d.size < 14
   && !(d.air || d.petrol || d.hull || d.spikes || d.round || d.rollers || d.level || d.tether || d.trick === 'jet') && (!d.spill || d.spill.kind === 'water' || d.spill.kind === 'foam');
 
+/** Full of something, and thin enough to burst on a windscreen. */
+const splashes = (d: ItemDef): boolean => !!d.breakAt && !d.petrol && (d.spill?.kind === 'paint' || d.spill?.kind === 'juice' || d.spill?.kind === 'powder');
+/** Mass times speed from which such a thing breaks the glass, kg m/s. */
+const SOAKS = 90;
+
 /**
  * What goes through the glass of a car. A thing tears its way in and either stays stuck in the windscreen or flies about
  * in the cabin until it lies still. From then on the car simply carries it, which costs nothing, and only a hard crash
@@ -107,7 +112,7 @@ export class Boarding {
     if (item.aboard || item.spent || speed < KNOCK || s.crewless || car.driven || this.guests.filter((g) => g.car === car).length > 3) return;
     car.toLocal(point, L);
     if (d.clings) { if (L.z > s.roofFront - 0.5 && L.y > s.beltY - 0.3 && car.speed > WIND + 3) this.cling(ctx, item, car); return; }
-    const pane = boards(d) ? paneAt(car, L) : null;
+    const whole = boards(d), pane = whole || splashes(d) ? paneAt(car, L) : null;
     if (!pane || !((s.panes ?? 15) & Glass[pane])) return;
     // How it came, before it bounced off.
     V.copy(item.velocity).sub(car.velocity);
@@ -115,6 +120,8 @@ export class Boarding {
     R.copy(V).applyMatrix4(M.copy(car.matrix).setPosition(0, 0, 0).transpose());
     outward(s, pane, N, P);
     if (R.dot(N) > -KNOCK) return;
+    // It bursts on the glass, takes the glass with it, and those behind it get what was inside: see `daub()`.
+    if (!whole) { if (d.mass * fast > SOAKS) this.shatter(ctx, car, pane, point, L, d.size * 1.1); return; }
     const people = this.people(car), way = A.copy(R).divideScalar(fast), long = Math.max(...d.spheres.map(([x, y, z, r]) => Math.hypot(x, y, z) + r));
     L.addScaledVector(N, d.size * 0.6);
     let deep = 2 * d.size + 0.08, drag = pane === 'windshield' ? TEARS * (d.size / 0.11) : BURSTS;

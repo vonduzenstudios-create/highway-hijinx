@@ -1,5 +1,5 @@
 import {
-  BoxGeometry, CapsuleGeometry, CylinderGeometry, DodecahedronGeometry, DoubleSide, Group, LatheGeometry, Matrix4, SphereGeometry, TorusGeometry, Vector2, Vector3, type BufferGeometry, type Object3D,
+  BoxGeometry, CapsuleGeometry, CylinderGeometry, DodecahedronGeometry, DoubleSide, Group, LatheGeometry, Matrix4, SphereGeometry, TorusGeometry, Vector2, Vector3, type BufferGeometry, type Object3D, type Texture,
 } from 'three';
 import { box, dark, gloss, group, label, lathe, mesh, once, paint, rod, std, steel, weld, zinc } from './models';
 
@@ -26,18 +26,26 @@ const worn = (w: number, h: number, base: string, rust: number, draw?: (g: Canva
 });
 
 /** A 200 litre steel drum, three feet tall, with rolling hoops and two bungs. */
-export function oilDrum(): Object3D {
-  const map = worn(1024, 512, '#1d4a86', 90, (g) => {
-    g.fillStyle = '#e9e5d8'; g.fillRect(0, 196, 1024, 122);
-    g.fillStyle = '#14181d'; g.font = '900 74px Arial, sans-serif'; for (const x of [36, 548]) { g.fillText('SLIPPO', x, 268); g.font = '28px Arial, sans-serif'; g.fillText('axle and hinge oil 200 L', x, 304); g.font = '900 74px Arial, sans-serif'; }
-    g.fillStyle = 'rgba(8,7,5,.6)'; for (const x of [150, 410, 700]) { g.fillRect(x, 0, 7, 260); g.fillRect(x + 18, 0, 4, 150); }
-  });
+export const oilDrum = (): Object3D => drum(worn(1024, 512, '#1d4a86', 90, (g) => {
+  g.fillStyle = '#e9e5d8'; g.fillRect(0, 196, 1024, 122);
+  g.fillStyle = '#14181d'; g.font = '900 74px Arial, sans-serif'; for (const x of [36, 548]) { g.fillText('SLIPPO', x, 268); g.font = '28px Arial, sans-serif'; g.fillText('axle and hinge oil 200 L', x, 304); g.font = '900 74px Arial, sans-serif'; }
+  g.fillStyle = 'rgba(8,7,5,.6)'; for (const x of [150, 410, 700]) { g.fillRect(x, 0, 7, 260); g.fillRect(x + 18, 0, 4, 150); }
+}), 0x1d4a86, 0x1a4278, 0.35);
+
+/** The same drum, for glue, with what has run down it over the years. */
+export const glueDrum = (): Object3D => drum(worn(1024, 512, '#d9d4c4', 14, (g) => {
+  g.fillStyle = '#c8321f'; g.fillRect(0, 186, 1024, 142);
+  for (const x of [30, 542]) { g.fillStyle = '#fff6dc'; g.font = '900 86px Arial, sans-serif'; g.fillText('GRIPZILLA', x, 262, 440); g.font = '700 27px Arial, sans-serif'; g.fillText('industrial glue 200 L   bonds everything', x, 304, 440); }
+  g.fillStyle = '#efe6c4'; for (const [x, w, h] of [[120, 26, 210], [170, 12, 330], [470, 34, 270], [530, 14, 150], [800, 22, 380], [838, 40, 190]]) { g.fillRect(x, 0, w, h); g.beginPath(); g.arc(x + w / 2, h, w * 0.72, 0, 7); g.fill(); }
+}), 0xd9d4c4, 0xc9c3b0, 0.1);
+
+function drum(map: Texture | null, wallColor: number, endColor: number, metal: number): Object3D {
   const R = 0.286, H = 0.43, wall: [number, number][] = [[R - 0.012, -H + 0.004], [R + 0.004, -H], [R + 0.004, -H + 0.02], [R, -H + 0.026]];
   for (const y of [-0.145, 0.145]) wall.push([R, y - 0.03], [R + 0.011, y - 0.012], [R + 0.013, y], [R + 0.011, y + 0.012], [R, y + 0.03]);
   wall.push([R, H - 0.026], [R + 0.004, H - 0.02], [R + 0.004, H], [R - 0.012, H - 0.004]);
   // Enough rows between the hoops to crumple.
   const rows = wall.flatMap((p, i) => { const q = wall[i + 1]; return q && q[1] - p[1] > 0.1 ? [0, 0.25, 0.5, 0.75].map((t) => [p[0] + (q[0] - p[0]) * t, p[1] + (q[1] - p[1]) * t] as [number, number]) : [p]; });
-  const skin = std(map ? 0xffffff : 0x1d4a86, 0.46, 0.35, { map, side: DoubleSide }), end = std(0x1a4278, 0.5, 0.35);
+  const skin = std(map ? 0xffffff : wallColor, 0.46, metal, { map, side: DoubleSide }), end = std(endColor, 0.5, metal);
   // Going round the outline takes the picture up the wall by height, not by corner.
   const g = lathe(rows, 40), p = g.attributes.position; for (let i = 0; i < p.count; i++) g.attributes.uv.setY(i, (p.getY(i) + H) / (2 * H));
   return group(
@@ -220,4 +228,24 @@ export function churchBell(): Object3D {
   );
   g.position.y = BELL.low;
   return group(g);
+}
+
+/** Dots and a hem, seen from both sides: the bedsheet, folded and flying. */
+export const linen = once(() => {
+  const map = label(256, 256, '#f3f1ea', (c) => {
+    for (let j = 0; j < 9; j++) for (let i = 0; i < 9; i++) { c.fillStyle = (i + j) % 2 ? '#7fa9cf' : '#e58aa0'; c.beginPath(); c.arc(16 + i * 28, 16 + j * 28, 6.5, 0, 7); c.fill(); }
+    c.strokeStyle = '#d9d3c2'; c.lineWidth = 5; c.strokeRect(3, 3, 250, 250);
+  });
+  return std(map ? 0xffffff : 0xf3f1ea, 0.92, 0, { map, side: DoubleSide });
+});
+
+/** King size, folded by somebody who does not care. */
+export function bedsheet(): Object3D {
+  const folds = [0, 1, 2, 3, 4].map((i) => {
+    const g = box(0.36 - 0.02 * (i % 2), 0.034, 0.27 + 0.014 * (i % 3), 0.015, 8), p = g.attributes.position, uv = g.attributes.uv;
+    for (let k = 0; k < p.count; k++) { const x = p.getX(k), z = p.getZ(k); p.setY(k, p.getY(k) + 0.008 * Math.sin(x * 17 + i * 2) + 0.007 * Math.cos(z * 21 + i * 3)); uv.setXY(k, 0.5 + x * 0.4 + i * 0.03, 0.5 + z * 0.4); }
+    return g.rotateY(0.07 * Math.sin(i * 2.6)).translate(0.008 * Math.cos(i * 3), -0.066 + i * 0.033, 0);
+  });
+  const g = weld(folds); g.computeVertexNormals();
+  return group(mesh(g, linen(), 0, 0, 0, 'load'));
 }

@@ -33,6 +33,7 @@ const RECIPES: Record<string, [number, (b: S.Bank, r: () => number) => Float32Ar
   glass: [2, S.bottle], glassBreak: [3, S.bottle], ceramic: [2, S.ceramic], ceramicBreak: [3, S.ceramic],
   chain: [2, S.chain], stretch: [2, (_b, r) => S.stretch(r)], twang: [2, S.twang],
   bell: [2, (b, r) => S.bell(b, r)], golf: [4, (_b, r) => S.golf(r)], egg: [3, S.egg], fizz: [3, S.fizz],
+  rustle: [4, (_b, r) => S.rustle(r)], flap: [3, (_b, r) => S.flap(r)], squelch: [3, S.squelch],
   steel: [3, (b, r) => S.clang(b, r, 1)], tin: [3, S.rattle], wet: [3, S.splat], rubber: [2, (_b, r) => S.rubber(r)],
   wood: [2, (b, r) => S.woodHit(b, r, false)], woodBreak: [2, (b, r) => S.woodHit(b, r, true)],
   soft: [2, (_b, r) => S.soft(r, false)], softBreak: [2, (_b, r) => S.soft(r, true)], pop: [2, S.pop], tackle: [2, S.tackle],
@@ -206,6 +207,9 @@ export class GameAudio implements System {
       if (kind === 'golf') say('golf', point, 0.15 + 0.5 * k, vehicle ? 1 : 1.12); else say(burst ? 'fizz' : 'tin', point, 0.2 + 0.4 * k, burst ? 1 : 1.6);
       if (vehicle && k > 0.3) say('panel', point, 0.12 + 0.4 * k, kind === 'golf' ? 1.5 : 1.25);
     });
+    e.on('itemBoarded', ({ item, how, point }) => { if (how === 'clings') say('flap', point, item.def.cloth ? 1 : 0.5, item.def.cloth ? 1 : 1.3); });
+    e.on('cashGrabbed', ({ position }) => say('rustle', position, 0.5));
+    e.on('carGlued', ({ point, vehicle }) => say('squelch', point, 1, vehicle.spec.mass > 5000 ? 0.7 : 1));
     e.on('itemHooked', ({ point }) => { say('steel', point, 0.8, 1.35); say('panel', point, 0.6, 1.2); });
     e.on('tetherPulled', ({ kind, point, force }) => say(kind === 'chain' ? 'chain' : 'stretch', point, kind === 'chain' ? Math.min(1, 0.25 + force / 60000) : 1));
     e.on('tetherSnapped', ({ point }) => say('twang', point, 1.1));

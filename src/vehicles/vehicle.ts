@@ -44,6 +44,8 @@ export interface Wheel {
   flat: number;
   /** How hard crumpled metal holds it, 0 free .. 1 stuck. */
   jam: number;
+  /** Glue on the tread, 0 none .. 1 dripping with it. */
+  tack: number;
   /** World position of the hub. */
   readonly pos: Vector3;
   nodes: number[];
@@ -101,6 +103,8 @@ const FAIR = weatherOf('clear');
 
 /** How far a car sinks onto a flat tyre, metres, and what dragging it along costs, as a share of its load. */
 const SINK = 0.07, DRAG_FLAT = 0.11;
+/** What it takes to pull a tyre full of glue along, as a share of its load, and how much better that tyre holds. */
+const TACK = 1.25, TACK_HOLD = 0.7;
 
 /** Steering the player's hands do not show, radians at the wheels. */
 const SLACK = 0.002;
@@ -235,7 +239,7 @@ export class Vehicle {
       nodes.forEach((q, i) => { for (let a = 0; a < 3; a++) c[a] += rest[q * 3 + a] * weights[i]; });
       const x = side * track, y = spec.wheelRadius, load = (spec.mass * GRAVITY * (a.steered ? front : (1 - front) / behind)) / 2;
       return {
-        x, y, z, steered: !!a.steered, attached: true, spin: Math.random() * 6, spinRate: 0, comp: 0, slip: 0, rise: 0, riseV: 0, hold: 1, flat: 0, jam: 0,
+        x, y, z, steered: !!a.steered, attached: true, spin: Math.random() * 6, spinRate: 0, comp: 0, slip: 0, rise: 0, riseV: 0, hold: 1, flat: 0, jam: 0, tack: 0,
         load, heft: spec.axles ? Math.max(1, load / CAR_LOAD) : 1, twin: !!a.twin, road: { ...DRY },
         pos: new Vector3(), nodes, weights, offset: [x - c[0], y - c[1], z - c[2]] as [number, number, number],
       };
@@ -499,7 +503,7 @@ export class Vehicle {
    * has to stop; it caps forces so a parked car stays parked.
    */
   private tyre(w: Wheel, vx: number, vz: number, fx: number, fz: number, load: number, toStop: number, h: number): void {
-    const share = this.share, c = this.controls, { road } = w, hold = GRIP * this.grip * road.hold * w.hold * (1 - 0.4 * w.flat);
+    const share = this.share, c = this.controls, { road } = w, hold = GRIP * this.grip * road.hold * w.hold * (1 - 0.4 * w.flat) * (1 + TACK_HOLD * w.tack);
     const vl = vx * fx + vz * fz, vt = vx * fz - vz * fx; // forward, leftward
     const v = Math.sqrt(vl * vl + vt * vt);
     const cap = toStop / h;
@@ -507,7 +511,7 @@ export class Vehicle {
     let brake = Math.max(locked ? 1 : c.brake, w.jam) * load * 1.15;
     if (!this.engineAlive) brake = Math.max(brake, load * 0.04);
     const drive = this.engineAlive ? c.throttle * this.spec.power * this.tune * this.push * share * (this.tune > 1 ? Math.min(1, FULL / Math.max(1, v)) : 1) : 0;
-    let along = drive - Math.sign(vl) * Math.min(brake + load * (0.012 + road.drag + DRAG_FLAT * w.flat), Math.abs(vl) * cap * 0.5);
+    let along = drive - Math.sign(vl) * Math.min(brake + load * (0.012 + road.drag + DRAG_FLAT * w.flat + TACK * w.tack), Math.abs(vl) * cap * 0.5);
     const slipAngle = Math.atan2(vt, Math.abs(vl) + 0.4);
     let across = -Math.sign(vt) * Math.min(load * hold * Math.min(1, (Math.abs(slipAngle) * 9 * road.bite) / road.hold), Math.abs(vt) * cap * 0.5);
     const limit = load * hold, f = Math.sqrt(along * along + across * across);

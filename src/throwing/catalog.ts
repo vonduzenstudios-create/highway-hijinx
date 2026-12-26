@@ -14,6 +14,8 @@ type Sphere = [number, number, number, number];
 /** What leaks out when it bursts. Paint and juice stick to whatever they land on. */
 export interface Spill {
   kind: 'paint' | 'juice' | 'powder' | 'foam' | 'water' | 'oil'; color: number; litres: number;
+  /** Its colour on people, if that is another one: pulp of a melon is pink, and nobody should take it for blood. */
+  worn?: number;
   /** Splashes over every car within this many metres, not only the one it hits. */
   reach?: number;
 }
@@ -75,12 +77,16 @@ export interface ItemDef {
   air?: number;
   /** Litres of oil that run out where it breaks and along the way it rolls. Tyres lose their hold on it. */
   oil?: number;
+  /** Litres of glue that run out like oil. Tyres and shoes stay in it. */
+  glue?: number;
   /** Metres of road around the spot that its small contents cover when it breaks. They roll away under tyres and feet. */
   rollers?: number;
   /** Opens and lets go of dozens of small things. The part of the model called 'load' vanishes once it is empty. */
   scatter?: Scatter;
   /** Tied to the bridge: see tethers.ts. */
   tether?: Tether;
+  /** Unfolds this many seconds after it was let go, and wraps itself round cars: see sheets.ts. */
+  cloth?: number;
   /** Bursts the tyres that roll over it. */
   spikes?: boolean;
   /** Light and flat: the wind presses it across a windscreen for a few seconds. Its long side is y, its thin one z. */
@@ -156,7 +162,7 @@ export const CATALOG: ItemDef[] = [
   {
     id: 'watermelon', name: 'Watermelon', price: 7, kind: 'messy', starter: 2, pitch: 'Vine-ripened, seedless, and only ever one drop away from being a smoothie.', mass: 8, size: 0.16, spheres: ball(0.16), sharpness: 0.7, friction: 0.5, restitution: 0.02, sound: 'wet',
     breakAt: 45, breaks: { how: 'shatter', count: 13, inside: M.pulp }, pieces: { color: 0x9c1a22, count: 60, size: 0.03, wet: true },
-    spill: { kind: 'juice', color: 0x74101a, litres: 3 }, build: M.watermelon,
+    spill: { kind: 'juice', color: 0x74101a, litres: 3, worn: 0xf58a96 }, build: M.watermelon,
   },
   { ...wheelDef(0.33), id: 'tyre', name: 'Spare tyre', price: 80, kind: 'flying', pitch: 'All-season grip. Rolls a surprisingly long way when nobody is holding it. No returns once airborne.' },
   {
@@ -226,6 +232,11 @@ export const CATALOG: ItemDef[] = [
     id: 'oil-drum', name: 'Oil drum', price: 160, kind: 'slippery', bulky: 'box', pitch: 'Fifty-five gallons of Slippo, for axles, hinges and all four lanes. Slightly dented, very slightly leaking.', mass: 190, size: 0.32,
     spheres: barrel(0.295, 0.43, 0.075, 8, 3), crush: 40000, sharpness: 1.1, friction: 0.5, restitution: 0.06, sound: 'tin', breakAt: 690, oil: 45, spill: { kind: 'oil', color: 0x0d0a06, litres: 9 },
     sheds: [{ part: 'lid', mass: 2 }], build: P.oilDrum,
+  },
+  {
+    id: 'glue-drum', name: 'Drum of glue', price: 590, kind: 'slippery', bulky: 'box', pitch: 'Fifty-five gallons of Gripzilla. Bonds wood, tile, rubber, shoes and strangers. Not slippery at all, but where else would we put it.', mass: 210, size: 0.32,
+    spheres: barrel(0.295, 0.43, 0.075, 8, 3), crush: 40000, sharpness: 1.1, friction: 0.5, restitution: 0.06, sound: 'tin', breakAt: 690, glue: 70, spill: { kind: 'paint', color: 0xe6dbb4, litres: 9 },
+    sheds: [{ part: 'lid', mass: 2 }], build: P.glueDrum,
   },
   {
     id: 'porta-potty', name: 'Porta-potty', price: 380, kind: 'messy', bulky: 'odd', pitch: 'The Throne Zone deluxe, ex-festival, never emptied. We are not allowed to ship it by air.', mass: 230, size: 0.55, held: 1.5,
@@ -298,13 +309,22 @@ export const CATALOG: ItemDef[] = [
     scatter: { kind: 'egg', count: 30, after: 0.32, force: 6, spread: 2.1 }, build: D.eggTray,
   },
   {
-    id: 'vending-machine', name: 'Vending machine', price: 850, kind: 'heavy', bulky: 'box', pitch: 'Stocked with 48 cans of Zlurp. Takes coins, bills and hatchbacks. Dispenses when struck.', mass: 330, size: 0.6, held: 1.25,
+    id: 'vending-machine', name: 'Vending machine', price: 690, kind: 'heavy', bulky: 'box', pitch: 'Stocked with 48 cans of Zlurp. Takes coins, bills and hatchbacks. Dispenses when struck.', mass: 330, size: 0.6, held: 1.25,
     spheres: corners(D.VENDING[0], D.VENDING[1], D.VENDING[2], 0.12).concat([-0.28, 0.28].flatMap((y) => ringOf(0.5, y, 0.14, 4).map(([x, , z, r]) => [x * 0.9, y, z * 0.72, r] as Sphere)), [[0, 0, 0, 0.27]]),
     crush: 70000, sharpness: 1.2, friction: 0.55, restitution: 0.03, sound: 'tin', sheds: [{ part: 'door', mass: 26 }], scatter: { kind: 'can', count: 48, force: 700, spread: 3.2, front: true }, build: D.vendingMachine,
   },
   {
-    id: 'church-bell', name: 'Church bell', price: 740, kind: 'heavy', bulky: 'odd', pitch: 'Solid bronze, cast in 1789, D sharp. Everyone within a mile will know exactly when it lands.', mass: 240, size: 0.32, held: 0.8,
+    id: 'church-bell', name: 'Church bell', price: 560, kind: 'heavy', bulky: 'odd', pitch: 'Solid bronze, cast in 1789, D sharp. Everyone within a mile will know exactly when it lands.', mass: 240, size: 0.32, held: 0.8,
     spheres: balanced([...ringOf(P.BELL.lip, -P.BELL.half + 0.07, 0.07, 8), ...ringOf(0.27, -0.02, 0.07, 6), ...ringOf(0.215, P.BELL.half - 0.08, 0.075, 6)]), sharpness: 1.7, friction: 0.45, restitution: 0.08, sound: 'bell', build: P.churchBell,
+  },
+  {
+    id: 'bedsheet', name: 'Bedsheet', price: 28, kind: 'messy', pitch: 'King size, 100% cotton. Unfolds by itself. Turns any sedan into a ghost, and any driver into a believer.', mass: 1.4, size: 0.18,
+    spheres: corners(0.17, 0.08, 0.13, 0.05), sharpness: 0.1, friction: 0.8, restitution: 0.02, sound: 'soft', cloth: 0.3, alarm: 0.5, build: P.bedsheet,
+  },
+  {
+    id: 'cash-bag', name: 'Bag of cash', price: 680, kind: 'scary', pitch: 'One holdall of prop money from a film that was never finished. Nobody down there needs to know that.', mass: 6, size: 0.24,
+    spheres: balanced([[0.2, 0, 0.06, 0.11], [-0.2, 0, 0.06, 0.11], [0.2, 0, -0.06, 0.11], [-0.2, 0, -0.06, 0.11], [0, 0.03, 0, 0.12]]), sharpness: 0.1, friction: 0.8, restitution: 0.02, sound: 'soft',
+    scatter: { kind: 'bill', count: 150, after: 0.42, force: 25, spread: 3.4 }, build: D.cashBag,
   },
   // Tied to the bridge: see tethers.ts.
   {

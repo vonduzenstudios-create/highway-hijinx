@@ -244,6 +244,29 @@ export function egg(b: Bank, r: Rnd): Float32Array {
   return finish(x);
 }
 
+/** Paper money, snatched up: three quick crackles. */
+export function rustle(r: Rnd): Float32Array {
+  const x = secs(0.4);
+  for (let i = 0; i < 14; i++) hush(x, r, r() * 0.24, between(r, 2200, 4200), between(r, 7000, 12000), 0.002, between(r, 0.004, 0.02), 0.2 + 0.5 * r());
+  return finish(x);
+}
+
+/** A big cloth catches the wind and wraps itself round something: a clap of air, then its hems. */
+export function flap(r: Rnd): Float32Array {
+  const x = secs(1.3);
+  thump(x, 0, 120, 55, 0.05, 0.7); hush(x, r, 0, 180, 1800, 0.006, 0.07, 1);
+  for (let i = 0, t = 0.11; t < 1.1; i++, t += between(r, 0.045, 0.085)) hush(x, r, t, 260, 2600, 0.004, between(r, 0.012, 0.03), 0.65 * Math.exp(-t * 2.1) * between(r, 0.6, 1.2));
+  return finish(x);
+}
+
+/** Tyres in glue: strings that pull and snap. */
+export function squelch(b: Bank, r: Rnd): Float32Array {
+  const x = secs(1);
+  lay(x, b.squish, 0, 1, between(r, 0.55, 0.75));
+  for (let i = 0; i < 16; i++) { const t = r() * r() * 0.8; lay(x, b.squish, t, between(r, 0.15, 0.4), between(r, 1.2, 2.6)); thump(x, t, between(r, 180, 420), 90, 0.012, 0.18); }
+  return finish(x);
+}
+
 /** A can splits: a dent, a crack, and a second of spray. */
 export function fizz(b: Bank, r: Rnd): Float32Array {
   const x = secs(1);

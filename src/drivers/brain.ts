@@ -81,6 +81,8 @@ interface Flinch { from: number; until: number; brake: number; shift: number }
 
 /** Metres of air people want between the car and what they steer around. */
 const ROOM = 0.35;
+/** Share of drivers who stop for money on the road. */
+const GREEDY = 0.55;
 
 /**
  * One driver. Sees what is ahead, decides after a human delay, and writes VehicleControls.
@@ -115,7 +117,7 @@ export class DriverBrain {
   /** Burning petrol, which nobody drives into if they can help it. Set by the driver system. */
   fires: readonly { at: Vector3; radius: number; heat: number; car: Vehicle | null }[] = [];
   /** Smoke that nobody sees through, and bees. Set by the driver system. */
-  tricks: { readonly clouds: readonly { at: Vector3; radius: number; long: number }[]; readonly swarms: readonly { car: Vehicle | null }[] } = NOTHING;
+  tricks: { readonly clouds: readonly { at: Vector3; radius: number; long: number }[]; readonly swarms: readonly { car: Vehicle | null }[]; readonly pellets?: { readonly hoard: { readonly at: Vector3 } | null } } = NOTHING;
   /** Something has been thrown or has crashed. Until then people drive well and nothing goes wrong. */
   unrest = false;
   /** Nobody in the driver's seat any more. */
@@ -356,7 +358,7 @@ export class DriverBrain {
     if (this.ablaze(ctx, dt)) return;
     if (!this.dazed(ctx) && this.stung(ctx, dt)) return;
     if (v.crashed) { this.afterCrash(ctx, dt); return; }
-    if (this.groping(ctx, dt) || this.blownTyre(ctx, dt) || this.fogged(ctx, dt)) return;
+    if (this.groping(ctx, dt) || this.blownTyre(ctx, dt) || this.fogged(ctx, dt) || this.glued(ctx, dt) || this.lured(ctx, dt)) return;
     const f = this.fright;
     if (f) {
       if (t < f.hit + 0.15) (this.gaze ??= new Vector3()).copy(f.at);
@@ -487,6 +489,58 @@ export class DriverBrain {
     return true;
   }
   private fogAt = -1;
+
+  /** It is raining money. Half of them pull up beside it, wherever that is, and get out. The others only stare, which is not much safer. */
+  private lured(ctx: GameContext, dt: number): boolean {
+    const v = this.car, t = ctx.time, M = this.tricks.pellets?.hoard;
+    if (this.greed === 'none' || (!M && this.greed !== 'stop') || v.police || this.big) return false;
+    if (this.greed === null) {
+      const ahead = (M!.at.z - v.position.z) * v.dir, aside = Math.abs(M!.at.x - v.position.x);
+      if (M!.at.x * v.position.x < 0 || ahead < 3 || ahead > 85 * (0.6 + 0.4 * this.traits.attention) || aside > 11) return false;
+      this.greed = (this.wobble * 5.31) % 1 < GREEDY ? 'stop' : 'none'; this.greedAt = t + 0.3 + 0.7 * this.traits.reaction;
+      (this.gaze ??= new Vector3()).copy(M!.at);
+      ctx.events.emit('driverReacted', { vehicle: v, kind: 'notice', source: M!.at });
+      if (this.greed === 'none') { this.lapseUntil = t + 0.9 + 1.7 * ctx.random(); return false; }
+      this.pullUp = M!.at.z + v.dir * (4 - 11 * ctx.random());
+    }
+    if (t < this.greedAt) return false;
+    if (!M) { this.greed = 'none'; this.mood = 'alert'; this.plan = 'none'; return false; }
+    // By the time they stand, they are close enough. Whoever stands in their way is as good a reason to stop.
+    const left = (this.pullUp - v.position.z) * v.dir, { gap, speed } = this.probe(ctx, this.targetX, here), closing = Math.max(0, v.speed - speed);
+    const need = (v.speed * v.speed) / (2 * Math.max(1.5, left)), close = (closing * closing) / (2 * Math.max(0.5, gap - 2));
+    this.mood = 'alert'; this.plan = 'brake'; this.gaze ??= new Vector3(); this.gaze.copy(M.at);
+    this.drive(v.speed < 0.5 ? -5 : -Math.max(need < 2.4 && v.speed > 9 ? 0.8 : clamp(need * 1.1, 2.2, 8.5), close * 1.15, gap < 2.5 ? 6 : 0), dt);
+    v.controls.horn = false; v.controls.hazards = v.speed < 7;
+    if (v.speed > 2) this.steerTo(this.targetX + this.drift(t) * 3, 1, dt);
+    if (left < -45 && v.speed > 8) this.greed = 'none';
+    return true;
+  }
+  /** Glue on the tyres: the car is held back as if by a hand. Some step on the gas and some on the brake. Once it stands they try to rock it free, and give up. */
+  private glued(ctx: GameContext, dt: number): boolean {
+    const v = this.car, c = v.controls, t = ctx.time, T = this.traits;
+    let tack = 0; for (const w of v.wheels) tack = Math.max(tack, w.tack);
+    if (tack < (this.gluedAt < 0 ? 0.3 : 0.12)) { this.gluedAt = -1; this.mired = false; return false; }
+    if (this.gluedAt < 0) {
+      this.gluedAt = t; this.fright = null; this.lapseUntil = 0; this.gaze = null; this.mood = 'panic'; this.cry?.('gasp', 0.6);
+      ctx.events.emit('driverReacted', { vehicle: v, kind: 'panic' });
+    }
+    if (t < this.gluedAt + 0.2 + 0.3 * T.reaction) return true;
+    this.plan = 'none'; c.hazards = v.speed < 3; c.horn = v.speed < 1 && T.impatience > 0.45 && Math.sin(t * 2.3 + this.wobble) > 0.6;
+    if (v.speed > 1.2) { this.standsAt = t; this.drive(T.nerve > 0.45 ? 2.5 : -5, dt); this.steerTo(this.targetX, 1, dt); return true; }
+    this.mood = 'alert';
+    this.mired = t > this.standsAt + 2.2;
+    // Full throttle, nothing, full throttle.
+    const on = Math.sin((t - this.standsAt) * 3.1 + this.wobble) > -0.2 && t < this.standsAt + 3 + 3 * T.nerve;
+    c.throttle += ((on ? 1 : 0) - c.throttle) * Math.min(1, dt * 7); c.brake = 0; this.pedal = 0;
+    return true;
+  }
+  private gluedAt = -1; private standsAt = 0;
+  /** Has understood that this car stays where it is. */
+  mired = false;
+
+  private greed: null | 'stop' | 'none' = null; private greedAt = 0; private pullUp = 0;
+  /** Has stopped for the money and wants out. */
+  get tempted(): boolean { return this.greed === 'stop' && this.car.speed < 0.5 && !!this.tricks.pellets?.hoard; }
 
   /** Bees in the car: nobody drives with both hands on the wheel then. They stop as soon as they can, wherever that is, and get out. */
   private stung(ctx: GameContext, dt: number): boolean {

@@ -88,6 +88,11 @@ const SCENES = {
   aboard: 'go(1); const v = pick(); game.drivers.riders.get(v)?.splice(0); glass("microwave", v, -0.4); go(1.6); follow(v, -0.4, 1.75, 2.3, -0.1, 0.8, 0)',
   flung: 'go(1); const v = pick(); glass("toilet", v, 0.2); go(1.2); game.traffic.deliver(ctx, v.position.x, v.position.z + v.dir * 17, v.dir).pilot = "none"; go(0.86); follow(v, 3, 2, 5, 0, 1, 1)',
   cardboard: 'go(1); const v = pick(); glass("cutout", v, 0); go(0.9); follow(v, 1.0, 1.7, 3.1, 0, 1.0, 0.2)',
+  // The scramble for the money, a car in glue with its driver's shoes, a sheet over the windscreen, and who sat behind it when the paint came through.
+  cash: 'game.reseed?.(5); lob("cash-bag", 0.5, 0, -0.3); go(13); const h = game.tricks.pellets.hoard.at; still(new V(h.x + 2.2, 3, h.z + 5), new V(h.x, 0.5, h.z))',
+  glue: 'lob("glue-drum", 0.3, 0, -0.6); go(9); const p = game.tricks.slicks[0].at; still(new V(p.x + 3.8, 2.8, p.z + 6), new V(p.x, 0.5, p.z - 1))',
+  sheet: 'go(1); const v = pick(); game.items.spawn(ctx, find("bedsheet"), v.position.clone().add(new V(0.15, 5.6, v.dir * v.speed * 1.12)), ctx.camera.quaternion.clone().identity(), new V(0, -3, 2 * v.dir), new V()); go(1.8); follow(v, 1.9, 1.8, 3.4, 0, 1.1, 0.2)',
+  painted: 'go(1); const v = pick(); glass("paint-can", v, 0.3); go(0.7); follow(v, 2.3, 1.5, 1.2, 0.3, 0.95, 0.1)',
   // His evening at home, scene by scene, then the same from the round before: `shop` is the page he buys from.
   desk: 'home("film", 4)', dive: 'home("bed", 1.4)', asleep: 'home("night", 0.6)', awake: 'home("night", 4)', doorstep: 'home("step", 3.2)', bicycle: 'home("leave", 2)', arrival: 'home("bridge", 3.4)',
   // The same with his trailer: what stands at the door, and the ride with a sofa on top of a piano.

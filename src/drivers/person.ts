@@ -33,9 +33,16 @@ export type Act =
   | 'call' // phone to the ear
   | 'refuge' // get to the edge of the road
   | 'tend' // go to the one they came with and see how they are
+  | 'grab' // run after banknotes and pick them up
+  | 'cheer' // both arms in the air, at whoever is on the bridge
+  | 'mired' // both shoes stuck in glue
   | 'cower' // crouch with arms over the head
   | 'blaze'; // on fire: run anywhere, arms flailing
 
+/** From here on somebody is a sight. */
+const SMEARED = 0.3;
+/** Colours of what lies on the road. */
+const OIL = 0x0d0a06, GLUE = 0xe6dbb4;
 const clamp = (x: number, a: number, b: number) => (x < a ? a : x > b ? b : x);
 const angle = (a: number) => Math.atan2(Math.sin(a), Math.cos(a));
 const near: Block[] = [];
@@ -62,7 +69,9 @@ export interface Scene {
 
 /** Burning petrol: where, how wide, and how hot, 0..1. `car` is the one it burns on, if any. */
 export interface Mischief {
-  readonly slicks: readonly { at: Vector3; radius: number; scare?: number }[];
+  /** Banknotes blowing about: where most of them are, the next one for somebody, and picking up what lies round a spot. */
+  readonly pellets?: { readonly hoard: { readonly at: Vector3; readonly left: number } | null; note(p: Vector3, own: number, out: Vector3): boolean; take(at: Vector3, reach: number, most: number): number };
+  readonly slicks: readonly { at: Vector3; radius: number; readonly hold: number; scare?: number; glue?: boolean }[];
   readonly clouds: readonly { at: Vector3; radius: number; long: number }[];
   readonly swarms: readonly { at: Vector3; amount: number; car: Vehicle | null }[];
   /** What cars carry about that came in through the glass. */
@@ -150,6 +159,8 @@ export class Person {
   fire = 0;
   /** Soot on clothes, hair and skin, 0..1. It stays. */
   char = 0;
+  /** What they are covered in, how much of it (0 to 1) and whether it is wet. */
+  readonly daub = { much: 0, color: 0, wet: true };
   /** Smoke still rising from them once the fire is out, 0..1. */
   fume = 0;
   /** Alight and not yet out. */
@@ -368,11 +379,12 @@ export class Person {
   private seated(ctx: GameContext, scene: Scene): void {
     const v = this.car, t = ctx.time, [x, y, z] = this.place.seat;
     v.toWorld(x, y + 0.7, z, this.position);
-    const bees = scene.tricks.swarms.some((s) => s.car === v), hot = v.alight > 0.2 || bees, stuck = hot ? v.speed < (this.leaveAt < Infinity ? 2.2 : 0.8) : v.crashed || (this.mate?.brain ?? this.brain).lame ? v.speed < 0.4 : this.brain.waiting > 14 + 20 * this.quirk && this.quirk < 0.45;
+    const bees = scene.tricks.swarms.some((s) => s.car === v), hot = v.alight > 0.2 || bees, stuck = hot ? v.speed < (this.leaveAt < Infinity ? 2.2 : 0.8) : v.crashed || (this.mate?.brain ?? this.brain).lame ? v.speed < 0.4 : this.fedUp || this.brain.waiting > 14 + 20 * this.quirk && this.quirk < 0.45;
     // Officers stay in as long as the car can still chase somebody.
     if (!stuck || (v.pilot === 'police' && v.engineAlive) || !this.conscious || this.brain.dazed(ctx)) { this.leaveAt = Infinity; return; }
     if (this.leaveAt === Infinity) { this.leaveAt = t + 0.9 + 3.2 * this.quirk + this.brain.injury * 5; return; }
     if (v.fire > 0 || hot) this.leaveAt = Math.min(this.leaveAt, t + 0.6 * (hot ? this.quirk : 1));
+    if (this.fedUp) this.leaveAt = Math.min(this.leaveAt, t + 0.2 + 0.7 * this.quirk);
     if (t < this.leaveAt) return;
     this.leaveAt = t + (hot ? 0.3 : 0.8);
     if (!hot) this.hotAt = Infinity; else if (this.hotAt === Infinity) this.hotAt = t;
@@ -384,6 +396,8 @@ export class Person {
   }
 
   private hotAt = Infinity;
+  /** The car is whole, but there is money outside, or it is glued to the road. */
+  private get fedUp(): boolean { const a = this.brain, b = this.mate?.brain; return !!(a.tempted || a.mired || b?.tempted || b?.mired); }
 
   /** Is there room beside the door, and nothing about to drive through it in the next `seconds`? */
   private doorway(ctx: GameContext, scene: Scene, seconds: number): boolean {
@@ -407,7 +421,7 @@ export class Person {
     if (v.speed > 2.5 && u > 0.5) { this.knock(ctx, e.copy(v.velocity).multiplyScalar(0.8), 0.9); return; }
     if (u > 0.45) this.throughFire(ctx, scene);
     if (by) { this.look = 'fear'; if (u >= 0.86) { this.hauled = null; this.knock(ctx, by, 1.2); } return; }
-    if (u >= 1) { this.enter('foot'); this.begin(ctx, scene, 'gather'); }
+    if (u >= 1) { this.enter('foot'); this.begin(ctx, scene, scene.tricks.pellets?.hoard && !v.crashed ? 'grab' : 'gather'); }
   }
 
   /** Climbing out past burning petrol: the closer it is to the door, the likelier it catches them. */
@@ -460,6 +474,9 @@ export class Person {
       case 'call': this.facing = null; this.actUntil = t + 9 + r() * 9; this.look = 'worried'; break;
       case 'refuge': this.goal = new Vector3(Math.sign(this.position.x || 1) * (RAIL_X - 0.7), 0, this.position.z + (r() - 0.5) * 10); this.actUntil = t + 14; this.look = 'worried'; break;
       case 'tend': this.facing = new Vector3(); this.actUntil = t + 8 + r() * 7; this.look = 'worried'; this.shoutAt = t + 1; break;
+      case 'grab': this.actUntil = t + 16 + r() * 14; this.look = 'alert'; this.shoutAt = t + r() * 2; this.stoop = this.bendFor = 0; this.seeks = false; break;
+      case 'cheer': this.facing = scene.culprit; this.actUntil = t + 3.5 + r() * 3; this.look = 'alert'; this.shoutAt = t + 0.2; break;
+      case 'mired': this.actUntil = t + 6 + r() * 7; this.look = 'worried'; this.shoutAt = t + 0.5 + r(); break;
       case 'cower': this.actUntil = t + 2.5 + r() * 3; this.look = 'brace'; break;
       case 'blaze': this.actUntil = t + 2.2 + 2 * r(); this.look = 'fear'; this.voice = 1; break;
     }
@@ -476,12 +493,16 @@ export class Person {
   /** What to do next, given temper and what has already been done. */
   private next(ctx: GameContext, scene: Scene): void {
     const n = this.done++, T = this.brain.traits, r = ctx.random();
+    // Money comes before anything that can wait.
+    const M = scene.tricks.pellets?.hoard;
+    if (this.act !== 'grab' && M && this.brain.injury < 0.5 && r < 0.8 && M.at.x * this.position.x > 0 && Math.abs(M.at.z - this.position.z) < 45) { this.begin(ctx, scene, 'grab'); return; }
+    if (this.act === 'grab' && this.purse > 0 && scene.culprit) { this.begin(ctx, scene, 'cheer'); return; }
     // Someone who came along goes to the driver first, or once both have got away from the flames.
     const safe = !this.car.fire && !this.car.alight, scorched = !!this.mate && this.mate.char > 0 && !this.char;
     if (this.mate && T.nerve > 0.2 && ((n === 0 && safe) || (n === 1 && scorched))) this.begin(ctx, scene, 'tend');
     else if (n === 0) this.begin(ctx, scene, T.nerve < 0.2 || !safe ? 'refuge' : 'inspect');
     // Nobody who has just been on fire is short of something to say about it.
-    else if (this.char > 0 && scene.culprit && n === 1) this.begin(ctx, scene, 'rant');
+    else if ((this.char > 0 || this.daub.much > SMEARED) && scene.culprit && n === 1) this.begin(ctx, scene, 'rant');
     else if (scene.culprit && (n === 1 || r < 0.35) && T.nerve > 0.25) this.begin(ctx, scene, 'rant');
     else if (r < 0.45) this.begin(ctx, scene, 'call');
     else if (r < 0.7) this.begin(ctx, scene, 'film');
@@ -492,17 +513,42 @@ export class Person {
   private slips(ctx: GameContext, scene: Scene): boolean {
     const v = this.velocity, s = Math.hypot(v.x, v.z), p = this.position;
     if (s < 0.5 || ctx.time < this.surefooted) return false;
-    const oil = scene.tricks.slicks.some((q) => Math.hypot(q.at.x - p.x, q.at.z - p.z) < q.radius), hold = slippery(this.car.weather, p.x);
+    const on = scene.tricks.slicks.find((q) => !q.glue && Math.hypot(q.at.x - p.x, q.at.z - p.z) < q.radius), oil = !!on, hold = slippery(this.car.weather, p.x);
     if (!oil && (s < 2.2 || hold > 0.75)) return false;
     this.surefooted = ctx.time + 0.4;
     if (ctx.random() > (oil ? 0.12 + 0.2 * s : 0.14 * (0.8 - hold) * s)) return false;
     this.surefooted = ctx.time + 9;
+    if (on && on.hold < 0.2) this.smear(ctx, OIL, 0.5, true);
     this.knock(ctx, e.copy(v).multiplyScalar(1.15).setY(0.9), 0.25);
     return true;
   }
   private surefooted = 0;
+
+  /** In glue. The first steps they still get out of it, then both shoes are stuck, and it takes them a while to tear themselves loose. */
+  private sticks(ctx: GameContext, scene: Scene): boolean {
+    const p = this.position, t = ctx.time;
+    if (!scene.tricks.slicks.some((q) => q.glue && Math.hypot(q.at.x - p.x, q.at.z - p.z) < q.radius * 0.85)) return false;
+    if (this.act === 'mired') {
+      if (t > this.shoutAt) { const s = 0.5 + ctx.random() * 0.9; this.say(ctx, ctx.random() < 0.6 ? 'shout' : 'groan', s); this.voice = 1; this.quiet = t + s; this.shoutAt = this.quiet + 0.6 + ctx.random() * 1.6; this.look = this.quirk > 0.5 ? 'angry' : 'worried'; } else if (t > this.quiet) this.voice = 0;
+      // One jerk too many, and down they go.
+      if (t > this.actUntil - 0.1) { this.unstuck = t + 5 + 4 * ctx.random(); if (ctx.random() < 0.45) { this.knock(ctx, e.set(Math.sin(this.yaw) * 1.6, 0.5, Math.cos(this.yaw) * 1.6), 0.3); this.smear(ctx, GLUE, 0.6, true); } }
+    } else if (t > this.unstuck && Math.hypot(this.velocity.x, this.velocity.z) > 0.3 && !this.burning) { this.unstuck = Infinity; this.begin(ctx, scene, 'mired'); this.velocity.set(0, 0, 0); ctx.events.emit('personGlued', { vehicle: this.car, position: this.position }); }
+    return true;
+  }
+  private unstuck = 0;
   /** Bees are about their head until then: they run and beat the air like someone on fire. */
   private stungUntil = -1;
+
+  /** Paint, juice or flour comes over them. Of two colours the thicker one shows. */
+  smear(ctx: GameContext, color: number, much: number, wet: boolean): void {
+    const d = this.daub, was = d.much;
+    if (color !== d.color && much < was) return;
+    d.much = Math.min(1, color === d.color ? was + much * 0.6 : much); d.color = color; d.wet = wet;
+    if (was < SMEARED && d.much >= SMEARED) {
+      ctx.events.emit('personDaubed', { vehicle: this.car, seat: this.place.index, position: this.position, color });
+      if (this.conscious && !this.burning) this.shoutAt = Math.min(this.shoutAt, ctx.time + 0.35);
+    }
+  }
 
   /** Something blows up near by. */
   blown(ctx: GameContext, at: Vector3, power: number): void {
@@ -526,9 +572,11 @@ export class Person {
     const p = this.position, t = ctx.time, hurt = this.brain.injury > 0.35;
     if (this.struck(ctx, scene)) return;
     if (this.slips(ctx, scene)) return;
+    const sticky = this.sticks(ctx, scene);
     if (scene.tricks.swarms.some((s) => s.amount > 0.2 && Math.hypot(s.at.x - p.x, s.at.z - p.z) < 2.2)) this.stungUntil = t + 1.4;
     const mad = this.burning || t < this.stungUntil;
     if (mad && this.act !== 'blaze') { this.begin(ctx, scene, 'blaze'); this.dodge = 0; }
+    if (this.act === 'mired') this.dodge = 0;
 
     // Danger first: a car coming, or something falling.
     if (this.dodge <= 0) {
@@ -564,19 +612,22 @@ export class Person {
       if (t > this.actUntil) this.next(ctx, scene);
       if (this.act === 'refuge') top = hurt ? 0.62 : 2.7;
       if (this.act === 'tend') this.tend(ctx, hurt);
+      if (this.act === 'grab') { top = hurt ? 1.1 : 2.6 + 1.1 * this.brain.traits.nerve; this.scoop(ctx, scene, dt); }
       if (this.goal) {
         const x = this.goal.x - p.x, z = this.goal.z - p.z, s = Math.hypot(x, z);
-        if (s > 0.35 && this.blocked < 2.5) { wantX = x / s; wantZ = z / s; } else { this.goal = null; if (this.act === 'refuge') this.actUntil = Math.min(this.actUntil, t + 1); else this.actUntil = Math.min(this.actUntil, t + 3 + 3 * this.quirk); }
+        if (s > 0.35 && this.blocked < 2.5) { wantX = x / s; wantZ = z / s; } else if (this.act === 'grab') this.goal = null; else { this.goal = null; if (this.act === 'refuge') this.actUntil = Math.min(this.actUntil, t + 1); else this.actUntil = Math.min(this.actUntil, t + 3 + 3 * this.quirk); }
       } else if (this.facing) { face = Math.atan2(this.facing.x - p.x, this.facing.z - p.z); this.gaze = this.facing; }
       if (this.act === 'rant' && t > this.shoutAt) {
         const s = 0.7 + ctx.random() * 1.3; this.voice = 1; this.say(ctx, 'shout', s); this.shoutAt = t + s + 0.3 + ctx.random() * 1.4; this.quiet = t + s;
       }
       if (this.act === 'rant' && t > this.quiet) this.voice = 0;
       if (this.act === 'call') { this.voice = Math.sin(t * 0.9 + this.quirk * 9) > 0 ? 0.35 : 0; face = this.yaw + Math.sin(t * 0.4 + this.quirk * 20) * 0.02; }
-      // Do not walk out in front of a car.
-      if ((wantX || wantZ) && this.threat(ctx, e.set(p.x + wantX * 1.6, 0, p.z + wantZ * 1.6), 1.2, 2.6)) { wantX = wantZ = 0; }
+      if (this.act === 'cheer') { if (t > this.shoutAt) { const s = 0.6 + ctx.random() * 0.8; this.say(ctx, 'shout', s); this.voice = 1; this.quiet = t + s; this.shoutAt = this.quiet + 0.4 + ctx.random(); } else if (t > this.quiet) this.voice = 0; }
+      // Do not walk out in front of a car. With money about, they look less far.
+      if ((wantX || wantZ) && this.threat(ctx, e.set(p.x + wantX * 1.6, 0, p.z + wantZ * 1.6), 1.2, this.act === 'grab' ? 1.1 : 2.6)) { wantX = wantZ = 0; }
     }
 
+    if (sticky) top *= 0.4;
     // Walk around cars: slide along whatever is in the way.
     if (wantX || wantZ) {
       // And keep clear of fire, unless already past caring.
@@ -654,6 +705,40 @@ export class Person {
     const loud = !m.conscious || m.state === 'fallen';
     this.quiet = ctx.time + 0.6 + ctx.random(); this.shoutAt = this.quiet + 0.8 + 2 * ctx.random(); this.voice = loud ? 0.9 : 0.45;
     if (loud && !hurt) this.say(ctx, 'shout', this.quiet - ctx.time);
+  }
+
+  /** Notes they have got hold of so far. */
+  purse = 0;
+  /** How far down they are bent to pick something up, 0..1. */
+  stoop = 0;
+  private bendFor = 0; private seeks = false; private got = false;
+  private readonly note = new Vector3();
+
+  /** From one banknote to the next: run there, bend down, snatch what lies about, look for more. */
+  private scoop(ctx: GameContext, scene: Scene, dt: number): void {
+    const p = this.position, P = scene.tricks.pellets!, t = ctx.time;
+    if (this.bendFor > 0) {
+      this.bendFor -= dt; this.stoop = Math.min(1, this.stoop + dt * 5); this.gaze = this.note; this.goal = null;
+      if (!this.got && this.bendFor < 0.35) {
+        this.got = true;
+        const n = P.take(this.note, 0.75, 5);
+        if (n) { this.purse += n; ctx.events.emit('cashGrabbed', { vehicle: this.car, position: p, count: n }); }
+      }
+      return;
+    }
+    this.stoop = Math.max(0, this.stoop - dt * 6);
+    if (t > this.lookAt) {
+      this.lookAt = t + 0.35;
+      this.seeks = P.note(p, this.quirk, this.note);
+      if (!this.seeks) { this.actUntil = Math.min(this.actUntil, t + 0.6); this.goal = null; return; }
+    }
+    if (!this.seeks) return;
+    this.gaze = this.note;
+    const far = Math.hypot(this.note.x - p.x, this.note.z - p.z);
+    if (far < 0.75) { this.bendFor = 0.75 + 0.35 * this.quirk; this.got = false; this.goal = null; return; }
+    (this.goal ??= new Vector3()).set(this.note.x, 0, this.note.z);
+    if (this.blocked > 1.2) { this.blocked = 0; this.seeks = false; this.lookAt = t + 0.5; this.goal = null; }
+    if (t > this.shoutAt) { this.shoutAt = t + 3 + 5 * ctx.random(); this.say(ctx, this.quirk > 0.5 ? 'gasp' : 'shout', 0.7); }
   }
 
   private flee(x: number, z: number, seconds: number): void { this.dodge = seconds; this.dodgeX = x; this.dodgeZ = z; this.goal = null; }

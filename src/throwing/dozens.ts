@@ -1,4 +1,4 @@
-import { CylinderGeometry, SphereGeometry, TorusGeometry, type BufferGeometry, type Material, type Object3D } from 'three';
+import { CylinderGeometry, DoubleSide, PlaneGeometry, SphereGeometry, TorusGeometry, type BufferGeometry, type Material, type Object3D } from 'three';
 import { box, dark, gloss, group, label, lathe, mesh, once, std, tube, weld, zinc } from './models';
 import type { PelletKind } from './pellets';
 
@@ -30,8 +30,27 @@ const sleeve = once(() => {
   return g;
 });
 
+/** Funny money: nothing on it is real except the greed. A little larger than life, so that it can be seen from the bridge. */
+const note = once(() => {
+  const g = new PlaneGeometry(0.1, 0.23, 1, 4).rotateY(Math.PI / 2), p = g.attributes.position;
+  for (let i = 0; i < p.count; i++) p.setX(i, 0.016 * (p.getY(i) / 0.115) ** 2 - 0.004);
+  g.computeVertexNormals(); return g;
+});
+const print = once(() => {
+  const map = label(64, 128, '#b9cfa6', (c) => {
+    c.translate(0, 128); c.rotate(-Math.PI / 2);
+    c.strokeStyle = '#3f6b43'; c.lineWidth = 3; c.strokeRect(5, 5, 118, 54); c.lineWidth = 1; c.strokeRect(10, 10, 108, 44);
+    c.fillStyle = '#7fa678'; c.beginPath(); c.ellipse(64, 32, 17, 20, 0, 0, 7); c.fill();
+    // A goose in a wig looks out of the oval.
+    c.fillStyle = '#f2f3e2'; c.fillRect(61, 26, 6, 22); c.beginPath(); c.ellipse(64, 24, 7, 6, 0, 0, 7); c.ellipse(64, 50, 12, 6, 0, 0, 7); c.fill(); c.fillStyle = '#d98a2b'; c.fillRect(70, 23, 7, 3); c.fillStyle = '#2f5234'; c.fillRect(65, 21, 2, 2);
+    c.fillStyle = '#2f5234'; c.font = '900 17px Arial, sans-serif'; c.fillText('100', 13, 29); c.fillText('100', 85, 51);
+  });
+  return std(map ? 0xffffff : 0xb9cfa6, 0.85, 0, { map, side: DoubleSide });
+});
+
 export const LOOSE: Record<PelletKind, () => Loose> = {
   golf: () => ({ shape: ball(), skin: cover() }), egg: () => ({ shape: egg(), skin: shellSkin() }), can: () => ({ shape: sleeve(), skin: wrap() }),
+  bill: () => ({ shape: note(), skin: print() }),
 };
 
 /** A bucket of balls from the driving range, heaped. */
@@ -51,6 +70,23 @@ export function golfBucket(): Object3D {
     mesh(weld(heap), cover(), 0, 0, 0, 'load'),
     mesh(weld([tube([[-0.156, 0.11, 0], [-0.135, 0.24, 0.03], [0, 0.295, 0.045], [0.135, 0.24, 0.03], [0.156, 0.11, 0]], 0.003, 28)]), zinc()),
   );
+}
+
+/** A holdall that does not quite close over what is in it. */
+export function cashBag(): Object3D {
+  const cloth = std(0x1b1d22, 0.92), strap = std(0x3a2d20, 0.8), body = new CylinderGeometry(0.15, 0.15, 0.6, 22, 12, false).rotateZ(Math.PI / 2), p = body.attributes.position;
+  for (let i = 0; i < p.count; i++) {
+    const x = p.getX(i), y = p.getY(i), z = p.getZ(i), sag = 0.012 * Math.sin(x * 31 + z * 9) * Math.sin(y * 23 + 1);
+    // Flat below, open along the top.
+    p.setXYZ(i, x, Math.max(-0.12, y > 0.1 ? 0.1 + sag : y * 1.05 + sag), z * (1.05 + sag * 3));
+  }
+  body.computeVertexNormals();
+  const wads: BufferGeometry[] = [], loose: BufferGeometry[] = [];
+  for (let i = 0; i < 14; i++) wads.push(box(0.13, 0.03, 0.062, 0.004, 1).rotateY(Math.sin(i * 4.1) * 0.7).rotateZ(Math.sin(i * 2.3) * 0.3).translate(-0.22 + (i % 7) * 0.073, 0.115 + (i > 6 ? 0.026 : 0) + 0.008 * Math.sin(i * 3.7), 0.05 * Math.sin(i * 1.9)));
+  for (let i = 0; i < 9; i++) loose.push(note().clone().rotateZ(1.1 + Math.sin(i * 2.7) * 0.6).rotateY(i * 2.1).translate(-0.22 + i * 0.055, 0.17 + 0.012 * Math.sin(i * 5), 0.06 * Math.cos(i * 2.2)));
+  const handle = (z: number) => tube([[-0.13, -0.02, z * 1.02], [-0.12, 0.12, z], [-0.06, 0.25, z * 0.55], [0.06, 0.25, z * 0.55], [0.12, 0.12, z], [0.13, -0.02, z * 1.02]], 0.009, 26);
+  const heap = group(mesh(weld(wads), std(0x9db88d, 0.85)), mesh(weld(loose), print())); heap.name = 'load';
+  return group(mesh(body, cloth), mesh(weld([handle(0.155), handle(-0.155), ...[-0.13, 0.13].map((x) => new TorusGeometry(0.157, 0.012, 6, 28).scale(1, 0.8, 1).rotateY(Math.PI / 2).translate(x, 0, 0))]), strap), heap);
 }
 
 /** Two and a half dozen eggs on a tray of grey pulp. */

@@ -52,7 +52,7 @@ interface Fine { car: Vehicle; place: number; rows: Row[] }
 /** One person at one instant. */
 interface Row { t: number; rot: Int16Array; num: Float32Array }
 /** Where things are in `num`: two matrices, then the body, then what is round it. */
-const BODY = 32, FLESH = 8, NUM = BODY + 3 + FACE.length + FLESH + 3 + 6 + 7 + 5;
+const BODY = 32, FLESH = 10, NUM = BODY + 3 + FACE.length + FLESH + 3 + 6 + 7 + 5;
 /** Seconds after firing that are recorded finely, and the length of a step. */
 const FINE = 0.9, STEP = 0.0026;
 
@@ -206,7 +206,7 @@ export class DriverFigures {
       this.wear(ctx, p, a, dt);
     }
     figure.indoors = p.inCar ? 1 : p.ejectedAt >= 0 ? Math.max(0, 1 - (ctx.time - p.ejectedAt) / 0.06) : p.state === 'exit' ? 1 - Math.min(1, p.time / p.exitTime) : 0;
-    shown.fire = p.fire; shown.fume = p.fume; pose.flesh[7] = p.char;
+    shown.fire = p.fire; shown.fume = p.fume; pose.flesh[7] = p.char; pose.flesh[8] = p.daub.wet ? p.daub.much : -p.daub.much; pose.flesh[9] = p.daub.color;
     shown.phone = p.state === 'seat' ? wish.spare === 'lap' || wish.ride?.hands === 'film' : a.foot.phone;
   }
 
@@ -403,6 +403,8 @@ function unpackBody(s: Shown, { rot: r, num: a }: Row, { rot: e, num: b }: Row, 
   pose.hips.set(x(), x(), x());
   for (let i = 0; i < FACE.length; i++) pose.face[i] = x();
   for (let i = 0; i < FLESH; i++) pose.flesh[i] = x();
+  // There is nothing between two colours, nor between clean and covered.
+  pose.flesh[8] = b[n - 2]; pose.flesh[9] = b[n - 1];
   s.seat.set(x(), x(), x());
   s.steer = x(); s.fired = Math.max(a[n], b[n]); n++; s.phone = a[n++] > 0.5; s.figure.indoors = x(); s.fire = x(); s.fume = x();
   // Worn and loose glasses are measured in different frames, so there is no way between them.

@@ -7,8 +7,8 @@ import { Glass, MAX_DENTS, MAX_SPLATS, type GlassPane, type Vehicle } from '../v
 import { RAIL_X } from '../world/road';
 import type { Item } from './item';
 
-export type PelletKind = 'golf' | 'egg' | 'can';
-export const PELLETS: readonly PelletKind[] = ['golf', 'egg', 'can'];
+export type PelletKind = 'golf' | 'egg' | 'can' | 'bill';
+export const PELLETS: readonly PelletKind[] = ['golf', 'egg', 'can', 'bill'];
 
 /** Something thrown that opens and lets go of many small things. */
 export interface Scatter {
@@ -34,6 +34,7 @@ const TRAITS: Record<PelletKind, Trait> = {
   golf: { r: 0.0214, drag: 0.0055, bounce: 0.74, grip: 0.006, cracks: 9, odds: 0.2, dents: 8, depth: 0.014, hold: 0.42 },
   egg: { r: 0.024, drag: 0.011, bounce: 0, grip: 0.1, cracks: Infinity, odds: 0, dents: Infinity, depth: 0, hold: 1 },
   can: { r: 0.033, drag: 0.012, bounce: 0.3, grip: 0.014, cracks: 6, odds: 0.75, dents: 5, depth: 0.05, hold: 0.55 },
+  bill: { r: 0.014, drag: 0, bounce: 0, grip: 0, cracks: Infinity, odds: 0, dents: Infinity, depth: 0, hold: 1 },
 };
 /** The longest step a pellet takes at once, seconds: at 60 m/s that is a third of a metre. */
 const STEP = 1 / 180;
@@ -45,10 +46,19 @@ export const FIELDS_OF_PELLET = 7;
 const SPLASH = 0.13;
 const YOLK = 0xe6b638;
 
+/** Banknotes sink at this speed, m/s, and a car faster than this whirls them up again. */
+const SINKS = 1.35, WHIRLS = 6;
+/** Fewer notes than this lying about are nothing to stop for. */
+const WORTH = 6;
+
+/** Money on the road: roughly where, and how many notes. */
+export interface Hoard { at: Vector3; left: number }
+
 /** Where they all are at one moment. */
 export interface PelletFrame { n: number; a: Float32Array }
 const NONE: PelletFrame = { n: 0, a: new Float32Array(0) };
 
+const BILL = PELLETS.indexOf('bill') + 1;
 const P = new Vector3(), L = new Vector3(), V = new Vector3(), lo = new Vector3(), hi = new Vector3(), was = [0, 0, 0];
 
 /**
@@ -130,8 +140,9 @@ export class Pellets {
     this.shown = null;
     for (const it of ctx.items) { const s = it.def.scatter; if (s?.after !== undefined && it.full && it.age >= s.after) this.open(ctx, it, s); }
     for (const it of this.loads.keys()) if (!ctx.items.includes(it)) this.loads.delete(it);
-    if (!this.n) return;
+    if (!this.n) { this.hoard = null; return; }
     this.tread(ctx, dt);
+    if (this.kind.subarray(0, this.n).includes(BILL)) { this.whirl(ctx, dt); this.tally(dt); } else this.hoard = null;
     lo.set(Infinity, Infinity, Infinity); hi.set(-Infinity, -Infinity, -Infinity);
     let any = false;
     for (let i = 0; i < this.n; i++) if (this.awake[i]) { any = true; lo.min(P.fromArray(this.p, i * 3)); hi.max(P); }
@@ -140,7 +151,73 @@ export class Pellets {
     lo.addScalar(-0.6); hi.addScalar(0.6);
     this.surfaces.use(ctx.vehicles, lo, hi);
     const steps = Math.max(1, Math.ceil(dt / STEP - 0.01));
-    for (let i = this.n - 1; i >= 0; i--) if (this.awake[i]) this.move(ctx, i, dt / steps, steps);
+    for (let i = this.n - 1; i >= 0; i--) if (this.awake[i]) { if (this.kind[i] === BILL) this.flutter(ctx, i, dt); else this.move(ctx, i, dt / steps, steps); }
+  }
+
+  /** A banknote: it goes where the air goes, sinks from side to side, and lies flat once it is down. */
+  private flutter(ctx: GameContext, i: number, dt: number): void {
+    const { p, v, turn } = this, k = i * 3, own = (i * 0.618) % 1, t = ctx.time * (3.4 + 2.2 * own) + own * 40, wind = ctx.weather?.wind, slow = Math.min(1, dt * 4.5);
+    v[k] += ((wind ? wind.x * 0.7 : 0) + 1.1 * Math.sin(t) - v[k]) * slow; v[k + 2] += ((wind ? wind.z * 0.7 : 0) + 0.9 * Math.cos(t * 0.83) - v[k + 2]) * slow;
+    v[k + 1] += (-SINKS * (0.8 + 0.5 * own) + 0.7 * Math.abs(Math.sin(t)) - v[k + 1]) * slow;
+    for (let c = 0; c < 3; c++) p[k + c] += v[k + c] * dt;
+    turn[k] += dt * (0.6 + 2.6 * own) * (i % 2 ? 1 : -1); turn[k + 1] = Math.PI / 2 + 0.95 * Math.sin(t); turn[k + 2] = 0.8 * Math.cos(t * 0.71);
+    const on = this.surfaces.hit(p, v, k, TRAITS.bill.r, 0, 0.2);
+    if (!on) return;
+    if (on === 'ground') { this.awake[i] = 0; v[k] = v[k + 1] = v[k + 2] = 0; turn[k + 1] = Math.PI / 2 + 0.05 * (own - 0.5); turn[k + 2] = 0; }
+  }
+
+  /** What drives through a cloud of banknotes takes them along, and those on the road fly up behind it. */
+  private whirl(ctx: GameContext, dt: number): void {
+    const { p, v, kind } = this, r = ctx.random;
+    for (const c of ctx.vehicles) {
+      const fast = Math.hypot(c.velocity.x, c.velocity.z);
+      if (fast < WHIRLS) continue;
+      const fx = c.velocity.x / fast, fz = c.velocity.z / fast, half = c.spec.length / 2, wide = c.spec.width / 2 + 0.7, back = half + 1 + fast * 0.12;
+      for (let i = 0; i < this.n; i++) {
+        if (kind[i] !== BILL) continue;
+        const k = i * 3, x = p[k] - c.position.x, z = p[k + 2] - c.position.z;
+        if (Math.abs(x) > back + 1 || Math.abs(z) > back + 1 || p[k + 1] > c.spec.height + 1) continue;
+        const along = x * fx + z * fz, aside = x * fz - z * fx;
+        if (along > half + 0.8 || along < -back || Math.abs(aside) > wide || r() > dt * 9) continue;
+        // Over the bonnet in front, tumbling after the car behind.
+        const front = along > half * 0.5, on = fast * (front ? 0.55 : 0.2 + 0.35 * r()), out = Math.sign(aside || 1) * (0.6 + 2.2 * r());
+        v[k] = fx * on + fz * out; v[k + 1] = fast * (front ? 0.2 : 0.05) + 1.6 + 1.8 * r(); v[k + 2] = fz * on - fx * out;
+        this.awake[i] = 1; this.stirring = true;
+      }
+    }
+  }
+
+  /** Money lying about, if there is enough of it to stop for. */
+  hoard: Hoard | null = null;
+  private counts = 0;
+  private tally(dt: number): void {
+    if ((this.counts -= dt) > 0) return;
+    this.counts = 0.25;
+    // Where most of it is, not the middle of what the wind has carried off.
+    let n = 0, x = 0, z = 0;
+    for (let round = 0; round < 2; round++) {
+      const mx = n ? x / n : 0, mz = n ? z / n : 0, all = !round; n = x = z = 0;
+      for (let i = 0; i < this.n; i++) if (this.kind[i] === BILL && (all || Math.hypot(this.p[i * 3] - mx, this.p[i * 3 + 2] - mz) < 14)) { n++; x += this.p[i * 3]; z += this.p[i * 3 + 2]; }
+      if (!n) break;
+    }
+    if (n < WORTH) { this.hoard = null; return; }
+    (this.hoard ??= { at: new Vector3(), left: 0 }).left = n; this.hoard.at.set(x / n, 0.8, z / n);
+  }
+  /** The next note for somebody at `p`: near them, in reach of a hand, and on their side of the road. `own` spreads people out. */
+  note(p: Vector3, own: number, out: Vector3): boolean {
+    let best = 26;
+    for (let i = 0; i < this.n; i++) if (this.kind[i] === BILL && this.p[i * 3 + 1] < 1.7 && this.p[i * 3] * p.x > 0 && Math.abs(this.p[i * 3]) > 0.8 && Math.abs(this.p[i * 3]) < RAIL_X - 0.5) {
+      const far = Math.hypot(this.p[i * 3] - p.x, this.p[i * 3 + 2] - p.z) * (1 + 0.9 * ((i * 0.37 + own * 7) % 1));
+      if (far < best) { best = far; out.fromArray(this.p, i * 3); }
+    }
+    return best < 26;
+  }
+  /** Somebody grabs what lies round a point. Returns how many notes that was. */
+  take(at: Vector3, reach: number, most: number): number {
+    let got = 0;
+    for (let i = this.n - 1; i >= 0 && got < most; i--) if (this.kind[i] === BILL && Math.abs(this.p[i * 3 + 1] - at.y) < 1.2 && Math.hypot(this.p[i * 3] - at.x, this.p[i * 3 + 2] - at.z) < reach) { this.drop(i); got++; }
+    if (got) this.stirring = true;
+    return got;
   }
 
   private move(ctx: GameContext, i: number, h: number, steps: number): void {
@@ -219,7 +296,7 @@ export class Pellets {
       const far = c.spec.length / 2 + fast * dt, x0 = c.position.x, z0 = c.position.z, fx = c.velocity.x / fast, fz = c.velocity.z / fast;
       for (let i = 0; i < this.n; i++) {
         const k = i * 3;
-        if (p[k + 1] > 0.12 || Math.abs(p[k] - x0) > far || Math.abs(p[k + 2] - z0) > far) continue;
+        if (this.kind[i] === BILL || p[k + 1] > 0.12 || Math.abs(p[k] - x0) > far || Math.abs(p[k + 2] - z0) > far) continue;
         for (const w of c.wheels) {
           if (!w.attached || w.pos.y > c.spec.wheelRadius + 0.12) continue;
           const x = p[k] - w.pos.x, z = p[k + 2] - w.pos.z, along = x * fx + z * fz, aside = x * fz - z * fx;
@@ -261,7 +338,7 @@ export class Pellets {
   /** What there is to draw. */
   get frame(): PelletFrame { return this.shown ?? this.snapshot(); }
 
-  clear(): void { this.n = this.head = 0; this.loads.clear(); this.lands.clear(); this.last = NONE; this.shown = null; this.stirring = false; }
+  clear(): void { this.n = this.head = 0; this.loads.clear(); this.lands.clear(); this.last = NONE; this.shown = null; this.stirring = false; this.hoard = null; this.counts = 0; }
 }
 
 /** The short way round. */

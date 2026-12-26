@@ -5,7 +5,7 @@ import { plain } from '../core/words';
 import type { Item } from '../throwing/item';
 import type { Vehicle } from '../vehicles/vehicle';
 import { chase, lastSeen } from './chase';
-import type { Bang, Burn, Flight, Incident, Smash, Strike } from './incident';
+import type { Antic, Bang, Burn, Flight, Incident, Smash, Strike } from './incident';
 import { bestAngle, roadside, smooth, type View } from './shots';
 import type { Tape } from './tape';
 
@@ -190,10 +190,27 @@ function ablaze(b: Burn, tape: Tape, people: Eyes, sun: Vector3, brief: boolean)
   };
 }
 
+/** People after the money, or trying to get out of their shoes: from close by, low, slowly going round them. */
+function folly(a: Antic, tape: Tape, sun: Vector3): Angle {
+  const money = a.kind === 'money', from = Math.max(tape.first(a.t), a.t - 0.9), to = Math.min(tape.end, a.to), reach = money ? 6 : 3.6;
+  const angle = bestAngle(a.at, reach, [], [from, (from + to) / 2, to].map((t) => tape.cars(t)), sun, new Vector3());
+  return {
+    name: money ? 'Free money' : 'Sticky shoes', shows: money ? 'money' : 'shoes', car: a.car, placed: money ? 'inside a traffic cone' : 'stuck to the road', from, to, pace: () => 0.85,
+    look(t, _dt, out) {
+      const k = (t - from) / Math.max(0.1, to - from), q = angle + (k - 0.5) * 0.35, r = reach - 0.8 * smooth(k);
+      out.pos.set(a.at.x + Math.sin(q) * r, a.at.y + (money ? 1.5 : 1.05), a.at.z + Math.cos(q) * r);
+      out.look.copy(a.at); out.look.y += money ? 0.75 : 0.7; out.fov = 48;
+    },
+  };
+}
+
 /** The angles worth showing, in order. */
 export function planReplay(i: Incident, tape: Tape, people: Eyes, sun: Vector3): Angle[] {
   const { strike: s, smashes } = i, out: Angle[] = [];
-  if (s.item && tape.spot(s.item, s.t - 0.1)) out.push(falling(s, tape));
+  const antics = (i.antics ?? []).map((a) => folly(a, tape, sun));
+  if (i.quiet) return antics.filter((a) => a.to - a.from > 0.6);
+  // No ride down with a thing that had been lying there for a while.
+  if (s.item && s.t - s.thrown < 5 && tape.spot(s.item, s.t - 0.1)) out.push(falling(s, tape));
   if (!s.car.spec.crewless) out.push(driver(s, tape, people, i.flights.find((f) => f.car === s.car && !f.seat)));
   out.push(verge(s, tape));
   const story = out.length;
@@ -217,6 +234,8 @@ export function planReplay(i: Incident, tape: Tape, people: Eyes, sun: Vector3):
     const a = flung(f, tape, people, sun), k = out.reduce((n, q, j) => (j >= story && q.from <= f.t ? j : n), story - 1);
     out.splice(n && f.car !== s.car ? k + 1 : story, 0, a);
   });
+  // What people got up to meanwhile comes right after the first incident, before anybody has skipped the rest.
+  out.splice(story, 0, ...antics);
   return out.filter((a) => a.to - a.from > 0.6);
 }
 
