@@ -52,6 +52,8 @@ const HEAD_START = 260, HESITATION = 22;
 const CURTAIN = 0.5;
 /** How much of a bend the player has to steer against. The rest comes for free. */
 const PULL = 0.3;
+/** Friction of the player's bodywork: bent metal scrapes along road and walls without holding the car back. */
+const GLIDES = 0.04;
 /** From the hips to the eyes, in the car's frame. */
 const EYES = new Vector3(...EYE);
 const FADE = 0.6;
@@ -90,6 +92,8 @@ export class Drive implements DriveAct, System {
   /** Seconds since the end began. */
   private ending = -1;
   private wrecked = false;
+  /** Friction of the body of his car, as it came. */
+  private scrapes = 0;
   private dt = 0;
 
   constructor(private host: DriveHost) {}
@@ -128,6 +132,7 @@ export class Drive implements DriveAct, System {
     this.gone = this.time = this.stuck = 0; this.ending = -1; this.at = from.car.position.z;
     this.look.yaw = this.look.pitch = 0; this.lean.set(0, 0, 0);
     this.letGo(); this.handling.reset();
+    this.scrapes = from.car.body.friction;
     from.car.tune = 1.9; from.car.grip = GRIPPY; from.car.controls.hazards = false;
     from.figure.headless = true; this.shade(false);
     this.host.environment.endless = true; bending.amount = 1;
@@ -145,6 +150,8 @@ export class Drive implements DriveAct, System {
     if (!v) return;
     this.handling.step(v, this.ending < 0 ? this.wish() : this.alone(ctx, v), dt);
     v.controls.horn = this.ending < 0 && this.keys.has('KeyH');
+    // On its wheels, a nose that hangs down on the road must not hold the car back. On its roof it has to come to rest.
+    v.body.friction = v.up.y > 0.5 ? GLIDES : this.scrapes;
     v.swing(-curvature(v.position.z) * v.velocity.z * dt * bending.amount * PULL);
   }
 
@@ -209,7 +216,7 @@ export class Drive implements DriveAct, System {
     from.figure.group.visible = true;
     this.eyes(ctx, v, dt, view);
     this.hud?.speed(v.velocity.dot(v.forward));
-    this.hud?.police(this.chased && this.ending < 0 ? this.chase!.hold : 0, this.chased && this.ending < 0 ? this.chase!.lost : 0);
+    this.hud?.police(this.chased && this.ending < 0 ? this.chase!.hold : 0, this.chased && this.ending < 0 ? this.chase!.lost : 0, this.ending < 0 && !v.engineAlive);
     if (this.ending < 0) { this.dark = Math.max(0, this.dark - dt / FADE); return; }
     if (this.outcome === 'caught') {
       this.told = true;
@@ -255,7 +262,7 @@ export class Drive implements DriveAct, System {
     this.letGo();
     this.hud?.show(false);
     if (this.from) { this.from.figure.headless = false; this.shade(true); }
-    if (this.car) { this.car.controls.throttle = 0; this.car.controls.brake = 1; this.car.controls.steer = 0; this.car.controls.handbrake = false; }
+    if (this.car) { this.car.controls.throttle = 0; this.car.controls.brake = 1; this.car.controls.steer = 0; this.car.controls.handbrake = false; this.car.body.friction = this.scrapes; }
     this.car = this.from = null;
   }
 
