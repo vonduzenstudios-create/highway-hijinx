@@ -718,7 +718,7 @@ export class Vehicle {
       const l = Math.sqrt(fx * fx + fz * fz) || 1; fx /= l; fz /= l;
       const R = this.spec.wheelRadius, hang = p.y - 0.11 - R;
       bump[0] = bump[1] = bump[2] = 0;
-      for (const o of near) if (within(o, p, R + NEAR)) this.runOver(w, o, p, vx, vz, fx, fz, h);
+      for (const o of near) if (o.spares !== this.body && within(o, p, R + NEAR)) this.runOver(w, o, p, vx, vz, fx, fz, h);
       w.comp = R - SINK * w.flat + w.rise - p.y;
       const squash = w.comp + SAG, clear = w.rise > 0.004 || bump[1] > 0;
       let load = squash <= 0 ? 0 : (w.load / SAG) * squash - DAMPER * w.heft * (vy - Math.max(-1.5, Math.min(1.5, w.riseV)));

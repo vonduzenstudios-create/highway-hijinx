@@ -45,6 +45,8 @@ export class Panel {
   readonly body: SoftBody;
   mesh: Mesh | null = null;
   age = 0;
+  /** Seconds it has leaned on the player's car. */
+  wedged = 0;
   /** From where it was torn off to where it lies. */
   readonly matrix = new Matrix4();
   private home = new Matrix4();

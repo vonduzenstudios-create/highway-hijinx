@@ -164,6 +164,24 @@ describe('the way out', () => {
     expect(bending.amount).toBe(0);
   }, 60000);
 
+  it('keeps pulling after a bump that bends the front', () => {
+    const w = wheel(1, 1, true), { car, ctx, wish } = w;
+    w.run(0.2);
+    car.place(laneX(1, 1), car.position.z, 0, 27);
+    const other = w.host.traffic.deliver(ctx, laneX(1, 1), car.position.z + 14, 1);
+    other.pilot = 'player'; other.controls.throttle = 0; other.controls.brake = 1;
+    w.run(1.5);
+    ctx.vehicles.splice(ctx.vehicles.indexOf(other), 1); ctx.physics.remove(other.body);
+    wish.gas = true;
+    let died = false;
+    ctx.events.on('engineDied', ({ vehicle }) => { died ||= vehicle === car; });
+    // Longer than a leak used to take to kill the engine.
+    w.run(22);
+    expect(died).toBe(false);
+    expect(car.damage).toBeGreaterThan(0.1);
+    expect(car.speed).toBeGreaterThan(45);
+  }, 30000);
+
   it('stops the car when the police have him', () => {
     const w = wheel(3, 1, true);
     let state: Chase['state'] = 'idle', cleared = 0;

@@ -34,12 +34,12 @@ export class DriveHud {
     if (n !== this.shown) this.number.textContent = String(this.shown = n);
   }
 
-  /** Both 0..1: how near the police are to arresting him, and to losing him. */
-  police(hold: number, lost: number): void {
-    const caught = hold > lost, much = Math.max(hold, lost);
-    this.chase.classList.toggle('on', much > 0.05);
-    if (much <= 0.05) return;
-    const words = caught ? 'Get moving!' : 'Losing them';
+  /** Both 0..1: how near the police are to arresting him, and to losing him. A dead engine is said at once, or it looks like a fault of the game. */
+  police(hold: number, lost: number, dead = false): void {
+    const caught = hold > lost || dead, much = Math.max(hold, lost);
+    this.chase.classList.toggle('on', much > 0.05 || dead);
+    if (much <= 0.05 && !dead) return;
+    const words = dead ? 'Engine wrecked!' : caught ? 'Get moving!' : 'Losing them';
     if (this.words.textContent !== words) { this.words.textContent = words; this.chase.classList.toggle('bad', caught); }
     this.level.style.transform = `scaleX(${much.toFixed(3)})`;
   }
